@@ -119,17 +119,9 @@ impl Context {
     }
 
     fn expand_tilde(&self, value: &str) -> String {
-        match (value.strip_prefix('~'), &self.home) {
-            (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
-                // Joined as a path rather than by string concatenation, so a
-                // config written with forward separators still names the same
-                // file on Windows.
-                let mut path = home.to_path_buf();
-                path.push(rest.trim_start_matches(['/', '\\']));
-                path.to_string_lossy().into_owned()
-            }
-            _ => value.to_string(),
-        }
+        // One implementation for every `~` path the app reads: a config's
+        // `IdentityFile`, a key the session dialog names, a Filer location.
+        crate::session::expand_tilde_with(value, self.home.as_deref())
     }
 
     /// The percent tokens `IdentityFile` accepts, plus `~`.

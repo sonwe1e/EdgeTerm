@@ -1,3 +1,5 @@
+use std::future::Future;
+
 use super::*;
 use crate::diagnostics::Request;
 
@@ -40,19 +42,45 @@ pub async fn open_session(
     // One request per open: its id ties the dial, authentication and channel
     // stages together in the diagnostics log, and ends in the outcome.
     let request = Request::begin("open_session").with_session(&id);
-    let result = open_session_inner(
-        app,
-        &state,
-        profile,
-        id,
-        reuse_session_id,
-        auto_reuse,
-        on_output,
-        output_token,
-        &request,
+    let result = cancellable_open(
+        &state.sessions,
+        &id,
+        open_session_inner(
+            app,
+            &state,
+            profile,
+            id.clone(),
+            reuse_session_id,
+            auto_reuse,
+            on_output,
+            output_token,
+            &request,
+        ),
     )
     .await;
     request.finish(result)
+}
+
+/// Runs one open attempt until it finishes, or until `close_session` cancels
+/// the id. The attempt is registered before it starts dialling, so a close that
+/// arrives while the handshake is in flight is answered at once instead of
+/// waiting out the network deadline (30 s per SSH hop) — with a reconnect queued
+/// behind it.
+async fn cancellable_open(
+    sessions: &session::SessionManager,
+    id: &str,
+    attempt: impl Future<Output = Result<OpenSessionOutcome>>,
+) -> Result<OpenSessionOutcome> {
+    let mut opening = sessions.begin_open(id);
+    tokio::select! {
+        // The cancel is polled first: a close that lands while this poll is
+        // running must not lose to the attempt completing in the same poll.
+        biased;
+        _ = opening.cancelled() => Err(AppError::cancelled(format!(
+            "the connection attempt for session {id} was cancelled"
+        ))),
+        result = attempt => result,
+    }
 }
 
 /// The body of `open_session`, under the diagnostics request bracketing it.
@@ -333,6 +361,11 @@ pub fn close_session(
     previews: State<'_, crate::preview::Previews>,
     id: String,
 ) -> Result<()> {
+    // Cancelling and taking the handle happen together: the tab may still be
+    // connecting, so there is no `SessionHandle` yet, and a handshake waiting
+    // out its own deadline would otherwise keep the close — and the reconnect
+    // queued behind it — waiting too.
+    let handle = state.sessions.close(&id);
     state.file_transfers.forget(&id);
     // The terminal's cold history belongs to this session's lifetime (D14);
     // the frontend's dispose path clears it too, but a session closed from
@@ -350,7 +383,7 @@ pub fn close_session(
     // closing; whether the connection itself goes down depends on the other
     // sessions sharing it (see `session::ssh::SharedTransport`).
     state.ssh_transports.forget(&id);
-    if let Some(handle) = state.sessions.remove(&id) {
+    if let Some(handle) = handle {
         let _ = handle.tx.send(SessionCommand::Close);
         if let Some(owner_thread) = handle.owner_thread {
             owner_thread.join().map_err(|_| {
@@ -403,4 +436,57 @@ pub async fn system_monospace_family() -> Option<String> {
         .await
         .ok()
         .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The defect: `open_session` registered nothing before the handshake, so
+    /// a `close_session` during a hung dial found no session to close and the
+    /// tab stayed connecting until the 30 s handshake deadline — with the
+    /// reconnect queued behind it. The attempt must stop as soon as the close
+    /// names its id.
+    #[tokio::test]
+    async fn closing_an_id_stops_its_in_flight_open_at_once() {
+        let sessions = std::sync::Arc::new(session::SessionManager::default());
+        let closing = sessions.clone();
+        let open = cancellable_open(
+            &sessions,
+            "connecting-tab",
+            std::future::pending::<Result<OpenSessionOutcome>>(),
+        );
+        let close = async move {
+            // The attempt registers on its first poll; close comes after it.
+            tokio::task::yield_now().await;
+            closing.cancel_open("connecting-tab");
+        };
+        // A bounded wait: an attempt that ignored the cancel would otherwise
+        // hang the suite instead of failing it. `join!` is an expression that
+        // awaits inside an async context, so it is wrapped in one to be raced
+        // against the deadline.
+        let both = async move { tokio::join!(open, close) };
+        let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), both)
+            .await
+            .expect("a cancelled attempt must stop, not wait for its handshake");
+        let error = result.expect_err("a cancelled open must not wait for its handshake");
+        assert_eq!(error.code, crate::error::ErrorCode::Cancelled);
+        assert!(
+            error.to_string().contains("connecting-tab"),
+            "the message has to name the tab: {error}"
+        );
+    }
+
+    /// An attempt nobody cancels still returns exactly what it produced.
+    #[tokio::test]
+    async fn an_attempt_that_ends_first_returns_its_own_result() {
+        let sessions = session::SessionManager::default();
+        let error = cancellable_open(&sessions, "failed-tab", async {
+            Result::<OpenSessionOutcome>::Err(AppError::connection_failed("dial failed"))
+        })
+        .await
+        .expect_err("the dial failed");
+        assert_eq!(error.code, crate::error::ErrorCode::ConnectionFailed);
+        assert!(error.to_string().contains("dial failed"));
+    }
 }

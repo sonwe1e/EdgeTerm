@@ -602,12 +602,3 @@ fn is_remote_root(path: &str) -> bool {
     let trimmed = path.trim_end_matches('/');
     trimmed.is_empty() || matches!(trimmed, "." | "..")
 }
-
-pub(super) fn expand_tilde(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Some(home) = dirs::home_dir() {
-            return home.join(rest).to_string_lossy().into_owned();
-        }
-    }
-    path.to_string()
-}

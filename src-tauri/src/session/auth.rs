@@ -117,6 +117,14 @@ impl<'a> AuthPrompter<'a> {
         }
     }
 
+    /// Whether a challenge put here can reach a person. Background reconnects
+    /// may use saved credentials but must not open dialogs, so a caller that is
+    /// about to ask for something only the user can type checks this first and
+    /// reports its own error instead of a prompt-shaped one.
+    pub fn can_ask(&self) -> bool {
+        !matches!(self.sink, Sink::Background)
+    }
+
     /// Puts one round of questions to the user and waits. `None` means the
     /// user cancelled and the connection attempt should stop.
     pub async fn ask(&self, challenge: Challenge) -> Result<Option<Vec<String>>> {

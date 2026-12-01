@@ -16,6 +16,7 @@ use russh::keys::HashAlg;
 use serde::Serialize;
 
 use crate::error::{AppError, ErrorCode, Result};
+use crate::session::expand_tilde;
 
 /// What a private key file holds, in the form the setup dialog shows before
 /// anything is installed on a server.
@@ -74,7 +75,12 @@ impl ssh_key::rand_core::TryCryptoRng for KeyRandom {}
 
 /// Reads the private key file at `path`, decrypting it with `passphrase`
 /// when it is encrypted. The flag says whether a passphrase was needed.
+///
+/// A leading `~` is expanded before the file is opened, so the `~/.ssh/…`
+/// path the setup dialog offers works on every platform.
 pub(crate) fn load_private_key(path: &str, passphrase: Option<&str>) -> Result<(PrivateKey, bool)> {
+    let path = expand_tilde(path);
+    let path = path.as_str();
     let pem = std::fs::read(path).map_err(|error| {
         AppError::from_io(format!("cannot read the private key {path}"), &error)
     })?;
@@ -111,9 +117,36 @@ pub(crate) fn inspect_private_key(path: &str, passphrase: Option<&str>) -> Resul
     summarize(&key, encrypted)
 }
 
+/// Whether the private key file at `path` says it is encrypted, which is what
+/// decides that the connect flow may ask for a passphrase. The error a loader
+/// produces for a missing or wrong passphrase has no one shape across OpenSSH,
+/// PKCS#8, PKCS#5 and PuTTY files, so the answer is read from the file itself.
+pub(crate) fn file_is_encrypted(path: &str) -> bool {
+    let Ok(text) = std::fs::read_to_string(expand_tilde(path)) else {
+        return false;
+    };
+    if let Ok(key) = PrivateKey::from_openssh(&text) {
+        return key.is_encrypted();
+    }
+    if text.contains("ENCRYPTED PRIVATE KEY") || text.contains("Proc-Type: 4,ENCRYPTED") {
+        return true;
+    }
+    // PuTTY PPK names its cipher on an `Encryption:` line; `none` is the
+    // unencrypted spelling.
+    text.lines().any(|line| {
+        line.trim()
+            .strip_prefix("Encryption:")
+            .is_some_and(|value| !value.trim().eq_ignore_ascii_case("none"))
+    })
+}
+
 /// Generates a new Ed25519 key at `path`. The file must not exist and is
 /// written with owner-only permissions; an optional passphrase encrypts it.
+/// The folder holding it is created first, so the `~/.ssh/id_ed25519` path the
+/// dialog offers works on a first run that has no `~/.ssh` yet.
 pub(crate) fn generate_private_key(path: &str, passphrase: Option<&str>) -> Result<KeySummary> {
+    let path = expand_tilde(path);
+    let path = Path::new(&path);
     let passphrase = passphrase.filter(|passphrase| !passphrase.is_empty());
     let mut rng = KeyRandom::new();
     let key = PrivateKey::random(&mut rng, Algorithm::Ed25519)
@@ -127,8 +160,41 @@ pub(crate) fn generate_private_key(path: &str, passphrase: Option<&str>) -> Resu
     let pem = key
         .to_openssh(LineEnding::LF)
         .map_err(|error| AppError::new(format!("cannot encode the new private key: {error}")))?;
-    write_new_owner_only(Path::new(path), pem.as_bytes())?;
+    create_key_directory(path)?;
+    write_new_owner_only(path, pem.as_bytes())?;
     summarize(&key, passphrase.is_some())
+}
+
+/// Creates the folder a new key is written into, when it does not exist yet:
+/// the setup dialog's first-run path is `~/.ssh/id_ed25519`, and `~/.ssh` is
+/// exactly the folder a fresh account lacks. Owner-only on Unix, the way
+/// `ssh-keygen` leaves it; an existing folder keeps its own permissions.
+fn create_key_directory(path: &Path) -> Result<()> {
+    let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    else {
+        return Ok(());
+    };
+    if parent.is_dir() {
+        return Ok(());
+    }
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(parent).map_err(|error| {
+        AppError::from_io(
+            format!(
+                "cannot create the folder {} for the new private key",
+                parent.display()
+            ),
+            &error,
+        )
+    })
 }
 
 /// Writes a brand-new file with owner-only permissions. An existing file is
@@ -285,6 +351,101 @@ mod tests {
         let error = inspect_private_key(&corrupt.to_string_lossy(), None).expect_err("corrupt");
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert!(error.to_string().contains("cannot read the private key"));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The setup dialog's first-run path is `~/.ssh/id_ed25519`, and a fresh
+    /// account has no `~/.ssh` yet: generating must create the folder instead
+    /// of failing with "No such file or directory".
+    #[test]
+    fn generation_creates_the_missing_folder_and_makes_it_owner_only() {
+        let dir = temp_dir("missing-folder");
+        let folder = dir.join(".ssh");
+        let path = folder.join("id_ed25519");
+        let path_text = path.to_string_lossy().into_owned();
+
+        let summary = generate_private_key(&path_text, Some("s3cret")).expect("generate");
+        assert!(summary.encrypted);
+        assert!(path.is_file());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&folder)
+                .expect("the generated folder")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o700, "a new key folder must be owner-only");
+        }
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Which files the connect flow may ask a passphrase for: the loader's
+    /// error for a missing or wrong passphrase is not one shape across the key
+    /// formats, so the decision comes from the file's own text.
+    #[test]
+    fn the_encryption_check_recognises_each_format_it_has_to_ask_for() {
+        let dir = temp_dir("encryption-check");
+        let plain = dir.join("id_ed25519");
+        let plain = plain.to_string_lossy().into_owned();
+        generate_private_key(&plain, None).expect("generate plain key");
+        assert!(!file_is_encrypted(&plain), "an unencrypted OpenSSH key");
+
+        let encrypted = dir.join("id_ed25519_encrypted");
+        let encrypted = encrypted.to_string_lossy().into_owned();
+        generate_private_key(&encrypted, Some("s3cret")).expect("generate encrypted key");
+        assert!(file_is_encrypted(&encrypted), "an encrypted OpenSSH key");
+
+        let ppk = dir.join("putty.ppk");
+        std::fs::write(
+            &ppk,
+            "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: aes256-cbc\n",
+        )
+        .expect("stage encrypted ppk");
+        let ppk = ppk.to_string_lossy().into_owned();
+        assert!(file_is_encrypted(&ppk), "an encrypted PuTTY key");
+        std::fs::write(
+            &ppk,
+            "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\n",
+        )
+        .expect("stage unencrypted ppk");
+        assert!(!file_is_encrypted(&ppk), "an unencrypted PuTTY key");
+
+        // The other encrypted containers name themselves in their header; the
+        // marker is all the connect flow checks, so these fixtures only have to
+        // carry the header text, not decryptable key material.
+        let pkcs8 = dir.join("pkcs8.pem");
+        std::fs::write(
+            &pkcs8,
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n",
+        )
+        .expect("stage pkcs8");
+        assert!(
+            file_is_encrypted(&pkcs8.to_string_lossy()),
+            "a PKCS#8 encrypted key"
+        );
+
+        let pkcs5 = dir.join("pkcs5.pem");
+        std::fs::write(
+            &pkcs5,
+            "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\
+             DEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF\n\nAAAA\n\
+             -----END RSA PRIVATE KEY-----\n",
+        )
+        .expect("stage pkcs5");
+        assert!(
+            file_is_encrypted(&pkcs5.to_string_lossy()),
+            "a PKCS#5 encrypted key"
+        );
+
+        // A path that is not key material must not turn into a passphrase
+        // prompt; neither must one with no file behind it.
+        let notes = dir.join("notes.txt");
+        std::fs::write(&notes, "not a key").expect("stage notes");
+        assert!(!file_is_encrypted(&notes.to_string_lossy()));
+        assert!(!file_is_encrypted(&dir.join("missing").to_string_lossy()));
 
         std::fs::remove_dir_all(&dir).ok();
     }

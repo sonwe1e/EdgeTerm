@@ -1,6 +1,7 @@
 //! Automatic reuse of authenticated transports, with per-identity single flight.
 use super::{
     auth::AuthPrompter,
+    expand_tilde,
     ssh::{self, SftpConnectOutcome, SharedTransport},
 };
 use crate::{
@@ -19,20 +20,39 @@ pub(super) struct ReuseKey([u8; 32]);
 impl ReuseKey {
     fn of(profile: &SessionProfile, jumps: &[SessionProfile]) -> Result<Self> {
         fn identity(profile: &SessionProfile) -> Result<serde_json::Value> {
-            let key_digest = match profile.private_key_path.as_deref().filter(|p| {
-                !p.is_empty()
-                    && profile.auth.unwrap_or_default() == crate::model::AuthKind::PublicKey
-            }) {
-                Some(path) => {
-                    let file = std::fs::File::open(path)?;
-                    if file.metadata()?.len() > 1024 * 1024 {
-                        return Err(AppError::new("private key is too large"));
+            // The dialog offers `~/.ssh/id_ed25519`, so the path is expanded
+            // before it is read here and before it is hashed: two spellings of
+            // the same key must share one authenticated connection.
+            let key_path = profile
+                .private_key_path
+                .as_deref()
+                .filter(|path| !path.is_empty())
+                .map(expand_tilde);
+            let public_key_auth =
+                profile.auth.unwrap_or_default() == crate::model::AuthKind::PublicKey;
+            let key_digest = match &key_path {
+                Some(path) if public_key_auth => {
+                    let read_error = |error: &std::io::Error| {
+                        AppError::from_io(
+                            format!(
+                                "cannot read the private key {path} configured for this login \
+                                 (privateKeyPath)"
+                            ),
+                            error,
+                        )
+                    };
+                    let file = std::fs::File::open(path).map_err(|error| read_error(&error))?;
+                    let metadata = file.metadata().map_err(|error| read_error(&error))?;
+                    if metadata.len() > 1024 * 1024 {
+                        return Err(private_key_too_large(path));
                     }
                     use std::io::Read;
                     let mut content = Vec::new();
-                    file.take(1024 * 1024 + 1).read_to_end(&mut content)?;
+                    file.take(1024 * 1024 + 1)
+                        .read_to_end(&mut content)
+                        .map_err(|error| read_error(&error))?;
                     if content.len() > 1024 * 1024 {
-                        return Err(AppError::new("private key is too large"));
+                        return Err(private_key_too_large(path));
                     }
                     Some(
                         ring::digest::digest(&ring::digest::SHA256, &content)
@@ -40,11 +60,11 @@ impl ReuseKey {
                             .to_vec(),
                     )
                 }
-                None => None,
+                _ => None,
             };
             Ok(
                 serde_json::json!({"host":profile.host,"port":profile.port.unwrap_or(22),"username":profile.username,
-                "auth":profile.auth,"password":profile.password,"privateKeyPath":profile.private_key_path,
+                "auth":profile.auth,"password":profile.password,"privateKeyPath":key_path,
                 "passphrase":profile.passphrase,"keyDigest":key_digest,"jumpProfileIds":profile.jump_ids()}),
             )
         }
@@ -56,6 +76,14 @@ impl ReuseKey {
         bytes.copy_from_slice(digest.as_ref());
         Ok(Self(bytes))
     }
+}
+
+/// A key the reuse check cannot hash without reading the whole file: refusing
+/// is cheaper than hashing whatever a user pointed the setting at.
+fn private_key_too_large(path: &str) -> AppError {
+    AppError::invalid_input(format!(
+        "the private key {path} is too large to identify the login (over 1 MiB)"
+    ))
 }
 #[derive(Clone)]
 enum Flight {
@@ -267,6 +295,41 @@ mod tests {
         assert!(before != ReuseKey::of(&changed, &[]).unwrap());
         std::fs::remove_file(file).unwrap();
     }
+
+    /// A key path typed the way the dialog offers it (`~/.ssh/…`) has to be
+    /// read from the same place the connect flow will read it from, and a
+    /// failure has to name the setting and the file — the raw `NotFound` this
+    /// used to surface said neither.
+    #[test]
+    fn a_tilde_key_path_is_expanded_and_reported_by_name() {
+        let mut profile = profile();
+        profile.auth = Some(crate::model::AuthKind::PublicKey);
+        profile.private_key_path = Some("~/edgeterm-fixture-no-such-key".into());
+        // The key type is not `Debug` on purpose (it holds secrets); unpack the
+        // failure instead of asking `expect_err` to print it.
+        let error = match ReuseKey::of(&profile, &[]) {
+            Ok(_) => panic!("no key file exists there"),
+            Err(error) => error,
+        };
+        let message = error.to_string();
+        // Without a home directory there is no expansion to assert.
+        let Some(home) = dirs::home_dir() else {
+            return;
+        };
+        let expected = home
+            .join("edgeterm-fixture-no-such-key")
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            message.contains(expected.as_str()),
+            "the message must name the expanded file it could not read: {message}"
+        );
+        assert!(
+            message.contains("privateKeyPath"),
+            "the message must name the setting the path came from: {message}"
+        );
+    }
+
     #[tokio::test]
     async fn cancelling_a_leader_releases_waiters_and_allows_a_new_attempt() {
         let pool = ConnectionPool::default();

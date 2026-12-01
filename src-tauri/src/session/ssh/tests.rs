@@ -1287,6 +1287,44 @@ async fn a_refused_public_key_is_reported_as_a_refused_key() {
     assert!(user.lock().asked().is_empty());
 }
 
+/// A host imported from `~/.ssh/config` is filed as public-key when a default
+/// identity exists on this machine, while its server may only take a password.
+/// The refused key has to fall back to the password prompt instead of ending
+/// the login (audit #12), and the prompt is put to the user because only they
+/// can supply that password.
+#[tokio::test]
+async fn a_refused_key_host_that_offers_password_asks_for_one() {
+    let server =
+        AuthServer::new(FirstReply::Refused(&[MethodKind::Password]), &[]).accepting("rotated");
+    let answers = server.answers.clone();
+    let mut handle = handshake(server).await;
+
+    let key = SecretKeyFile::new(&test_key(2));
+    let user = Mutex::new(CannedAnswers::new([vec!["rotated".to_string()]]));
+    authenticate(
+        &mut handle,
+        &public_key_profile(&key),
+        "alice",
+        "imported.example:22",
+        &AuthPrompter::canned(&user),
+        AuthFlow::Interactive,
+        &request(),
+    )
+    .await
+    .expect("the password fallback completes the login");
+
+    assert_eq!(
+        *answers.lock(),
+        vec![vec!["rotated".to_string()]],
+        "the typed password is what the server accepted"
+    );
+    let user = user.lock();
+    let asked = user.asked();
+    assert_eq!(asked.len(), 1, "one password prompt, no passphrase prompt");
+    assert_eq!(asked[0].name, "Password Required");
+    assert_eq!(asked[0].prompts, password_question());
+}
+
 /// An accepted credential whose account still needs a factor EdgeTerm
 /// cannot run says so, rather than blaming the credential. russh's own
 /// test server cannot set the partial-success flag, so the wording is

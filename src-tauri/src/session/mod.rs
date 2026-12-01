@@ -16,6 +16,7 @@ pub mod telnet;
 pub mod transfer;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use encoding_rs::Encoding;
 use parking_lot::Mutex;
@@ -23,7 +24,7 @@ use serde::Serialize;
 #[cfg(test)]
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use self::output::{OutputChannel, OUTPUT_CHUNK};
 use self::recording::Recorder;
@@ -115,9 +116,17 @@ pub struct SessionHandle {
     pub owner_thread: Option<std::thread::JoinHandle<()>>,
 }
 
+/// The session starts that have not registered a `SessionHandle` yet, keyed by
+/// the id the frontend minted. A close can then stop a handshake that would
+/// otherwise run out its own deadline — 30 s per SSH hop — while the tab is
+/// already gone.
+type OpeningAttempts = Arc<Mutex<HashMap<String, Arc<watch::Sender<bool>>>>>;
+
 #[derive(Default)]
 pub struct SessionManager {
     sessions: Mutex<HashMap<String, SessionHandle>>,
+    /// Attempts still dialling and authenticating; see [`SessionOpenGuard`].
+    opening: OpeningAttempts,
 }
 
 impl SessionManager {
@@ -127,6 +136,47 @@ impl SessionManager {
 
     pub fn remove(&self, id: &str) -> Option<SessionHandle> {
         self.sessions.lock().remove(id)
+    }
+
+    /// Registers a session start before anything is dialled, so `close_session`
+    /// can stop it while its handshake is still in flight. A previous start
+    /// under the same id — a reconnect racing the attempt it replaces — is
+    /// cancelled too: only one attempt may dial for one id.
+    pub fn begin_open(&self, id: &str) -> SessionOpenGuard {
+        let (sender, receiver) = watch::channel(false);
+        let sender = Arc::new(sender);
+        let replaced = self.opening.lock().insert(id.to_string(), sender.clone());
+        if let Some(previous) = replaced {
+            previous.send_replace(true);
+        }
+        SessionOpenGuard {
+            opening: self.opening.clone(),
+            id: id.to_string(),
+            sender,
+            cancelled: receiver,
+        }
+    }
+
+    /// Stops a session start that has not finished, if one is still running
+    /// under `id`. A close names a tab that may only be *connecting*, and that
+    /// attempt has no `SessionHandle` to remove.
+    pub fn cancel_open(&self, id: &str) {
+        // The registration is cloned out before it is signalled, so a woken
+        // attempt never runs under this lock.
+        let attempt = self.opening.lock().get(id).cloned();
+        if let Some(attempt) = attempt {
+            attempt.send_replace(true);
+        }
+    }
+
+    /// Stops a session start that has not finished and takes the live handle,
+    /// if there is one: one close has to reach a tab that is still connecting
+    /// as well as one that already registered. The caller sends the `Close`
+    /// command and does the rest of the per-session cleanup, which belongs to
+    /// the command layer's other stores.
+    pub fn close(&self, id: &str) -> Option<SessionHandle> {
+        self.cancel_open(id);
+        self.remove(id)
     }
 
     /// A live owner may accept new session-scoped work. Already-registered
@@ -201,6 +251,44 @@ impl SessionManager {
         self.send(id, SessionCommand::QueryCwd { reply })?;
         rx.await
             .map_err(|_| AppError::new("session closed before the request completed"))?
+    }
+}
+
+/// One session start, registered with [`SessionManager::begin_open`] until it
+/// either registers a `SessionHandle` or fails. Dropping it — on every path,
+/// including cancellation — takes the registration back out.
+pub struct SessionOpenGuard {
+    opening: OpeningAttempts,
+    id: String,
+    sender: Arc<watch::Sender<bool>>,
+    cancelled: watch::Receiver<bool>,
+}
+
+impl SessionOpenGuard {
+    /// Resolves as soon as `close_session` asks this attempt to stop. The
+    /// caller races it against the attempt itself, so a dial stuck in its own
+    /// deadline is abandoned instead of waited out.
+    pub async fn cancelled(&mut self) {
+        if *self.cancelled.borrow() {
+            return;
+        }
+        // The guard holds the sender, so the channel never closes: a change to
+        // `true` is the only way this returns.
+        let _ = self.cancelled.changed().await;
+    }
+}
+
+impl Drop for SessionOpenGuard {
+    fn drop(&mut self) {
+        let mut opening = self.opening.lock();
+        // A newer attempt under the same id may already own the registration;
+        // removing it here would orphan that attempt's cancellation.
+        if opening
+            .get(&self.id)
+            .is_some_and(|current| Arc::ptr_eq(current, &self.sender))
+        {
+            opening.remove(&self.id);
+        }
     }
 }
 
@@ -399,6 +487,39 @@ pub fn join_remote(base: &str, name: &str) -> String {
     } else {
         format!("{base}/{name}")
     }
+}
+
+/// Expands a leading `~` in a user-typed local path: `~` alone, and `~/…` or
+/// `~\…` — both separators, so a Windows user's `~\.ssh\id_ed25519` and a Unix
+/// user's `~/.ssh/id_ed25519` name the same file. `~user` is not expanded (this
+/// app has no passwd lookup), and neither is anything when no home directory is
+/// known. A bare `~`, `~/` or `~\` is the home directory itself, with no
+/// trailing separator — the expanded value also appears in error messages, and
+/// `C:\Users\me\` reads worse than `C:\Users\me` there. A rest is joined as a
+/// path rather than by string concatenation, so either separator still names
+/// the same file on Windows.
+pub(crate) fn expand_tilde_with(path: &str, home: Option<&std::path::Path>) -> String {
+    let Some(home) = home else {
+        return path.to_string();
+    };
+    let Some(rest) = path.strip_prefix('~') else {
+        return path.to_string();
+    };
+    if !(rest.is_empty() || rest.starts_with(['/', '\\'])) {
+        return path.to_string();
+    }
+    let rest = rest.trim_start_matches(['/', '\\']);
+    if rest.is_empty() {
+        return home.to_string_lossy().into_owned();
+    }
+    home.join(rest).to_string_lossy().into_owned()
+}
+
+/// [`expand_tilde_with`] against this account's home directory. Used wherever
+/// the user may type `~`: a private key path, a Filer location.
+pub(crate) fn expand_tilde(path: &str) -> String {
+    let home = dirs::home_dir();
+    expand_tilde_with(path, home.as_deref())
 }
 
 /// How many entries one recursive delete may touch, and how deep it may
@@ -817,5 +938,131 @@ mod tests {
         assert_eq!(bytes, b"ls \xc4\xe3\xba\xc3\r".to_vec());
 
         assert!(manager.write_text("missing", "x").is_err());
+    }
+
+    /// A close names a tab that may still be connecting: the registration made
+    /// by `begin_open` is what lets it stop the handshake, and every exit path
+    /// has to take that registration back out.
+    #[tokio::test]
+    async fn a_closed_attempt_is_told_to_stop_and_its_registration_is_taken_back() {
+        let manager = SessionManager::default();
+        let mut opening = manager.begin_open("connecting");
+        manager.cancel_open("connecting");
+        tokio::time::timeout(std::time::Duration::from_secs(1), opening.cancelled())
+            .await
+            .expect("the close must reach the attempt before its handshake deadline");
+        drop(opening);
+        assert!(
+            manager.opening.lock().is_empty(),
+            "the registration must be taken back when the attempt ends"
+        );
+
+        // A newer attempt under the same id cancels the older one — a
+        // reconnect must not queue behind the attempt it replaces — and the
+        // older attempt's drop must leave the newer registration in place.
+        let mut older = manager.begin_open("reconnecting");
+        let mut newer = manager.begin_open("reconnecting");
+        tokio::time::timeout(std::time::Duration::from_secs(1), older.cancelled())
+            .await
+            .expect("a replaced attempt is cancelled");
+        drop(older);
+        assert!(
+            manager.opening.lock().contains_key("reconnecting"),
+            "the newer attempt still owns the id"
+        );
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(20), newer.cancelled())
+                .await
+                .is_err(),
+            "the newer attempt must not be cancelled by the older one"
+        );
+        drop(newer);
+        assert!(manager.opening.lock().is_empty());
+
+        // Closing something that never opened cancels nothing, which is the
+        // ordinary case of closing an already-closed tab.
+        manager.cancel_open("never-opened");
+        assert!(manager.opening.lock().is_empty());
+    }
+
+    /// A close has to reach both kinds of tab through one step: a still
+    /// connecting attempt is cancelled, and a live handle is taken so the
+    /// caller can send it `Close`. `close_session` calls exactly this.
+    #[tokio::test]
+    async fn closing_takes_the_handle_and_cancels_a_connecting_attempt() {
+        let manager = SessionManager::default();
+        let mut opening = manager.begin_open("connecting");
+        assert!(
+            manager.close("connecting").is_none(),
+            "no handle exists before the session is up"
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(1), opening.cancelled())
+            .await
+            .expect("the close must cancel the attempt that was still connecting");
+        drop(opening);
+        assert!(manager.opening.lock().is_empty());
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        manager.insert(SessionHandle {
+            info: SessionInfo {
+                id: "live".into(),
+                profile_id: None,
+                name: "test".into(),
+                kind: SessionKind::Ssh,
+                protocol: "ssh".into(),
+                address: "example.test:22".into(),
+                color: None,
+                supports_remote_files: true,
+                recording: None,
+                legacy_algorithms: Vec::new(),
+                shared_connection: false,
+            },
+            tx,
+            encoding: encoding_rs::UTF_8,
+            owner_thread: None,
+        });
+        let handle = manager.close("live").expect("the live handle comes back");
+        assert_eq!(handle.info.id, "live");
+        assert!(!manager.is_open("live"), "the close takes the handle out");
+        handle
+            .tx
+            .send(SessionCommand::Close)
+            .expect("the handle still owns the command channel");
+        assert!(matches!(rx.recv().await, Some(SessionCommand::Close)));
+    }
+
+    #[test]
+    fn tilde_expansion_takes_both_separators_and_leaves_other_paths_alone() {
+        let home = if cfg!(windows) {
+            std::path::Path::new(r"C:\Users\me")
+        } else {
+            std::path::Path::new("/home/me")
+        };
+        // `~`, `~/` and `~\` name the home directory itself, with no trailing
+        // separator: that value also ends up in error messages.
+        for bare in ["~", "~/", r"~\"] {
+            assert_eq!(
+                expand_tilde_with(bare, Some(home)),
+                home.to_string_lossy().into_owned(),
+                "{bare}"
+            );
+        }
+        let nested = home.join("nested").to_string_lossy().into_owned();
+        assert_eq!(expand_tilde_with("~/nested", Some(home)), nested);
+        assert_eq!(expand_tilde_with(r"~\nested", Some(home)), nested);
+        assert_eq!(expand_tilde_with("~me/nested", Some(home)), "~me/nested");
+        assert_eq!(
+            expand_tilde_with("/absolute/nested", Some(home)),
+            "/absolute/nested"
+        );
+        assert_eq!(
+            expand_tilde_with("relative/nested", Some(home)),
+            "relative/nested"
+        );
+        // Without a known home the path is left exactly as typed, so the error
+        // the user gets names what they entered.
+        assert_eq!(expand_tilde_with("~", None), "~");
+        assert_eq!(expand_tilde_with("~/nested", None), "~/nested");
+        assert_eq!(expand_tilde_with(r"~\nested", None), r"~\nested");
     }
 }

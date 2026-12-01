@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::VecDeque;
 use std::pin::Pin;
 
 /// The read side of a shell channel, or a scripted stream standing in for one
@@ -56,6 +57,60 @@ type Writing = std::pin::Pin<
     >,
 >;
 
+/// One input write the loop took off the command queue while the remote had
+/// not yet let the previous one through: it keeps its place in line and starts
+/// as soon as the channel window moves.
+struct DeferredWrite {
+    data: Vec<u8>,
+    reply: Option<tokio::sync::oneshot::Sender<crate::error::Result<()>>>,
+}
+
+/// Runs one Filer request beside the session loop. It uses the shared transport
+/// and its own SFTP subsystem, never the shell channel's writer, so a stalled
+/// shell write does not queue file browsing behind the remote's window.
+fn spawn_sftp(
+    transport: &Option<Arc<SharedTransport>>,
+    slot: &Arc<tokio::sync::Mutex<Option<Arc<SftpSession>>>>,
+    request: SftpRequest,
+    reply: tokio::sync::oneshot::Sender<crate::error::Result<SftpResponse>>,
+) {
+    match transport {
+        Some(transport) => {
+            let transport = transport.clone();
+            let slot = slot.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = reply.send(browse_sftp(transport, slot, request).await);
+            });
+        }
+        None => {
+            let _ = reply.send(Err(AppError::new(
+                "this session has no connection to run that on",
+            )));
+        }
+    }
+}
+
+/// Asks the server for the shell's working directory over a fresh exec channel
+/// of the same connection, independently of the shell channel's write side.
+fn spawn_cwd(
+    handle: &Option<Arc<Handle<Client>>>,
+    cwd_token: &str,
+    reply: tokio::sync::oneshot::Sender<crate::error::Result<String>>,
+) {
+    match handle {
+        Some(handle) => {
+            let handle = handle.clone();
+            let cwd_token = cwd_token.to_string();
+            tauri::async_runtime::spawn(async move {
+                let _ = reply.send(remote_cwd(handle, &cwd_token).await);
+            });
+        }
+        None => {
+            let _ = reply.send(Err(AppError::new("this session has no connection to ask")));
+        }
+    }
+}
+
 /// The write side of the same channel, or a scripted stand-in that records what
 /// was sent and can be held open, which is how a stalled write is reproduced.
 enum ShellWriter {
@@ -104,7 +159,7 @@ pub fn spawn(
     app: AppHandle,
     id: String,
     conn: SshConnection,
-    mut rx: UnboundedReceiver<SessionCommand>,
+    rx: UnboundedReceiver<SessionCommand>,
     recorder: Option<Recorder>,
     output: crate::session::output::OutputChannel,
 ) {
@@ -189,6 +244,12 @@ async fn drive(
     // waits for it, which is what the channel window makes it do anyway.
     let mut writer_slot: Option<ShellWriter> = Some(writer);
     let mut writing: Option<Writing> = None;
+    // Commands received while a write owns the writer. Input waits its turn
+    // (the remote's window would make it wait anyway) and a resize is applied
+    // once the writer is free; Filer and working-directory requests never need
+    // the writer and are run as soon as they arrive.
+    let mut queued_writes: VecDeque<DeferredWrite> = VecDeque::new();
+    let mut queued_resize: Option<(u16, u16)> = None;
 
     loop {
         if pump.is_closed() && writing.is_none() {
@@ -197,11 +258,63 @@ async fn drive(
             }
             break;
         }
+        if writing.is_none() {
+            // Whatever arrived behind the previous write goes first, in order.
+            if let Some((cols, rows)) = queued_resize.take() {
+                if let Some(writer) = writer_slot.as_mut() {
+                    let _ = writer.resize(cols as u32, rows as u32).await;
+                }
+                continue;
+            }
+            if let Some(next) = queued_writes.pop_front() {
+                let mut writer = writer_slot.take().expect("idle writer");
+                writing = Some(Box::pin(async move {
+                    let result = writer.data(next.data).await;
+                    (writer, result, next.reply)
+                }));
+                continue;
+            }
+        }
         if let Some(write) = writing.as_mut() {
             tokio::select! {
                 msg = reader.wait(), if pump.can_read() => {
                     if read_output(msg, pump, &mut exit_status, &mut lost) {
                         break;
+                    }
+                }
+                cmd = rx.recv() => {
+                    match cmd {
+                        // The writer belongs to the in-flight write, so the
+                        // next input keeps its place in line instead of
+                        // replacing or joining it.
+                        Some(SessionCommand::Write(data)) => queued_writes.push_back(
+                            DeferredWrite { data, reply: None },
+                        ),
+                        Some(SessionCommand::WriteConfirmed { data, reply }) => {
+                            queued_writes.push_back(DeferredWrite {
+                                data,
+                                reply: Some(reply),
+                            });
+                        }
+                        Some(SessionCommand::Resize { cols, rows }) => {
+                            queued_resize = Some((cols, rows));
+                        }
+                        Some(SessionCommand::Sftp { request, reply }) => {
+                            spawn_sftp(&transport, &sftp, request, reply);
+                        }
+                        Some(SessionCommand::QueryCwd { reply }) => {
+                            spawn_cwd(&handle, &cwd_token, reply);
+                        }
+                        Some(SessionCommand::Close) | None => {
+                            close_requested = true;
+                            // Dropping the write abandons it: the remote may
+                            // never move its window, and waiting for that is
+                            // exactly what closing must not do. A confirmed
+                            // write's caller sees the dropped reply as the
+                            // session closing.
+                            let _ = writing.take();
+                            break;
+                        }
                     }
                 }
                 _ = pump.ready(), if !pump.is_empty() => pump.flush(),
@@ -250,32 +363,12 @@ async fn drive(
                             let _ = writer.resize(cols as u32, rows as u32).await;
                         };
                     }
-                    Some(SessionCommand::Sftp { request, reply }) => match transport.clone() {
-                        Some(transport) => {
-                            let slot = sftp.clone();
-                            tauri::async_runtime::spawn(async move {
-                                let _ = reply.send(browse_sftp(transport, slot, request).await);
-                            });
-                        }
-                        None => {
-                            let _ = reply.send(Err(AppError::new(
-                                "this session has no connection to run that on",
-                            )));
-                        }
-                    },
-                    Some(SessionCommand::QueryCwd { reply }) => match handle.clone() {
-                        Some(handle) => {
-                            let cwd_token = cwd_token.clone();
-                            tauri::async_runtime::spawn(async move {
-                                let _ = reply.send(remote_cwd(handle, &cwd_token).await);
-                            });
-                        }
-                        None => {
-                            let _ = reply.send(Err(AppError::new(
-                                "this session has no connection to ask",
-                            )));
-                        }
-                    },
+                    Some(SessionCommand::Sftp { request, reply }) => {
+                        spawn_sftp(&transport, &sftp, request, reply);
+                    }
+                    Some(SessionCommand::QueryCwd { reply }) => {
+                        spawn_cwd(&handle, &cwd_token, reply);
+                    }
                     Some(SessionCommand::Close) | None => {
                         close_requested = true;
                         if let Some(mut writer) = writer_slot.take() {
@@ -500,11 +593,101 @@ async fn a_stalled_write_does_not_freeze_the_output_or_the_close() {
         .expect("queued output");
     settle(|| seen.lock().expect("read").as_slice() == b"prompt").await;
 
-    gate.add_permits(1);
+    // A request on its own channel must be answered while the write is still
+    // parked: the Filer and the working-directory probe never need the shell
+    // channel's writer. This session has no connection, so the honest answer
+    // is a refusal — the point is that it arrives now, not after the window.
+    let (reply, answer) = tokio::sync::oneshot::channel();
+    command_tx
+        .send(SessionCommand::QueryCwd { reply })
+        .expect("queued cwd query");
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(5), answer)
+        .await
+        .expect("the query must not wait behind the stalled write")
+        .expect("the loop must answer the query");
+    assert!(
+        answer.is_err(),
+        "a scripted session has no connection to ask"
+    );
+
+    // Close has to finish while the write is still stalled. Releasing the gate
+    // first — what this test used to do — hides the defect it is here to pin:
+    // the loop had no branch that received commands while a write was in
+    // flight, so Close, Sftp and QueryCwd all queued behind the remote's
+    // window.
     command_tx
         .send(SessionCommand::Close)
         .expect("queued close");
-    let end = running.await.expect("the loop finished");
+    let end = tokio::time::timeout(std::time::Duration::from_secs(5), running)
+        .await
+        .expect("the close must not wait for the stalled write")
+        .expect("the loop finished");
+    assert!(end.close_requested);
+    assert!(end.lost.is_none(), "{:?}", end.lost);
+}
+
+/// Input that arrives while an earlier write is still in flight must not be
+/// dropped or reordered: it is queued and sent once the window moves, in the
+/// order the user typed it.
+#[tokio::test]
+async fn input_arriving_behind_a_stalled_write_is_sent_in_order() {
+    use std::sync::Arc;
+
+    // The reader's sender is held (as `_reader_tx`) so the scripted channel
+    // stays open; a closed reader would end the session as a lost connection.
+    let (_reader_tx, reader_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel();
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let writer = ScriptedWriter {
+        sent: Arc::new(std::sync::Mutex::new(Vec::new())),
+        gate: Some(gate.clone()),
+    };
+    let sent = writer.sent.clone();
+
+    let running = tokio::spawn(async move {
+        let streams = crate::session::output::OutputStreams::default();
+        let channel = tauri::ipc::Channel::new(|_| Ok(()));
+        let mut pump = crate::session::OutputPump::new(
+            streams.open("t", "tok".into(), channel).expect("opened"),
+            None,
+        );
+        let end = drive(
+            ShellReader::Scripted(reader_rx),
+            ShellWriter::Scripted(writer),
+            command_rx,
+            &mut pump,
+            None,
+            None,
+            String::new(),
+        )
+        .await;
+        pump.finish().await;
+        end
+    });
+
+    command_tx
+        .send(SessionCommand::Write(b"first".to_vec()))
+        .expect("queued first input");
+    settle(|| sent.lock().expect("read").as_slice() == b"first").await;
+    command_tx
+        .send(SessionCommand::Write(b"second".to_vec()))
+        .expect("queued second input");
+    // The second write cannot start while the first owns the writer.
+    settle(|| sent.lock().expect("read").as_slice() == b"first").await;
+
+    // One permit finishes the first write and starts the second, which then
+    // parks on the empty gate after recording itself.
+    gate.add_permits(1);
+    settle(|| sent.lock().expect("read").as_slice() == b"firstsecond").await;
+    // The second write is still parked here, and Close must still end the
+    // session promptly.
+    command_tx
+        .send(SessionCommand::Close)
+        .expect("queued close");
+    let end = tokio::time::timeout(std::time::Duration::from_secs(5), running)
+        .await
+        .expect("the close must not wait for the queued write")
+        .expect("the loop finished");
     assert!(end.close_requested);
     assert!(end.lost.is_none(), "{:?}", end.lost);
 }

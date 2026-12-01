@@ -1,5 +1,8 @@
 use super::*;
 
+use crate::session::expand_tilde;
+use crate::ssh_keys::file_is_encrypted;
+
 /// Most keyboard-interactive rounds one authentication attempt will answer.
 /// RFC 4256 puts no limit on them, and a server that keeps asking would
 /// otherwise keep the connection — and the user — busy forever.
@@ -89,7 +92,13 @@ pub(super) async fn authenticate<H: client::Handler>(
         AuthKind::Password => {
             request.info("auth", format!("trying the password method for {username}"));
             let outcome = password_method(
-                handle, username, address, prompter, &offered, password, request,
+                handle,
+                username,
+                address,
+                prompter,
+                &offered,
+                password.clone(),
+                request,
             )
             .await?;
             saved = outcome.saved;
@@ -106,12 +115,19 @@ pub(super) async fn authenticate<H: client::Handler>(
                     AppError::invalid_input("public-key auth needs a private key path")
                 })?;
             let path = expand_tilde(&path);
-            let passphrase = profile.passphrase.as_deref().filter(|p| !p.is_empty());
             // The path is diagnosis material; its contents and passphrase are
             // never logged.
             request.info("auth", format!("loading the private key from {path}"));
-            let key = russh::keys::load_secret_key(&path, passphrase)
-                .map_err(|e| AppError::coded(key_code(&e), format!("cannot load {path}: {e}")))?;
+            let key = load_private_key(
+                &path,
+                profile.passphrase.clone(),
+                username,
+                address,
+                prompter,
+                flow,
+                request,
+            )
+            .await?;
             // Modern servers reject SHA-1 RSA signatures; ask the server which
             // hash it accepts before signing.
             let hash = handle.best_supported_rsa_hash().await?.flatten();
@@ -143,12 +159,162 @@ pub(super) async fn authenticate<H: client::Handler>(
         keyboard_interactive(handle, username, address, prompter, saved, note, request).await?;
         return Ok(AuthOutcome::Authenticated);
     }
+
+    // A host imported from `~/.ssh/config` is filed as public-key when this
+    // machine has a default identity, while its server may only take a
+    // password. Offer the password method there instead of failing outright.
+    // Only a person can supply that password, so a key check (already returned
+    // above) and a background reconnect (`can_ask` false) never get a prompt.
+    if auth == AuthKind::PublicKey
+        && flow == AuthFlow::Interactive
+        && prompter.can_ask()
+        && remaining_methods.contains(&MethodKind::Password)
+    {
+        request.info(
+            "auth",
+            format!("{address} offers the password method; trying it for {username}"),
+        );
+        let outcome = password_method(
+            handle,
+            username,
+            address,
+            prompter,
+            &remaining_methods,
+            password,
+            request,
+        )
+        .await?;
+        let PasswordOutcome {
+            result,
+            saved,
+            note,
+        } = outcome;
+        let AuthResult::Failure {
+            remaining_methods,
+            partial_success,
+        } = result
+        else {
+            return Ok(AuthOutcome::Authenticated);
+        };
+        if remaining_methods.contains(&MethodKind::KeyboardInteractive) {
+            keyboard_interactive(handle, username, address, prompter, saved, note, request).await?;
+            return Ok(AuthOutcome::Authenticated);
+        }
+        return Err(auth_failure(
+            AuthKind::Password,
+            username,
+            partial_success,
+            &remaining_methods,
+        ));
+    }
     Err(auth_failure(
         auth,
         username,
         partial_success,
         &remaining_methods,
     ))
+}
+
+/// How many times the user is asked for a private key's passphrase, the way
+/// [`PASSWORD_ATTEMPTS`] bounds the password prompt.
+pub(super) const PASSPHRASE_ATTEMPTS: usize = 3;
+
+/// Shown above the passphrase prompt when the passphrase the profile holds did
+/// not open the key, so a phrase changed elsewhere reads as the cause.
+pub(super) const SAVED_PASSPHRASE_REJECTED: &str = "The saved passphrase was rejected.";
+
+/// Loads the profile's private key, asking the user for its passphrase when
+/// the file is encrypted and the profile holds none, or when the one it holds
+/// does not open it. A saved passphrase is tried once and never again, the way
+/// a refused password is not resent: asking is what a prompt is for.
+///
+/// Only [`AuthFlow::Interactive`] asks. A public-key check runs in a dialog
+/// that cannot put a question to the user, and reports the encrypted key as
+/// unusable instead.
+pub(super) async fn load_private_key(
+    path: &str,
+    saved: Option<String>,
+    username: &str,
+    address: &str,
+    prompter: &AuthPrompter<'_>,
+    flow: AuthFlow,
+    request: &Request,
+) -> Result<russh::keys::PrivateKey> {
+    let load = |passphrase: Option<&str>| {
+        russh::keys::load_secret_key(path, passphrase).map_err(|error| {
+            AppError::coded(key_code(&error), format!("cannot load {path}: {error}"))
+        })
+    };
+    let saved = saved.filter(|passphrase| !passphrase.is_empty());
+    let mut note = "";
+    match load(saved.as_deref()) {
+        Ok(key) => return Ok(key),
+        Err(error) => {
+            // A missing, unreadable or non-key file is its own answer; only an
+            // encrypted file has a question to put to the user, and only where
+            // a user can answer it.
+            if flow != AuthFlow::Interactive || !prompter.can_ask() || !file_is_encrypted(path) {
+                return Err(error);
+            }
+            if saved.is_some() {
+                note = SAVED_PASSPHRASE_REJECTED;
+            }
+        }
+    }
+
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let detail = format!("The private key {path} is encrypted; enter its passphrase.");
+        let challenge = Challenge {
+            address: address.to_string(),
+            username: username.to_string(),
+            name: "Passphrase Required".to_string(),
+            instructions: text_block(&[note, &detail]),
+            prompts: vec![AuthPromptField {
+                prompt: "Passphrase:".to_string(),
+                echo: false,
+            }],
+        };
+        // Only the fact that the prompt was put, never the phrase.
+        request.info("auth", format!("asking {username} for a key passphrase"));
+        let Some(answers) = prompter.ask(challenge).await? else {
+            request.warn(
+                "auth",
+                format!("the passphrase prompt for {username} was cancelled"),
+            );
+            return Err(AppError::cancelled(format!(
+                "authentication for {username} was cancelled"
+            )));
+        };
+        let passphrase = answers.into_iter().next().unwrap_or_default();
+        match load(Some(&passphrase)) {
+            Ok(key) => return Ok(key),
+            Err(_error) => {
+                if attempt >= PASSPHRASE_ATTEMPTS {
+                    // The loader's own error is opaque here — a wrong phrase
+                    // surfaces as a cipher error that would read as `unknown` —
+                    // so the exhausted prompt answers with what the user can
+                    // act on instead.
+                    request.warn(
+                        "auth",
+                        format!(
+                            "the passphrase for {username}'s private key was refused {} times",
+                            PASSPHRASE_ATTEMPTS
+                        ),
+                    );
+                    return Err(AppError::coded(
+                        crate::error::ErrorCode::InvalidInput,
+                        format!(
+                            "the passphrase did not open the private key {path} after {} attempts",
+                            PASSPHRASE_ATTEMPTS
+                        ),
+                    ));
+                }
+                note = "The passphrase did not open the key. Check it and try again.";
+            }
+        }
+    }
 }
 
 /// What a key-only attempt makes of a server's refusal. A key the server
@@ -530,5 +696,285 @@ pub(super) async fn connect_agent() -> Result<DynamicAgentClient> {
         Err(pageant_error) => Err(AppError::new(format!(
             "cannot reach a Windows SSH agent (OpenSSH: {named_pipe_error}; Pageant: {pageant_error})"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diagnostics::Request;
+    use crate::session::auth::{AuthPrompter, CannedAnswers};
+    use parking_lot::Mutex;
+
+    /// An encrypted Ed25519 key written by the same code the setup dialog
+    /// uses, in a scratch folder the caller removes.
+    fn encrypted_key(passphrase: &str) -> (std::path::PathBuf, String) {
+        let dir =
+            std::env::temp_dir().join(format!("edgeterm-auth-passphrase-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("id_ed25519");
+        let path_text = path.to_string_lossy().into_owned();
+        crate::ssh_keys::generate_private_key(&path_text, Some(passphrase))
+            .expect("an encrypted fixture key");
+        (dir, path_text)
+    }
+
+    /// The pre-fix behaviour: an encrypted key with no saved passphrase ended
+    /// the login with "cannot load …: The key is encrypted" instead of asking
+    /// for the phrase the file needs.
+    #[tokio::test]
+    async fn an_encrypted_key_without_a_saved_passphrase_asks_for_one() {
+        let (dir, path) = encrypted_key("s3cret");
+        let expected =
+            crate::ssh_keys::inspect_private_key(&path, Some("s3cret")).expect("inspect fixture");
+        let answers = Mutex::new(CannedAnswers::new([vec!["s3cret".to_string()]]));
+        let request = Request::begin("fixture");
+        let key = load_private_key(
+            &path,
+            None,
+            "alice",
+            "mfa.example:22",
+            &AuthPrompter::canned(&answers),
+            AuthFlow::Interactive,
+            &request,
+        )
+        .await
+        .expect("the typed passphrase opens the key");
+        assert_eq!(
+            key.public_key().to_openssh().expect("public key"),
+            expected.public_key,
+            "the decrypted key has to be the key the file holds"
+        );
+
+        let guard = answers.lock();
+        let asked = guard.asked();
+        assert_eq!(asked.len(), 1, "one round is enough for a correct phrase");
+        assert_eq!(asked[0].address, "mfa.example:22");
+        assert_eq!(asked[0].username, "alice");
+        assert_eq!(asked[0].name, "Passphrase Required");
+        assert_eq!(asked[0].prompts.len(), 1);
+        assert_eq!(asked[0].prompts[0].prompt, "Passphrase:");
+        assert!(
+            !asked[0].prompts[0].echo,
+            "a passphrase is typed into a hidden field"
+        );
+        assert!(
+            asked[0].instructions.contains("is encrypted"),
+            "the prompt has to say what it wants: {}",
+            asked[0].instructions
+        );
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A passphrase saved for the key is tried first; when the file no longer
+    /// opens with it the user is asked again instead of the login failing on a
+    /// phrase the app was holding.
+    #[tokio::test]
+    async fn a_refused_saved_passphrase_becomes_a_prompt() {
+        let (dir, path) = encrypted_key("s3cret");
+        let answers = Mutex::new(CannedAnswers::new([vec!["s3cret".to_string()]]));
+        let request = Request::begin("fixture");
+        load_private_key(
+            &path,
+            Some("rotated-elsewhere".to_string()),
+            "alice",
+            "mfa.example:22",
+            &AuthPrompter::canned(&answers),
+            AuthFlow::Interactive,
+            &request,
+        )
+        .await
+        .expect("the typed passphrase opens the key");
+
+        let guard = answers.lock();
+        let asked = guard.asked();
+        assert_eq!(asked.len(), 1);
+        assert!(
+            asked[0]
+                .instructions
+                .contains("saved passphrase was rejected"),
+            "the user has to learn why they are being asked again: {}",
+            asked[0].instructions
+        );
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The prompt keeps asking up to the same bound the password prompt uses,
+    /// and a user who cancels ends the attempt instead of leaving it waiting.
+    #[tokio::test]
+    async fn a_wrong_passphrase_is_asked_again_and_a_cancel_ends_the_login() {
+        let (dir, path) = encrypted_key("s3cret");
+
+        let answers = Mutex::new(CannedAnswers::new([
+            vec!["wrong".to_string()],
+            vec!["s3cret".to_string()],
+        ]));
+        let request = Request::begin("fixture");
+        load_private_key(
+            &path,
+            None,
+            "alice",
+            "mfa.example:22",
+            &AuthPrompter::canned(&answers),
+            AuthFlow::Interactive,
+            &request,
+        )
+        .await
+        .expect("the second answer opens the key");
+        assert_eq!(
+            answers.lock().asked().len(),
+            2,
+            "a wrong phrase is asked again"
+        );
+
+        // No scripted answer is a cancelled prompt, which ends authentication.
+        let cancelled = Mutex::new(CannedAnswers::default());
+        let request = Request::begin("fixture");
+        let error = load_private_key(
+            &path,
+            None,
+            "alice",
+            "mfa.example:22",
+            &AuthPrompter::canned(&cancelled),
+            AuthFlow::Interactive,
+            &request,
+        )
+        .await
+        .expect_err("a cancelled prompt must not authenticate");
+        assert_eq!(error.code, crate::error::ErrorCode::Cancelled);
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The prompt stops at the same three tries the password prompt uses. The
+    /// scripted fourth answer must never be asked for, so raising
+    /// `PASSPHRASE_ATTEMPTS` — or an off-by-one — turns this red.
+    #[tokio::test]
+    async fn asking_for_a_passphrase_stops_after_three_tries() {
+        let (dir, path) = encrypted_key("s3cret");
+        let answers = Mutex::new(CannedAnswers::new([
+            vec!["a".to_string()],
+            vec!["b".to_string()],
+            vec!["c".to_string()],
+            vec!["s3cret".to_string()],
+        ]));
+        let request = Request::begin("fixture");
+        let error = load_private_key(
+            &path,
+            None,
+            "alice",
+            "mfa.example:22",
+            &AuthPrompter::canned(&answers),
+            AuthFlow::Interactive,
+            &request,
+        )
+        .await
+        .expect_err("three refused passphrases end the attempt");
+        assert_eq!(error.code, crate::error::ErrorCode::InvalidInput);
+        let message = error.to_string();
+        assert!(
+            message.contains("passphrase did not open the private key")
+                && message.contains(path.as_str()),
+            "the failure has to name the key and what was wrong: {message}"
+        );
+        assert_eq!(
+            answers.lock().asked().len(),
+            3,
+            "the fourth scripted answer must never be asked for"
+        );
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Only a file an encrypted key could be hiding in earns a prompt: a path
+    /// with no file behind it, or a file that is not key material, fails at
+    /// once rather than putting a question to the user.
+    #[tokio::test]
+    async fn a_missing_or_non_key_file_is_reported_without_asking() {
+        let dir =
+            std::env::temp_dir().join(format!("edgeterm-auth-unreadable-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let missing = dir.join("nope").to_string_lossy().into_owned();
+        let junk = dir.join("notes.txt");
+        std::fs::write(&junk, "not a private key").expect("stage a non-key file");
+        let junk = junk.to_string_lossy().into_owned();
+
+        for path in [missing.as_str(), junk.as_str()] {
+            let answers = Mutex::new(CannedAnswers::new([vec!["s3cret".to_string()]]));
+            let request = Request::begin("fixture");
+            let error = load_private_key(
+                path,
+                None,
+                "alice",
+                "mfa.example:22",
+                &AuthPrompter::canned(&answers),
+                AuthFlow::Interactive,
+                &request,
+            )
+            .await
+            .expect_err("neither path holds a key to ask about");
+            assert_eq!(error.code, crate::error::ErrorCode::InvalidInput, "{path}");
+            assert!(
+                answers.lock().asked().is_empty(),
+                "no prompt may be put for {path}"
+            );
+        }
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A public-key check runs before anything can put a dialog on screen: it
+    /// must report the encrypted key, not wait for an answer nobody can give.
+    #[tokio::test]
+    async fn a_key_check_reports_an_encrypted_key_without_asking() {
+        let (dir, path) = encrypted_key("s3cret");
+        let answers = Mutex::new(CannedAnswers::new([vec!["s3cret".to_string()]]));
+        let request = Request::begin("fixture");
+        let error = load_private_key(
+            &path,
+            None,
+            "alice",
+            "mfa.example:22",
+            &AuthPrompter::canned(&answers),
+            AuthFlow::PublicKeyOnly,
+            &request,
+        )
+        .await
+        .expect_err("a check cannot answer a prompt");
+        assert_eq!(error.code, crate::error::ErrorCode::InvalidInput);
+        assert!(error.to_string().contains("cannot load"), "{error}");
+        assert!(
+            answers.lock().asked().is_empty(),
+            "a check must not put a prompt to the user"
+        );
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A background reconnect may use saved credentials but cannot put a
+    /// question to anyone: it has to report the encrypted key itself, not the
+    /// prompt-shaped "additional authentication required" the background sink
+    /// answers with.
+    #[tokio::test]
+    async fn a_background_reconnect_reports_the_encrypted_key_without_asking() {
+        let (dir, path) = encrypted_key("s3cret");
+        let request = Request::begin("fixture");
+        let error = load_private_key(
+            &path,
+            None,
+            "alice",
+            "mfa.example:22",
+            &AuthPrompter::background(),
+            AuthFlow::Interactive,
+            &request,
+        )
+        .await
+        .expect_err("nobody can answer a background prompt");
+        assert_eq!(error.code, crate::error::ErrorCode::InvalidInput);
+        assert!(error.to_string().contains("cannot load"), "{error}");
+
+        std::fs::remove_dir_all(dir).ok();
     }
 }

@@ -37,7 +37,7 @@ pub fn list(path: &str) -> Result<DirListing> {
     let target = if path.is_empty() {
         PathBuf::from(home())
     } else {
-        PathBuf::from(expand_tilde(path))
+        PathBuf::from(crate::session::expand_tilde(path))
     };
     let canonical = std::fs::canonicalize(&target)
         .map(strip_verbatim_prefix)
@@ -585,16 +585,6 @@ fn permissions(meta: &std::fs::Metadata) -> Option<u32> {
 #[cfg(not(unix))]
 fn permissions(_meta: &std::fs::Metadata) -> Option<u32> {
     None
-}
-
-fn expand_tilde(path: &str) -> String {
-    if path == "~" {
-        return home();
-    }
-    if let Some(rest) = path.strip_prefix("~/") {
-        return Path::new(&home()).join(rest).to_string_lossy().into_owned();
-    }
-    path.to_string()
 }
 
 #[cfg(test)]
