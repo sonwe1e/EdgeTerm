@@ -2,6 +2,8 @@
 
 易用性审计修复（7 个修复提交 + 文档提交）之后的 Windows x64 开发构建。**不是已发布的 1.8.1**：版本号未升，安装包与已发布 1.8.1 同版本，未替换任何已发布二进制、未签名、未上传。
 
+> **已被替代：本记录中的两份安装包在同一台机器上无法启动**（主线程栈溢出 `0xC00000FD`，首绘路径需要约 1.3 MB 栈而 PE 保留为 1 MB）。请勿分发；修复与重建后的产物见 [startup-stack-overflow-20261202.md](startup-stack-overflow-20261202.md) 与本文末尾「2026-12-02 修复后重建」。已发布 1.8.1（`d94a0231…`）不受影响。
+
 | 项 | 值 |
 | --- | --- |
 | 提交 | `4e952b2`（`git status` 干净） |
@@ -34,3 +36,14 @@
 - 只在 Windows x64 构建；未做 macOS/Linux 产物。
 - 未做真实 sshd／加密私钥端到端验收，未运行浏览器测试套件（`npm run test:browser`）。
 - 若要把这批修复作为正式版本发布，需按 `docs/releases.zh-CN.md` 升 patch 版本（`npm run version:set`）、重新构建并记录新的校验和；本安装包不应被当作已发布 1.8.1 的替换。
+
+## 2026-12-02 修复后重建（替代上面的产物）
+
+`src-tauri/build.rs` 为 `edgeterm` 增加 `/STACK:8388608,65536`，修复启动首绘路径的主线程栈溢出（诊断见 [startup-stack-overflow-20261202.md](startup-stack-overflow-20261202.md)）。重建命令 `npm run tauri:build` 退出 0，产物同路径覆盖：
+
+| 产物 | 大小 | SHA-256 |
+| --- | --- | --- |
+| `EdgeTerm_1.8.1_x64-setup.exe` | 4,277,423 B（4.08 MiB） | `A9BB235F698343FCF974DF62242CD6C78F835D7FD4772D7E17A7D3ECB2D3E68D` |
+| `EdgeTerm_1.8.1_x64_en-US.msi` | 5,550,080 B（5.29 MiB） | `FED50E7790A6DEC83DF0E44D08F86FA7C1C2D010E13B8684E5D7C408998F2839` |
+
+重建后的 `edgeterm.exe`（PE `SizeOfStackReserve=8 MB`、`SizeOfStackCommit=64 KB`）直接运行与静默安装后运行均正常启动（窗口标题 `shell (1) - EdgeTerm`）。上表（2026-12-01）两份产物作废。
