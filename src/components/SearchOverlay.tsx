@@ -349,16 +349,30 @@ export const SearchOverlay = forwardRef<SearchOverlayHandle, Props>(function Sea
     return clearSearch;
   }, [seededQuery, runSearch, clearSearch]);
 
-  // The tab the box opened in. Its seeded query is left unselected there;
-  // after a tab switch the query is selected so typing replaces it. (Kept
-  // as state, not a mutable ref, so StrictMode's repeated effects agree.)
+  // The tab the box opened in. Its seeded query is left unselected there.
+  // (Kept as state, not a mutable ref, so StrictMode's repeated effects agree.)
   const [openedIn] = useState({ tab: tab?.info.id, seeded: query !== "" });
   const tabId = tab?.info.id;
-  const tabKind = tab?.info.kind;
+  const canSearch = !!tab && !isFileSession(tab.info.kind);
+  // Only the opening claims the keyboard. A tab switch used to re-run this
+  // effect, which put focus back in the query and took it from the terminal
+  // the reader had just switched to (typing then went to the find box).
+  const focusClaimed = useRef(false);
   useEffect(() => {
-    if (tabKind && isFileSession(tabKind)) return;
+    if (!canSearch || focusClaimed.current) return;
+    focusClaimed.current = true;
     focusInput(!(openedIn.seeded && tabId === openedIn.tab));
-  }, [tabId, tabKind, openedIn, focusInput]);
+  }, [canSearch, tabId, openedIn, focusInput]);
+
+  // A find box belongs to the terminal it was opened over. It closes when that
+  // terminal goes away - a tab switch, a file-only tab, an empty workspace -
+  // instead of staying mounted over a buffer it never searched (which then
+  // produced a box the next terminal tab had never asked for). `close` hands
+  // the keyboard to the tab now on screen when the box had it.
+  useEffect(() => {
+    if (canSearch && tabId === openedIn.tab) return;
+    close();
+  }, [canSearch, tabId, openedIn, close]);
 
   // Adopt a fresh terminal selection as the query and search it. The input
   // is updated synchronously so the focus that follows sees the new text.

@@ -1,5 +1,7 @@
 import type { Terminal } from "@xterm/xterm";
 import { commands } from "./bindings";
+import { errorText } from "./errorInfo";
+import { t } from "./i18n";
 import { createHistoryCapture } from "./terminalHistoryCapture";
 import type { HistoryRecord } from "./terminalHistory";
 import { prependRecords } from "./terminalHistoryMaterialize";
@@ -40,6 +42,12 @@ export class TerminalColdHistory {
    */
   private cursor = 0;
   private wheelElement: HTMLElement | null = null;
+  /**
+   * Bumped by every clear: a page requested before the clear belongs to the
+   * numbering and the store that the clear just discarded, so it must not be
+   * re-inserted afterwards as if it were the new epoch's history.
+   */
+  private generation = 0;
 
   constructor(options: ColdHistoryOptions) {
     this.options = options;
@@ -62,17 +70,22 @@ export class TerminalColdHistory {
   private async sendBatch(bytes: Uint8Array): Promise<void> {
     try {
       const outcome = await commands.historyAppend(this.options.sessionId, Array.from(bytes));
+      // New lines reached the store, so the top of the live buffer is no
+      // longer the oldest line the store holds: one wheel to the top used to
+      // set `exhausted` for the rest of the session and cold-loading stayed
+      // dead even though the store had grown since.
+      this.exhausted = false;
       if (outcome.droppedLines > 0) {
         // `droppedLines` is the session's running total: repeating it on every
         // batch says the same thing forever. Only the growth is news.
         const dropped = Math.max(0, outcome.droppedLines - this.reportedDrops);
         if (dropped > 0) {
           this.reportedDrops = outcome.droppedLines;
-          this.options.onNotice?.(`dropped ${dropped} oldest lines from the history file`);
+          this.options.onNotice?.(t("history.droppedLines", { n: dropped }));
         }
       }
     } catch (error) {
-      this.options.onNotice?.(`could not add to the history file: ${String(error)}`);
+      this.options.onNotice?.(t("history.appendFailed", { error: errorText(error) }));
     }
   }
 
@@ -91,12 +104,17 @@ export class TerminalColdHistory {
   private readonly onWheel = (event: WheelEvent) => {
     if (event.deltaY >= 0) return;
     if (!this.options.enabled() || this.loading || this.exhausted) return;
+    // vim, less and the other full-screen programs own their own scrolling.
+    // Pulling this session's cold history in there paints rows the program
+    // never asked for over its screen.
+    if (this.options.terminal.buffer.active.type !== "normal") return;
     if (this.options.terminal.buffer.active.viewportY > 0) return;
     void this.loadOlder();
   };
 
   private async loadOlder(): Promise<void> {
     this.loading = true;
+    const generation = this.generation;
     try {
       // history_read pages newest-first; the prepend wants oldest-first.
       // The cursor keeps the next pull strictly older than this one.
@@ -106,11 +124,15 @@ export class TerminalColdHistory {
         this.cursor,
         LOAD_CHUNK_RECORDS,
       );
+      // A clear happened while this page was in flight: its lines belong to a
+      // numbering and a store that no longer exist.
+      if (generation !== this.generation) return;
       if (records.length === 0) {
         this.exhausted = true;
         return;
       }
       const prepended = await prependRecords(this.options.terminal, [...records].reverse());
+      if (generation !== this.generation) return;
       if (prepended <= 0) {
         this.exhausted = true;
         return;
@@ -123,7 +145,7 @@ export class TerminalColdHistory {
       // Stay on the top row: the cold block just became the buffer top.
       this.options.terminal.scrollToTop();
     } catch (error) {
-      this.options.onNotice?.(`could not load older lines: ${String(error)}`);
+      this.options.onNotice?.(t("history.loadOlderFailed", { error: errorText(error) }));
     } finally {
       this.loading = false;
     }
@@ -131,8 +153,14 @@ export class TerminalColdHistory {
 
   /** ED 3 / "clear buffer": the line numbering and the store both reset. */
   cleared(): void {
+    this.generation += 1;
     this.capture?.noteClear();
     this.exhausted = false;
+    // A fresh epoch starts at the newest end. Keeping the old cursor made the
+    // next wheel skip everything the new session appended, and the old drop
+    // total silenced the new epoch's first "dropped" notice.
+    this.cursor = 0;
+    this.reportedDrops = 0;
     void commands.historyClear(this.options.sessionId).catch(() => undefined);
   }
 

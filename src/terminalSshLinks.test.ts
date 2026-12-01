@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { SSH_URI_REGEX } from "./terminalShared";
+import { SSH_URI_REGEX, terminalSshLinkHandler, type Callbacks } from "./terminalShared";
 
 /**
  * The regex the terminal hands the web-links addon for `ssh://` links. The
@@ -35,5 +35,52 @@ describe("SSH_URI_REGEX", () => {
   it("leaves other schemes and bare words alone", () => {
     expect(matches("https://example.com")).toEqual([]);
     expect(matches("ssh example.com")).toEqual([]);
+  });
+});
+
+/**
+ * The addon handler runs on every click of a recognised address. Web links in
+ * the same output already require Ctrl (⌘ on macOS); an SSH link that dialled a
+ * server on a plain click turned "click into the terminal to scroll" and
+ * "select the line" into connection attempts.
+ */
+describe("terminalSshLinkHandler", () => {
+  const callbacks = (onSshLink: (uri: string) => void): Callbacks => ({
+    onData() {},
+    onResize() {},
+    onStatus() {},
+    onCommand() {},
+    onCommandState() {},
+    suggest: () => [],
+    forgetSuggestion() {},
+    onSshLink,
+  });
+  const click = (init: MouseEventInit = {}) =>
+    new MouseEvent("click", { bubbles: true, cancelable: true, ...init });
+
+  it("ignores an unmodified click", () => {
+    const onSshLink = vi.fn();
+    const handler = terminalSshLinkHandler(callbacks(onSshLink));
+    const event = click();
+
+    handler(event, "ssh://root@10.0.0.5");
+
+    expect(onSshLink).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("opens the session on Ctrl+click or Cmd+click", () => {
+    const onSshLink = vi.fn();
+    const handler = terminalSshLinkHandler(callbacks(onSshLink));
+
+    const ctrl = click({ ctrlKey: true });
+    handler(ctrl, "ssh://root@10.0.0.5:2222");
+    expect(onSshLink).toHaveBeenCalledWith("ssh://root@10.0.0.5:2222");
+    expect(ctrl.defaultPrevented).toBe(true);
+
+    const meta = click({ metaKey: true });
+    handler(meta, "ssh://example.com");
+    expect(onSshLink).toHaveBeenCalledTimes(2);
+    expect(onSshLink).toHaveBeenLastCalledWith("ssh://example.com");
   });
 });

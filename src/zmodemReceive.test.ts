@@ -111,6 +111,78 @@ describe("ZMODEM receive cancellation", () => {
     expect(notices).not.toContain("ZMODEM received big.bin (1.50 MiB)");
   }, 20000);
 
+  it("ends the session when a partial download is cancelled", async () => {
+    // Cancelling with a write in flight used to return before `session.abort()`:
+    // `activeSession` stayed set because only the peer's own end clears it, and
+    // the terminal drops every keystroke while a transfer is "active"
+    // (`TerminalController.handleData`). A peer that stalls after the cancel -
+    // exactly the case the cancel control exists for - therefore locked the
+    // terminal until the tab was closed. The abort bytes were skipped too, so
+    // the remote was never told.
+    const size = FILE_CHUNK_SIZE + 512 * 1024;
+    const content = Uint8Array.from({ length: size }, (_, i) => (i * 7) & 255);
+    let delivering = true;
+    let cancelled = false;
+    let writesAtCancel = 0;
+    let writeCount = 0;
+    let receiver!: ZmodemController;
+    const writes: { id: string; bytes: Uint8Array }[] = [];
+    vi.mocked(dialog.open).mockResolvedValue(["stalled.bin"]);
+    vi.mocked(dialog.save).mockImplementation(async (o) => o!.defaultPath!);
+    vi.mocked(api.zmodemFileInfo).mockImplementation(async (target) => ({
+      name: target,
+      size,
+      modified: null,
+    }));
+    vi.mocked(api.zmodemReadBytes).mockImplementation(async (_target, offset, length) =>
+      content.subarray(offset, offset + length),
+    );
+    vi.mocked(api.zmodemCreateFile).mockImplementation(async () => {});
+    vi.mocked(api.zmodemWriteBytes).mockImplementation(async () => {
+      if (cancelled) return;
+      cancelled = true;
+      // The peer stops sending at the moment of the cancel.
+      delivering = false;
+      writesAtCancel = writeCount;
+      receiver.cancel();
+    });
+    const sender = new ZmodemController("sender", {
+      toTerminal() {},
+      onStatus() {},
+      onNotice() {},
+    });
+    receiver = new ZmodemController("receiver", {
+      toTerminal() {},
+      onStatus() {},
+      onNotice() {},
+    });
+    controllers.push(sender, receiver);
+    vi.mocked(api.writeSessionBytes).mockImplementation(async (id, bytes) => {
+      writes.push({ id, bytes: Uint8Array.from(bytes) });
+      writeCount = writes.length;
+      if (!delivering) return;
+      const target = id === "sender" ? receiver : sender;
+      await new Promise((r) => setTimeout(r, 0));
+      for (let start = 0; start < bytes.length; start += 4093)
+        target.consume(bytes.subarray(start, start + 4093));
+    });
+    receiver.consume(header());
+    for (let i = 0; i < 3000 && !cancelled; i++) await new Promise((r) => setTimeout(r, 1));
+    await new Promise((r) => setTimeout(r, 200));
+
+    expect(cancelled, "the download reached its cancel point").toBe(true);
+    expect(receiver.isActive(), "the aborted session releases the byte stream").toBe(false);
+    // The abort sequence is a run of CAN (0x18) bytes; it has to reach the peer.
+    const afterCancel = writes
+      .slice(writesAtCancel)
+      .filter((write) => write.id === "receiver")
+      .map((write) => Array.from(write.bytes));
+    const sentAbort = afterCancel.some((bytes) =>
+      bytes.some((byte, index) => byte === 0x18 && bytes[index + 3] === 0x18),
+    );
+    expect(sentAbort, "the peer is told the transfer was aborted").toBe(true);
+  }, 20000);
+
   it("does not report a download that arrived shorter than advertised", async () => {
     // zmodem.js only checks that its own byte counter matches the ZEOF
     // header's offset, so a peer that ends a file early still resolves the
@@ -164,5 +236,5 @@ describe("ZMODEM receive cancellation", () => {
     // receive path delivered nothing at all, because notices stays empty.
     expect(notices.some((n) => n.includes("short.bin"))).toBe(true);
     expect(notices.some((n) => n.includes("received short.bin"))).toBe(false);
-  });
+  }, 20000);
 });

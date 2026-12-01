@@ -223,12 +223,16 @@ export const SSH_URI_REGEX = /ssh:\/\/[^\s"<>]+/i;
 
 /**
  * The same addon handler for SSH links: a click starts a session with the
- * address instead of asking a browser to open it.
+ * address instead of asking a browser to open it. Like the web-link handler
+ * above, an unmodified click does nothing: selecting text or clicking into the
+ * terminal on a line that happens to print an address must not dial a server.
  */
 export function terminalSshLinkHandler(
   callbacks: Callbacks,
 ): (event: MouseEvent, uri: string) => void {
   return (event, uri) => {
+    if (!event.metaKey && !event.ctrlKey) return;
+
     event.preventDefault();
     callbacks.onSshLink?.(uri);
   };

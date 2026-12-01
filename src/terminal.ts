@@ -113,6 +113,7 @@ export class TerminalController {
 
   /** Back to the live end, e.g. from the "jump to latest" pill. */
   scrollToBottom() {
+    this.resetCommandJump();
     this.term.scrollToBottom();
   }
 
@@ -142,7 +143,7 @@ export class TerminalController {
    * treats "previous match".
    */
   jumpToCommand(direction: -1 | 1): boolean {
-    return this.jumpToLines(this.commands.commandLineList(), direction);
+    return this.jumpToLines(this.displayLines(this.commands.commandLineList()), direction);
   }
 
   /**
@@ -150,12 +151,23 @@ export class TerminalController {
    * bottom, "previous" lands on the most recent failure first.
    */
   jumpToFailedCommand(direction: -1 | 1): boolean {
-    return this.jumpToLines(this.commands.commandFailures(), direction);
+    return this.jumpToLines(this.displayLines(this.commands.commandFailures()), direction);
   }
 
   /** Start rows of the failed commands still in the buffer, oldest first. */
   failedCommandLines(): number[] {
     return this.commands.commandFailures();
+  }
+
+  /**
+   * Command markers report 0-based buffer rows (the gutter compares them with
+   * buffer row indices), while the jumps and `scrollToLine` speak the gutter's
+   * display lines, which count the rows xterm has trimmed off the top. Feeding
+   * buffer rows to the jump made every command land `firstLineNumber` rows too
+   * high - at line 1 once the scrollback had trimmed once.
+   */
+  private displayLines(bufferRows: number[]): number[] {
+    return bufferRows.map((row) => row + this.lineGutter.firstLineNumber);
   }
 
   /**
@@ -198,7 +210,16 @@ export class TerminalController {
     }
     if (target === undefined) return false;
     this.commandJumpLine = target;
-    this.scrollToLine(target);
+    // The scroll this jump performs is the jump's own, not the reader moving:
+    // `onScroll` must not treat it as a manual scroll and re-anchor the walk it
+    // has just set up (xterm fires that event synchronously, from inside the
+    // call).
+    this.jumpingToCommand = true;
+    try {
+      this.scrollToLine(target);
+    } finally {
+      this.jumpingToCommand = false;
+    }
     this.flashCommandLine(target);
     return true;
   }
@@ -211,13 +232,55 @@ export class TerminalController {
   /** Where the last command jump landed; the walk continues from there. */
   private commandJumpLine: number | null = null;
 
+  /** True while a command jump's own scroll is running; see onScroll. */
+  private jumpingToCommand = false;
+
+  /**
+   * Ends the walk. The landing belongs to the moment the user asked for it:
+   * after a manual scroll, a submitted command or a cleared buffer a stale
+   * landing either skips the commands added since or jumps from a row that no
+   * longer means the same thing.
+   */
+  private resetCommandJump() {
+    this.commandJumpLine = null;
+  }
+
+  /**
+   * A scroll that is not a command jump is the reader moving the view: the
+   * walk restarts from the top row they are now looking at instead of from a
+   * landing they have scrolled away from. At the live end the cursor is the
+   * reference again (see `jumpToLines`), so scrolling back to the bottom
+   * behaves like new output does. Without this, dragging the scrollbar or
+   * pressing Shift+PageUp after a jump left `commandJumpLine` pointing at the
+   * old landing, and "previous command" continued from there - skipping
+   * everything the reader had scrolled past.
+   *
+   * The landing tint is deliberately left alone: it is bound to a marker, so
+   * it stays on the line it marks and is what the reader scrolls back to see.
+   * A new jump or its 1.2 s timer owns clearing it, as before.
+   */
+  private noteScrolledWalk() {
+    if (this.jumpingToCommand) return;
+    const buffer = this.term.buffer.active;
+    const next =
+      buffer.viewportY < buffer.baseY ? this.lineGutter.firstLineNumber + buffer.viewportY : null;
+    if (this.commandJumpLine === next) return;
+    this.commandJumpLine = next;
+  }
+
   /** The one live "you landed here" tint, so two jumps never fight. */
   private commandFlash: { decoration: IDecoration; marker: IMarker } | null = null;
 
   private flashCommandLine(absoluteLine: number) {
     this.clearCommandFlash();
     const buffer = this.term.buffer.active;
-    const marker = this.term.registerMarker(absoluteLine - (buffer.baseY + buffer.cursorY));
+    // `registerMarker` takes an offset from the cursor's row in buffer
+    // coordinates, so the display line has to lose the trimmed-off rows first
+    // - the same conversion `scrollToLine` does. Without it the tint landed
+    // `firstLineNumber` rows below the line the jump had scrolled to.
+    const marker = this.term.registerMarker(
+      absoluteLine - this.lineGutter.firstLineNumber - (buffer.baseY + buffer.cursorY),
+    );
     if (!marker) return;
     const decoration = this.term.registerDecoration({ marker, x: 0, width: this.term.cols });
     if (!decoration) {
@@ -369,6 +432,8 @@ export class TerminalController {
   private readonly transferNoticeText: HTMLElement;
   private readonly transferCancel: HTMLButtonElement;
   private transferNoticeTimer: number | null = null;
+  /** Whether the notice currently shows a running transfer; see focus policy. */
+  private transferNoticeActive = false;
   /**
    * A font change made while the pane was display:none, landed at the show
    * boundary where the renderer can measure it; see setFontSize.
@@ -762,6 +827,9 @@ export class TerminalController {
       queueMicrotask(() => {
         this.dispatchingWheel = false;
       });
+      // Wheeling is a manual scroll: the next command walk starts from where
+      // the reader is looking now, not from the last jump's landing.
+      this.resetCommandJump();
       return true;
     });
     // xterm sends legacy mouse reports, including wheel events, through
@@ -949,6 +1017,7 @@ export class TerminalController {
       // to ~10k lines/s). Rows colored here keep their state and are skipped
       // by the `onRender` pass. New output is handled by the `onWriteParsed`
       // hook.
+      this.noteScrolledWalk();
       this.queueViewportSync();
       if (this.commands.inputAnchor || this.commands.candidates.length)
         this.commands.schedulePopupSync();
@@ -1107,14 +1176,16 @@ export class TerminalController {
       this.viewport.flushDisplayChange();
       // A font change made while hidden lands here, where the renderer can
       // measure it, and before the pane's show refit proposes dimensions.
+      // Line spacing rides the same path: it is a font metric as far as the
+      // renderer is concerned, and dropping it from this staging area made a
+      // persisted line height fall back to the 1.25 default on every tab that
+      // was created hidden - which is every tab but the first.
       const pending = this.pendingFont;
       this.pendingFont = null;
-      if (pending?.size !== undefined) {
-        this.term.options.fontSize = pending.size;
-        this.refreshFontMetrics();
-      }
-      if (pending?.family !== undefined) {
-        this.term.options.fontFamily = pending.family;
+      if (pending) {
+        if (pending.size !== undefined) this.term.options.fontSize = pending.size;
+        if (pending.family !== undefined) this.term.options.fontFamily = pending.family;
+        if (pending.lineHeight !== undefined) this.term.options.lineHeight = pending.lineHeight;
         this.refreshFontMetrics();
       }
       this.gpu.loadWebgl();
@@ -1239,6 +1310,9 @@ export class TerminalController {
       if (data === "\r") this.callbacks.onReconnect?.();
       return;
     }
+    // Typing is a new command line: a walk that landed somewhere before must
+    // not carry that landing past the keystrokes that changed the cursor.
+    this.resetCommandJump();
     if (
       this.dispatchingWheel &&
       (this.commands.aiTool === "pi" || this.commands.aiTool === "pi-coding-agent") &&
@@ -1383,6 +1457,9 @@ export class TerminalController {
    * becomes line 1.
    */
   private scrollbackErased() {
+    // The rows above the viewport are gone and the numbering starts over, so
+    // a jump landing recorded in the old numbering means nothing now.
+    this.resetCommandJump();
     // The cold store follows the same reset: everything above the viewport
     // is gone, so the history's line numbering starts over too.
     this.coldHistory.cleared();
@@ -1414,6 +1491,7 @@ export class TerminalController {
     this.searchController.bufferChanged();
   }
   private clearBufferAndMetadata() {
+    this.resetCommandJump();
     this.commands.dropAnchor();
     this.term.clear();
     // Not a write, so the find engine would go on reading the old lines.
@@ -1573,24 +1651,36 @@ export class TerminalController {
       this.transferNoticeTimer = null;
     }
 
+    const active = kind === "active";
+    // Entering the running state is the one moment the keyboard may move to
+    // the notice; each later progress line keeps whatever focus the reader has
+    // since chosen (a field, another pane, the Cancel button).
+    const becameActive = active && !this.transferNoticeActive;
+    this.transferNoticeActive = active;
+    // Read before the control is hidden: browsers drop focus to the body once
+    // the focused element stops rendering, so afterwards nothing would know the
+    // keyboard had been on the Cancel button.
+    const restoreKeyboard = !active && this.noticeOwnsKeyboard();
+
     this.transferNoticeText.textContent = message;
     this.transferNotice.className = `transfer-notice is-${kind}`;
     // Only a transfer that is still running can be cancelled; a result line
     // never offers the control.
-    this.transferCancel.hidden = kind !== "active";
-    this.transferNotice.tabIndex = kind === "active" ? 0 : -1;
-    if (kind === "active") {
-      // The notice just became the one surface that can act. Move the keyboard
-      // to it so the next Tab or Esc reaches it instead of being swallowed by
-      // the terminal's own textarea.
-      if (document.activeElement !== this.transferNotice) this.transferNotice.focus();
-    } else if (document.activeElement === this.transferNotice) {
+    this.transferCancel.hidden = !active;
+    this.transferNotice.tabIndex = active ? 0 : -1;
+    if (active) {
+      // The notice is the one surface that can act, so the keyboard moves to
+      // it - but only once, and only when this terminal still owns the
+      // keyboard. A transfer running in a background tab used to pull focus
+      // away from the tab the reader was typing in every ~50 ms.
+      if (becameActive && this.terminalOwnsKeyboard()) this.transferNotice.focus();
+    } else if (restoreKeyboard) {
       // The transfer is over and the byte stream belongs to the session again,
       // so the keyboard goes back where it was rather than staying on a notice
       // that is about to disappear.
       this.term.focus();
     }
-    if (kind !== "active") {
+    if (!active) {
       this.transferNoticeTimer = window.setTimeout(
         () => {
           this.transferNotice.classList.add("is-hidden");
@@ -1599,6 +1689,19 @@ export class TerminalController {
         kind === "error" ? 7000 : 4500,
       );
     }
+  }
+
+  /** True while the keyboard is where this terminal may take it from. */
+  private terminalOwnsKeyboard(): boolean {
+    const active = document.activeElement;
+    if (!active || active === document.body) return true;
+    return this.root?.contains(active) === true;
+  }
+
+  /** True while focus sits on the notice or one of its controls. */
+  private noticeOwnsKeyboard(): boolean {
+    const active = document.activeElement;
+    return !!active && this.transferNotice.contains(active);
   }
 
   /** Recolors and re-numbers the viewport once the current task is done. */

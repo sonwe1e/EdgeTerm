@@ -48,8 +48,11 @@ export async function searchColdHistory(
   if (!needle) return none();
   if (options.regex) return none("regex");
   if (options.wholeWord) return none("wholeWord");
-  if (!options.caseSensitive) return none("case");
+  // The preference comes before the case rule: with the store switched off,
+  // "turn on Match Case to search the history file" is advice that cannot work,
+  // and the box showed it for every default (case-insensitive) query.
   if (!terminalColdHistoryEnabled()) return none("off");
+  if (!options.caseSensitive) return none("case");
   try {
     const hits = await commands.historySearch(
       sessionId,

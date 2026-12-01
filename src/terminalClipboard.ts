@@ -9,6 +9,7 @@ import { scheduleSelectionRestore, selectionEdit } from "./terminalSelectionEdit
 import { RightClickAction } from "./terminalShared";
 import type { TransferNoticeKind } from "./terminalTransfer";
 import { errorText } from "./errorInfo";
+import { t } from "./i18n";
 
 interface Context {
   readonly host: HTMLElement | null;
@@ -177,7 +178,10 @@ export class TerminalClipboard {
       },
       (error: unknown) => {
         if (current()) {
-          this.context.showTransferNotice(`Paste failed: ${errorText(error)}`, "error");
+          this.context.showTransferNotice(
+            t("terminal.pasteFailed", { error: errorText(error) }),
+            "error",
+          );
         }
       },
     );
@@ -296,7 +300,10 @@ export class TerminalClipboard {
    */
   private writeClipboard(text: string) {
     void writeSystemClipboard(text).catch((error: unknown) => {
-      this.context.showTransferNotice(`Copy failed: ${errorText(error)}`, "error");
+      this.context.showTransferNotice(
+        t("terminal.copyFailed", { error: errorText(error) }),
+        "error",
+      );
     });
   }
 

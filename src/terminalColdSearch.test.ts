@@ -156,4 +156,24 @@ describe("searchColdHistory", () => {
       skipped: "off",
     });
   });
+
+  it("does not blame Match Case when cold history is off", async () => {
+    // The box opens case-insensitive, so this is what every default user hits.
+    // "Turn on Match Case to search the history file" is advice that cannot
+    // work while the store itself is switched off; the reason has to be the
+    // preference, or the hint sends the reader to a setting that does nothing.
+    expect(
+      await searchColdHistory("session-1", "needle", {
+        regex: false,
+        wholeWord: false,
+        caseSensitive: false,
+      }),
+    ).toEqual({
+      count: 0,
+      newestAbsLine: null,
+      truncated: false,
+      skipped: "off",
+    });
+    expect(historySearch).not.toHaveBeenCalled();
+  });
 });

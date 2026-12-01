@@ -7,6 +7,7 @@ import {
 } from "zmodem.js";
 import { ZmodemInput } from "./zmodemInput";
 import { errorText } from "./errorInfo";
+import { t } from "./i18n";
 
 import * as api from "./api";
 import { open as openDialog, save as saveDialog } from "./nativeDialog";
@@ -98,14 +99,24 @@ export class ZmodemController {
         .finish()
         .then((bytes) => {
           this.report(
-            `ZMODEM: canceled - ${partial.name} is incomplete (${formatBytes(bytes)})`,
+            t("zmodem.canceledIncomplete", {
+              name: partial.name,
+              size: formatBytes(bytes),
+            }),
             "error",
           );
         })
         .catch(() => undefined);
-      return true;
+    } else {
+      this.report(t("zmodem.canceled"), "success");
     }
-    this.report("ZMODEM: transfer canceled", "success");
+    // The session ends on both paths. A partial download used to return before
+    // this point, which left `activeSession` set: the sentry then reported a
+    // transfer as running for ever (a stalled peer never sends its own end),
+    // and `TerminalController.handleData` swallowed every keystroke while it
+    // did - the only way out was closing the tab. The bytes queued for the
+    // peer (the abort sequence, or whatever the transfer still owed it) are
+    // flushed for the same reason: without them the remote never learns.
     try {
       session.abort();
     } catch {
@@ -151,7 +162,7 @@ export class ZmodemController {
   }
 
   private startReceive(session: ReceiveSession) {
-    this.report("ZMODEM: waiting for a file offer…");
+    this.report(t("zmodem.waitingOffer"));
 
     let offerQueue = Promise.resolve();
     let received = 0;
@@ -169,8 +180,8 @@ export class ZmodemController {
         if (!this.failed && !this.disposed) {
           this.report(
             received > 0
-              ? `ZMODEM: received ${received} file${received === 1 ? "" : "s"}`
-              : "ZMODEM: receive session ended",
+              ? t("zmodem.receivedFiles", { count: received })
+              : t("zmodem.receiveEnded"),
             "success",
           );
         }
@@ -189,13 +200,18 @@ export class ZmodemController {
     const name = safeOfferedName(details.name);
     const reportedSize = validSize(details.size);
     this.report(
-      `ZMODEM: ${name} offered${reportedSize === null ? "" : ` (${formatBytes(reportedSize)})`}`,
+      t("zmodem.offered", {
+        name,
+        // The header's size field is optional; a streaming sender leaves it
+        // out, and the notice still says the offer arrived.
+        size: reportedSize === null ? t("common.question") : formatBytes(reportedSize),
+      }),
     );
 
     const target = await saveDialog({ defaultPath: name });
     if (!target || this.disposed || session.has_ended()) {
       if (!session.has_ended()) void offer.skip();
-      if (!this.disposed) this.report(`ZMODEM: skipped ${name}`);
+      if (!this.disposed) this.report(t("zmodem.skippedOffer", { name }));
       return false;
     }
 
@@ -213,7 +229,9 @@ export class ZmodemController {
         const now = performance.now();
         if (now - lastStatusAt < 50 && transferred !== reportedSize) return;
         lastStatusAt = now;
-        this.report(`ZMODEM receiving ${name}: ${formatProgress(transferred, reportedSize)}`);
+        this.report(
+          t("zmodem.receiving", { name, progress: formatProgress(transferred, reportedSize) }),
+        );
       },
       () => {
         try {
@@ -243,7 +261,7 @@ export class ZmodemController {
     // incomplete. A cancelled session does not get a success line.
     if (this.failed || session.has_ended()) {
       if (this.failed) return true;
-      throw new Error(`${name} did not finish`);
+      throw new Error(t("zmodem.notFinished", { name }));
     }
     // zmodem.js only checks that its own byte counter matches the ZEOF
     // header's offset, so a peer that ends a file early still resolves the
@@ -252,15 +270,19 @@ export class ZmodemController {
     // left with a silently truncated file.
     if (reportedSize !== null && transferred < reportedSize) {
       throw new Error(
-        `${name} arrived short: ${formatBytes(transferred)} of ${formatBytes(reportedSize)}`,
+        t("zmodem.arrivedShort", {
+          name,
+          got: formatBytes(transferred),
+          expected: formatBytes(reportedSize),
+        }),
       );
     }
-    this.report(`ZMODEM received ${name} (${formatBytes(transferred)})`);
+    this.report(t("zmodem.receivedFile", { name, size: formatBytes(transferred) }));
     return true;
   }
 
   private async startSend(session: SendSession) {
-    this.report("ZMODEM: choose files to send…");
+    this.report(t("zmodem.chooseFiles"));
     const selected = await openDialog({ multiple: true, directory: false });
     if (this.disposed || session.has_ended()) return;
 
@@ -268,12 +290,8 @@ export class ZmodemController {
     if (paths.length === 0) {
       const closing = session.close();
       await this.drainOutbound();
-      await withTimeout(
-        closing,
-        PEER_CONFIRM_TIMEOUT_MS,
-        "peer did not close the canceled ZMODEM session",
-      );
-      this.report("ZMODEM: send canceled", "success");
+      await withTimeout(closing, PEER_CONFIRM_TIMEOUT_MS, t("zmodem.peerNoCloseCanceled"));
+      this.report(t("zmodem.sendCanceled"), "success");
       return;
     }
 
@@ -282,13 +300,13 @@ export class ZmodemController {
     );
     for (const file of files) {
       if (!Number.isSafeInteger(file.info.size)) {
-        throw new Error(`${file.info.name} is too large for ZMODEM in this WebView`);
+        throw new Error(t("zmodem.fileTooLarge", { name: file.info.name }));
       }
     }
 
     let bytesRemaining = files.reduce((sum, file) => sum + file.info.size, 0);
     if (!Number.isSafeInteger(bytesRemaining)) {
-      throw new Error("the selected ZMODEM batch is too large");
+      throw new Error(t("zmodem.batchTooLarge"));
     }
 
     let sentFiles = 0;
@@ -306,27 +324,33 @@ export class ZmodemController {
       const transfer = await offerResponse;
 
       if (!transfer) {
-        this.report(`ZMODEM: peer skipped ${info.name}`);
+        this.report(t("zmodem.peerSkipped", { name: info.name }));
         bytesRemaining -= info.size;
         continue;
       }
       if (transfer.get_offset() !== 0) {
-        throw new Error("resuming a partial ZMODEM upload is not supported");
+        throw new Error(t("zmodem.resumeUnsupported"));
       }
 
       let offset = 0;
       if (info.size === 0) {
         const ending = transfer.end();
         await this.drainOutbound();
-        this.report(`ZMODEM finalizing ${info.name}: waiting for peer confirmation…`);
-        await withTimeout(ending, PEER_CONFIRM_TIMEOUT_MS, `peer did not confirm ${info.name}`);
+        this.report(t("zmodem.finalizing", { name: info.name }));
+        await withTimeout(
+          ending,
+          PEER_CONFIRM_TIMEOUT_MS,
+          t("zmodem.peerNoConfirm", { name: info.name }),
+        );
       } else {
         while (offset < info.size) {
           if (this.disposed || session.has_ended()) return;
           const requested = Math.min(FILE_CHUNK_SIZE, info.size - offset);
           const bytes = await api.zmodemReadBytes(path, offset, requested);
           if (bytes.length === 0) {
-            throw new Error(`${info.name} ended before its reported size`);
+            // The file shrank while it was being sent; the reader learns the
+            // same thing a short download says.
+            throw new Error(t("zmodem.notFinished", { name: info.name }));
           }
 
           const final = offset + bytes.length >= info.size;
@@ -335,28 +359,40 @@ export class ZmodemController {
             offset += bytes.length;
             await this.drainOutbound();
             this.report(
-              `ZMODEM finalizing ${info.name}: ${formatProgress(offset, info.size)} · waiting for peer confirmation…`,
+              t("zmodem.finalizingProgress", {
+                name: info.name,
+                progress: formatProgress(offset, info.size),
+              }),
             );
-            await withTimeout(ending, PEER_CONFIRM_TIMEOUT_MS, `peer did not confirm ${info.name}`);
+            await withTimeout(
+              ending,
+              PEER_CONFIRM_TIMEOUT_MS,
+              t("zmodem.peerNoConfirm", { name: info.name }),
+            );
           } else {
             transfer.send(bytes);
             offset += bytes.length;
             await this.drainOutbound();
           }
-          this.report(`ZMODEM sending ${info.name}: ${formatProgress(offset, info.size)}`);
+          this.report(
+            t("zmodem.sending", {
+              name: info.name,
+              progress: formatProgress(offset, info.size),
+            }),
+          );
         }
       }
 
       sentFiles += 1;
       bytesRemaining -= info.size;
-      this.report(`ZMODEM sent ${info.name} (${formatBytes(info.size)})`);
+      this.report(t("zmodem.sentFile", { name: info.name, size: formatBytes(info.size) }));
     }
 
     const closing = session.close();
     await this.drainOutbound();
-    await withTimeout(closing, PEER_CONFIRM_TIMEOUT_MS, "peer did not close the ZMODEM session");
+    await withTimeout(closing, PEER_CONFIRM_TIMEOUT_MS, t("zmodem.peerNoClose"));
     if (!this.failed && !this.disposed) {
-      this.report(`ZMODEM: sent ${sentFiles} file${sentFiles === 1 ? "" : "s"}`, "success");
+      this.report(t("zmodem.sentFiles", { count: sentFiles }), "success");
     }
   }
 
@@ -405,7 +441,7 @@ export class ZmodemController {
     if (this.failed || this.disposed) return;
     this.failed = true;
     const message = errorText(error);
-    this.report(`ZMODEM failed: ${message}`, "error");
+    this.report(t("zmodem.failed", { message }), "error");
 
     if (session && !session.has_ended()) {
       try {

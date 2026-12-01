@@ -33,12 +33,23 @@ export function PasteWarningDialog({ text, onConfirm, onCancel }: Props) {
   rememberRef.current = remember;
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDialogElement>) => {
-    if (event.key === "Enter") {
-      // preventDefault keeps the focused button from also firing a click.
+    if (event.key !== "Enter") return;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    // A focused button answers Enter itself. Hijacking the key there meant
+    // Tab to Cancel + Enter ran the paste the reader was trying to stop.
+    if (target?.closest("button")) return;
+    // A checkbox has no Enter action of its own, so Enter toggles it. Pasting
+    // from it (the old behavior) executed the command right after the reader
+    // had asked never to be warned again.
+    if (target instanceof HTMLInputElement && target.type === "checkbox") {
       event.preventDefault();
-      event.stopPropagation();
-      onConfirm(rememberRef.current);
+      setRemember((value) => !value);
+      return;
     }
+    // preventDefault keeps the focused button from also firing a click.
+    event.preventDefault();
+    event.stopPropagation();
+    onConfirm(rememberRef.current);
   };
 
   const lines = pasteLineCount(text);
