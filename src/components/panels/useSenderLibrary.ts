@@ -5,6 +5,7 @@ import * as api from "../../api";
 import type { Translate } from "../../i18n";
 import {
   loadSaveLevel,
+  sameScope,
   scopeChain,
   scopeKey,
   scopeLabel,
@@ -139,10 +140,45 @@ export function useSenderLibrary({
     return savedCommands.filter((command) => keys.has(scopeKey(command.scope))).sort(byName);
   }, [chain, savedCommands]);
 
-  const pageCount = Math.max(1, Math.ceil(visibleCommands.length / COMMANDS_PER_PAGE));
+  /**
+   * The scopes the Save / Update picker offers: the active tab's chain, plus
+   * the one the command being edited already has. Switching to another tab
+   * mid-edit used to drop that scope out of the list, leaving nothing checked
+   * and every entry on offer a different scope — so updating the command moved
+   * it to the other session without saying so.
+   */
+  const pickScopes = useMemo(() => {
+    if (!editing) return chain;
+    const own = editing.command.scope;
+    if (chain.some((scope) => sameScope(scope, own))) return chain;
+    const rank: Record<CommandScope["type"], number> = { global: 0, kind: 1, group: 2, profile: 3 };
+    return [...chain, own].sort((a, b) => rank[a.type] - rank[b.type]);
+  }, [chain, editing]);
+
+  // The expanded library's own finder. A full library is a thousand tags and
+  // forty pages; paging to the one that says "restart nginx" is not a way to
+  // find it. The filter matches the same three things the compact finder does:
+  // the tag, the command body and the scope it is listed under.
+  const [libraryQuery, setLibraryQueryState] = useState("");
+  /** Sets the library filter and rewinds it to its first page. */
+  const setLibraryQuery = (value: string) => {
+    setLibraryQueryState(value);
+    setPage(1);
+  };
+  const matchedCommands = useMemo(() => {
+    const needle = libraryQuery.trim().toLocaleLowerCase();
+    if (!needle) return visibleCommands;
+    return visibleCommands.filter((command) =>
+      `${command.name}\n${command.text}\n${scopeLabel(command.scope, profiles, groups, t)}`
+        .toLocaleLowerCase()
+        .includes(needle),
+    );
+  }, [visibleCommands, libraryQuery, profiles, groups, t]);
+
+  const pageCount = Math.max(1, Math.ceil(matchedCommands.length / COMMANDS_PER_PAGE));
   // Switching tabs can shrink the list under the current page.
   const currentPage = Math.min(page, pageCount);
-  const pageCommands = visibleCommands.slice(
+  const pageCommands = matchedCommands.slice(
     (currentPage - 1) * COMMANDS_PER_PAGE,
     currentPage * COMMANDS_PER_PAGE,
   );
@@ -350,12 +386,16 @@ export function useSenderLibrary({
     commandsLoading,
     savedCommands,
     chain,
+    pickScopes,
     saveLevel,
     pickSaveScope,
     pageCount,
     currentPage,
     setPage,
     pageCommands,
+    matchCount: matchedCommands.length,
+    libraryQuery,
+    setLibraryQuery,
     selectedCommandId,
     contextMenu,
     beginEdit,

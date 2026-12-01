@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { SenderLibrary } from "./SenderLibrary";
 import { IS_WINDOWS } from "../../platform";
 import { SenderQuickbar } from "./SenderQuickbar";
@@ -156,12 +162,16 @@ export function SenderPanel({ compact, canCompact, onExpandedChange }: SenderPan
     commandsLoading,
     savedCommands,
     chain,
+    pickScopes,
     saveLevel,
     pickSaveScope,
     pageCount,
     currentPage,
     setPage,
     pageCommands,
+    matchCount,
+    libraryQuery,
+    setLibraryQuery,
     selectedCommandId,
     contextMenu,
     beginEdit,
@@ -203,6 +213,9 @@ export function SenderPanel({ compact, canCompact, onExpandedChange }: SenderPan
     repeat,
     setRepeat,
     beginRepeat,
+    repeatDraft,
+    prepareRepeat,
+    clearRepeatDraft,
   } = useSenderSend({ tabs, activeId, setStatus, t, activeTab });
   const moreMatches = moreAnchor
     ? visibleCommands.filter((command) =>
@@ -211,6 +224,26 @@ export function SenderPanel({ compact, canCompact, onExpandedChange }: SenderPan
           .includes(moreQuery.toLocaleLowerCase().trim()),
       )
     : [];
+
+  /**
+   * The compact finder is a menu the reader can walk: the rows are real
+   * buttons, so the arrow keys only have to move the keyboard between them —
+   * with up from the search field landing on the last row, like a menu.
+   */
+  const moveMoreFocus = (event: ReactKeyboardEvent<HTMLElement>, step: number) => {
+    const menu = moreMenuRef.current;
+    const usable = menu
+      ? [...menu.querySelectorAll<HTMLButtonElement>(".sender-more-item")].filter(
+          (row) => !row.disabled,
+        )
+      : [];
+    if (usable.length === 0) return;
+    const index = usable.indexOf(document.activeElement as HTMLButtonElement);
+    const fallback = step > 0 ? 0 : usable.length - 1;
+    const next = index < 0 ? fallback : (index + step + usable.length) % usable.length;
+    event.preventDefault();
+    usable[next]?.focus();
+  };
 
   const runFromMore = (command: SavedCommand) => {
     closeMore();
@@ -353,6 +386,9 @@ export function SenderPanel({ compact, canCompact, onExpandedChange }: SenderPan
                 })}
                 onChange={(event) => {
                   if (!editing) setSelectedCommandId(null);
+                  // Typing takes the strip back over: Start repeats what is in
+                  // the box, not the row it was opened from.
+                  if (repeatDraft) clearRepeatDraft();
                   setText(event.target.value);
                 }}
                 onKeyDown={(event) => {
@@ -421,7 +457,12 @@ export function SenderPanel({ compact, canCompact, onExpandedChange }: SenderPan
               ]
                 .filter(Boolean)
                 .join(" ")}
-              onClick={() => setRepeatOpen((open) => !open)}
+              onClick={() => {
+                // Closing the strip drops the command it was about to repeat,
+                // so the next open starts from the compose box again.
+                if (repeatOpen) clearRepeatDraft();
+                setRepeatOpen(!repeatOpen);
+              }}
               title={schedule ? t("sender.repeatingTimer") : t("sender.repeatTimer")}
               aria-label={t("sender.repeatTimer")}
               aria-pressed={repeatOpen || schedule !== null}
@@ -502,9 +543,10 @@ export function SenderPanel({ compact, canCompact, onExpandedChange }: SenderPan
               now={now}
               repeat={repeat}
               setRepeat={setRepeat}
-              text={text}
+              text={repeatDraft?.text ?? text}
+              prepared={repeatDraft !== null}
               beginRepeat={beginRepeat}
-              ending={ending}
+              ending={repeatDraft?.ending ?? ending}
             />
           )}
 
@@ -515,7 +557,7 @@ export function SenderPanel({ compact, canCompact, onExpandedChange }: SenderPan
               const preselected = editing ? editing.command.scope : scopeForLevel(chain, saveLevel);
               const items: MenuItem[] = [
                 { heading: editing ? t("sender.updateAndList") : t("sender.saveAndList") },
-                ...chain.map((scope) => ({
+                ...pickScopes.map((scope) => ({
                   label: `${labelOf(scope)}${describeScope(scope, t)}`,
                   checked: sameScope(scope, preselected),
                   mark: "radio" as const,
@@ -537,6 +579,9 @@ export function SenderPanel({ compact, canCompact, onExpandedChange }: SenderPan
             pageCount={pageCount}
             t={t}
             visibleCommands={visibleCommands}
+            matchCount={matchCount}
+            query={libraryQuery}
+            onQuery={setLibraryQuery}
             currentPage={currentPage}
             setPage={setPage}
             pageCommands={pageCommands}
@@ -576,12 +621,10 @@ export function SenderPanel({ compact, canCompact, onExpandedChange }: SenderPan
               aria-label={t("sender.findSavedCommand")}
               onChange={(event) => setMoreQuery(event.target.value)}
               onKeyDown={(event) => {
-                if (
-                  event.key === "Enter" &&
-                  !event.nativeEvent.isComposing &&
-                  !running &&
-                  moreMatches.length > 0
-                ) {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  moveMoreFocus(event, event.key === "ArrowDown" ? 1 : -1);
+                } else if (event.key === "Enter" && !running && moreMatches.length > 0) {
                   event.preventDefault();
                   runFromMore(moreMatches[0]);
                 }
@@ -596,7 +639,14 @@ export function SenderPanel({ compact, canCompact, onExpandedChange }: SenderPan
                 className="sender-more-item"
                 style={senderColorStyle(command.color)}
                 disabled={running}
+                // The finder's rows are one line; the body of the command is
+                // what tells two similarly named tags apart.
+                title={command.text}
                 onClick={() => runFromMore(command)}
+                onKeyDown={(event) => {
+                  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                  moveMoreFocus(event, event.key === "ArrowDown" ? 1 : -1);
+                }}
               >
                 <Icon name="run-compact" />
                 <span className="sender-more-name">{command.name}</span>
@@ -624,12 +674,25 @@ export function SenderPanel({ compact, canCompact, onExpandedChange }: SenderPan
               label: t("panel.edit"),
               icon: "edit",
               disabled: libraryBusy,
-              action: () => beginEdit(command),
+              action: () => {
+                // Editing puts the row in the compose box, which is what Start
+                // repeats again; a command left over from Repeat would silently
+                // win over the one on screen.
+                clearRepeatDraft();
+                beginEdit(command);
+              },
             },
             {
               label: t("sender.sendRepeatedly"),
               icon: "watch",
-              action: () => beginRepeat(command.text, command.ending),
+              // Opens the strip with this command pre-filled; the first send
+              // waits for Start. Starting it here used to fire a round with the
+              // hidden stored interval, count and target before anything on
+              // screen said what they were.
+              action: () => {
+                if (compact) onExpandedChange(true);
+                prepareRepeat(command.text, command.ending);
+              },
             },
             {
               label: t("sender.color"),

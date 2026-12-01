@@ -56,6 +56,56 @@ describe("parsePatch", () => {
     expect(hunks[1].lines[0]).toMatchObject({ before: 9, after: 9 });
   });
 
+  it("classifies a combined diff body by its prefix columns, not by signs in the code", () => {
+    // Every body line below is prefixed with one column per parent. A context
+    // line is exactly two spaces; what follows it is Rust, and `a + b` or
+    // `-> i32` used to be read as an addition/deletion because the last two
+    // characters of the whole line were searched instead of the prefix.
+    const { hunks, added, deleted } = parsePatch(
+      [
+        "diff --cc src/math.rs",
+        "index 1111111,2222222..3333333",
+        "@@@ -1,3 -1,3 +1,5 @@@",
+        "  let sum = a + b;",
+        " ++both sides added this",
+        " -only ours had this",
+        "  fn main() -> i32 {",
+      ].join("\n"),
+    );
+    expect(hunks[0].lines.map((line) => line.kind)).toEqual([
+      "context",
+      "add",
+      "delete",
+      "context",
+    ]);
+    expect(hunks[0].lines[0].text).toBe("let sum = a + b;");
+    expect(hunks[0].lines[3].text).toBe("fn main() -> i32 {");
+    expect(added).toBe(1);
+    expect(deleted).toBe(1);
+  });
+
+  it("numbers a combined hunk from the result side when the code carries signs", () => {
+    const { hunks } = parsePatch(
+      [
+        "diff --cc src/math.rs",
+        "@@@ -1,3 -1,3 +1,4 @@@",
+        "  let sum = a + b;",
+        " -only ours had this",
+        " ++both sides added this",
+        "  fn main() -> i32 {",
+      ].join("\n"),
+    );
+    // A context line advances both sides; the deletion only the before side;
+    // the addition only the after side. Misreading a context line as an
+    // addition is what pushed these numbers out of step with the file.
+    expect(hunks[0].lines.map(({ before, after }) => [before, after])).toEqual([
+      [1, 1],
+      [2, null],
+      [null, 2],
+      [3, 3],
+    ]);
+  });
+
   it("still reads an ordinary diff unchanged", () => {
     const ordinary = [
       "diff --git a/f.txt b/f.txt",

@@ -54,6 +54,13 @@ export function useSenderSend({ tabs, activeId, setStatus, t, activeTab }: Optio
   // panel does not stop a keepalive; the strip shows and stops it.
   const [repeatOpen, setRepeatOpen] = useState(false);
   const [repeat, setRepeat] = useState(loadRepeatSettings);
+  /**
+   * The saved command the strip is about to repeat. A menu entry used to start
+   * the schedule on the spot with the stored interval, count and target, so the
+   * first send went out before the reader had seen any of them; the strip now
+   * opens pre-filled and waits for Start.
+   */
+  const [repeatDraft, setRepeatDraft] = useState<{ text: string; ending: LineEnding } | null>(null);
   const preferencesRevision = useStore((s) => s.panelPreferencesRevision);
   useEffect(() => {
     setRepeat(loadRepeatSettings());
@@ -178,8 +185,21 @@ export function useSenderSend({ tabs, activeId, setStatus, t, activeTab }: Optio
       );
       return;
     }
+    setRepeatDraft(null);
     setRepeatOpen(true);
   };
+
+  /**
+   * Opens the strip for `commandText` without sending anything: the reader
+   * checks the interval, count and target, then presses Start.
+   */
+  const prepareRepeat = (commandText: string, commandEnding: LineEnding) => {
+    setRepeatOpen(true);
+    setRepeatDraft({ text: commandText, ending: commandEnding });
+  };
+
+  /** Drops the pre-filled command; Start goes back to the compose box. */
+  const clearRepeatDraft = () => setRepeatDraft(null);
 
   return {
     running,
@@ -198,5 +218,8 @@ export function useSenderSend({ tabs, activeId, setStatus, t, activeTab }: Optio
     repeat,
     setRepeat,
     beginRepeat,
+    repeatDraft,
+    prepareRepeat,
+    clearRepeatDraft,
   };
 }

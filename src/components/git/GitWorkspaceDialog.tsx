@@ -817,6 +817,16 @@ export default function GitWorkspaceDialog({
                   onChange={(event) =>
                     (mode === "changes" ? setFilter : setHistoryFilter)(event.target.value)
                   }
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.key !== "Escape") return;
+                    // Escape belongs to the field while it holds a filter: one
+                    // press clears the query, not the whole workspace. An empty
+                    // field lets the dialog have the key back and close.
+                    if (!(mode === "changes" ? filter : historyFilter)) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    (mode === "changes" ? setFilter : setHistoryFilter)("");
+                  }}
                 />
               </label>
               <div className="git-sidebar-scroll" ref={list}>
@@ -852,9 +862,29 @@ export default function GitWorkspaceDialog({
                         type="button"
                         className="git-history-row"
                         key={item.oid}
+                        data-git-commit=""
                         aria-pressed={item.oid === commit?.oid}
+                        // One stop for the list, like the change list beside it:
+                        // sixty rows in the Tab order is a keyboard maze.
+                        tabIndex={item.oid === commit?.oid ? 0 : -1}
                         title={item.subject}
                         onClick={() => setPickedCommit(item.oid)}
+                        onKeyDown={(event) => {
+                          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                          const rows = [
+                            ...(event.currentTarget
+                              .closest(".git-history-list")
+                              ?.querySelectorAll<HTMLButtonElement>("[data-git-commit]") ?? []),
+                          ];
+                          const next =
+                            rows[
+                              rows.indexOf(event.currentTarget) +
+                                (event.key === "ArrowDown" ? 1 : -1)
+                            ];
+                          event.preventDefault();
+                          next?.focus();
+                          next?.click();
+                        }}
                       >
                         <Icon name="git-commit" />
                         <span>

@@ -391,8 +391,15 @@ export const ForwardCenter = memo(function ForwardCenter() {
                                   // replacing the whole form would turn a Remote
                                   // tunnel into a Local one and throw away the
                                   // listen address and port already typed.
+                                  // A Dynamic (SOCKS5) tunnel has no far end, so
+                                  // its target row is hidden; writing the field
+                                  // there would change nothing on screen. Choosing
+                                  // a remote port therefore turns the form back
+                                  // into a Local tunnel, where the choice is
+                                  // visible and can be submitted.
                                   setSpec({
                                     ...spec,
+                                    direction: dynamic ? "local" : spec.direction,
                                     targetHost:
                                       port.host === "::"
                                         ? "::1"

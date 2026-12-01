@@ -15,8 +15,10 @@ import { Sparkline } from "../monitor/Sparkline";
 import {
   peakUtilization,
   pressureOf,
+  pushGap,
   pushTrend,
   series,
+  trendGapAfter,
   trendPointFrom,
   type Pressure,
   type TrendPoint,
@@ -216,11 +218,30 @@ export const ResourceMonitorBar = memo(function ResourceMonitorBar({
   const eligible =
     tab?.state === "connected" && (tab.info.kind === "ssh" || tab.info.kind === "sftp");
   useEffect(() => setSettings(readMonitorSettings()), [revision]);
+  // Hiding the window (minimize, tray) stops the poll; it must not throw the
+  // trend away. The bar keeps its bounded history across the pause and only
+  // records a break when the pause was long enough that samples were missed,
+  // so the sparkline does not draw a straight line through a period nothing
+  // was measured.
+  const hiddenAt = useRef<number | null>(null);
   useEffect(() => {
-    const update = () => setVisible(!document.hidden);
+    const update = () => {
+      const next = !document.hidden;
+      if (!next) {
+        hiddenAt.current = Date.now();
+        setVisible(false);
+        return;
+      }
+      const paused = hiddenAt.current === null ? 0 : Date.now() - hiddenAt.current;
+      hiddenAt.current = null;
+      if (trendGapAfter(paused, settings.intervalSeconds)) {
+        setHistory((previous) => pushGap(previous, Date.now()));
+      }
+      setVisible(true);
+    };
     document.addEventListener("visibilitychange", update);
     return () => document.removeEventListener("visibilitychange", update);
-  }, []);
+  }, [settings.intervalSeconds]);
   useEffect(() => setOpen(false), [id]);
   // Clearing is keyed on identity only. A refresh (attempt) or a new interval
   // restarts the poll but must not throw away the last sample and the bounded
@@ -231,7 +252,7 @@ export const ResourceMonitorBar = memo(function ResourceMonitorBar({
     setSample(null);
     setError(null);
     setHistory([]);
-  }, [id, eligible, visible, settings.enabled]);
+  }, [id, eligible, settings.enabled]);
   useEffect(() => {
     if (!id || !eligible || !visible || !settings.enabled) return;
     let stopped = false;

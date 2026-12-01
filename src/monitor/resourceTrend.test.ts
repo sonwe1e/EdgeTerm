@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   peakUtilization,
   pressureOf,
+  pushGap,
   pushTrend,
   series,
   sparkPaths,
+  trendGapAfter,
   trendPointFrom,
   type TrendPoint,
   type TrendSource,
@@ -72,6 +74,38 @@ describe("bounded trend history", () => {
   it("returns a fresh array so a memo only re-runs on a new sample", () => {
     const input = [point(1)];
     expect(pushTrend(input, point(2), 3)).not.toBe(input);
+  });
+
+  it("records a break after a pause instead of joining the two sides", () => {
+    const before = [point(1, { cpu: 10 }), point(2, { cpu: 20 })];
+    const resumed = pushGap(before, 900);
+    expect(resumed).toHaveLength(3);
+    expect(resumed[2]).toEqual(point(900));
+    // The older readings survive, and the break keeps the window bounded.
+    expect(resumed.slice(0, 2)).toEqual(before);
+    expect(pushGap([point(1), point(2)], 3, 2)).toEqual([point(2), point(3)]);
+  });
+
+  it("draws a hidden-and-resumed trend as two runs, never one straight line", () => {
+    const history = pushGap([point(1, { cpu: 10 }), point(2, { cpu: 90 })], 900);
+    const resumed = [...history, point(901, { cpu: 40 }), point(902, { cpu: 50 })];
+    expect(series(resumed, "cpu")).toEqual([10, 90, null, 40, 50]);
+    expect(sparkPaths(series(resumed, "cpu"), 100, 10, 100).line.split("M")).toHaveLength(3);
+  });
+});
+
+describe("pause length", () => {
+  it("breaks the trend only once samples could have been missed", () => {
+    // Two intervals at the default 2 s cadence.
+    expect(trendGapAfter(3999, 2)).toBe(false);
+    expect(trendGapAfter(4000, 2)).toBe(true);
+    // The threshold follows the cadence: at 30 s a pause has to miss two
+    // whole samples before the trend is broken.
+    expect(trendGapAfter(1500, 30)).toBe(false);
+    expect(trendGapAfter(60_000, 30)).toBe(true);
+    // A nonsense interval still leaves the second of floor.
+    expect(trendGapAfter(2000, 0)).toBe(true);
+    expect(trendGapAfter(999, 0)).toBe(false);
   });
 });
 

@@ -5,6 +5,7 @@ import { REPEAT_LIMITS, stopSchedule } from "../../senderSchedule";
 import { firstLine } from "../../senderUnits";
 import { type LineEnding } from "../../types";
 import { Icon } from "../icons";
+import { NumericSettingInput } from "../NumericSettingInput";
 import { describeEvery } from "./senderShared";
 
 interface Props {
@@ -13,9 +14,12 @@ interface Props {
   now: number;
   repeat: RepeatSettings;
   setRepeat: Dispatch<SetStateAction<RepeatSettings>>;
+  /** The command Start will repeat: the one picked from a row, or the compose box. */
   text: string;
-  beginRepeat: (commandText: string, commandEnding: LineEnding) => void;
   ending: LineEnding;
+  /** True when `text` came from a saved row rather than the compose box. */
+  prepared: boolean;
+  beginRepeat: (commandText: string, commandEnding: LineEnding) => void;
 }
 
 export function SenderRepeat({
@@ -25,8 +29,9 @@ export function SenderRepeat({
   repeat,
   setRepeat,
   text,
-  beginRepeat,
   ending,
+  prepared,
+  beginRepeat,
 }: Props) {
   return (
     <div
@@ -68,16 +73,23 @@ export function SenderRepeat({
         </>
       ) : (
         <>
+          {/* Picked from a saved row: name what is about to repeat, because the
+              compose box above still holds the draft and Start would otherwise
+              run a command the reader cannot see. */}
+          {prepared && (
+            <span className="sender-repeat-text" title={text}>
+              <span className="sender-repeat-meta">{t("sender.repeat")}</span>
+              <code>{firstLine(text)}</code>
+            </span>
+          )}
           <label className="sender-field">
             <span>{t("sender.every")}</span>
-            <input
-              className="sender-repeat-number"
-              type="number"
+            <NumericSettingInput
+              aria-label={t("sender.secondsBetween")}
               min={REPEAT_LIMITS.minEvery}
               max={REPEAT_LIMITS.maxEvery}
               value={repeat.every}
-              aria-label={t("sender.secondsBetween")}
-              onChange={(event) => setRepeat({ ...repeat, every: Number(event.target.value) })}
+              onCommit={(every) => setRepeat({ ...repeat, every })}
             />
             <span>s</span>
             {/* A cadence the session's prompt cannot keep up with: the send
@@ -88,18 +100,16 @@ export function SenderRepeat({
           </label>
           <label className="sender-field">
             <span>{t("sender.times")}</span>
-            <input
-              className="sender-repeat-number"
-              type="number"
+            <NumericSettingInput
+              aria-label={t("sender.numberOfSends")}
               min={0}
               max={REPEAT_LIMITS.maxTimes}
               value={repeat.times}
-              aria-label={t("sender.numberOfSends")}
-              onChange={(event) => setRepeat({ ...repeat, times: Number(event.target.value) })}
+              onCommit={(times) => setRepeat({ ...repeat, times })}
             />
             <span>{t("sender.untilStopped")}</span>
           </label>
-          <span className="sender-repeat-hint">{t("sender.repeatHint")}</span>
+          {!prepared && <span className="sender-repeat-hint">{t("sender.repeatHint")}</span>}
           <button
             type="button"
             className="sender-save-btn"

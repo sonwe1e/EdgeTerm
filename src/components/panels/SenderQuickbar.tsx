@@ -8,7 +8,7 @@ import { type LineEnding, type SavedCommand } from "../../types";
 import { Icon } from "../icons";
 import { showAgentComposer } from "../../agents/model";
 import { SenderCommandOptions } from "./SenderCommandOptions";
-import type { CommandContextMenu, Editing } from "./senderShared";
+import { describeEvery, type CommandContextMenu, type Editing } from "./senderShared";
 import { Target } from "./senderShared";
 
 interface Props {
@@ -68,6 +68,14 @@ export function SenderQuickbar({
   openComposer,
   editing,
 }: Props) {
+  // The bar has no room for the repeat strip, so a running schedule carries its
+  // cadence and target here — the target select shows what a new start would
+  // use, not what the schedule is already sending to.
+  const repeatCadence = schedule
+    ? `${t("sender.everyWord")} ${describeEvery(schedule.spec.every)} · ${
+        schedule.spec.target === "all" ? t("sender.allSessionsWord") : t("sender.oneSession")
+      }`
+    : "";
   return (
     <div className="panel-header sender-quickbar">
       <div className="panel-title is-sender sender-quick-title">
@@ -178,11 +186,13 @@ export function SenderQuickbar({
         <button
           type="button"
           className="sender-quick-button is-running"
-          title={t("sender.repeating", { text: firstLine(schedule.spec.text) })}
+          title={`${t("sender.repeating", {
+            text: firstLine(schedule.spec.text),
+          })} · ${repeatCadence}`}
           onClick={stopSchedule}
         >
           <Icon name="watch" />
-          {t("sender.stopRepeat")}
+          {t("sender.stopRepeat")} · {describeEvery(schedule.spec.every)}
         </button>
       )}
       <label className="sender-quick-target select-wrap">

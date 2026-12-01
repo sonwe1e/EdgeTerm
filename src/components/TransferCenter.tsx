@@ -37,6 +37,16 @@ function rateKib(options: api.TransferOptions): number {
   return Math.round(options.rateLimitBps / 1024);
 }
 
+/**
+ * Brings a section that opened below the fold — or that the queue has grown
+ * past — into the panel's viewport. Without this a reader who clicked a
+ * failure count or the header's Clear failed got a section somewhere out of
+ * sight and nothing on screen changed.
+ */
+function revealSection(node: Element | null | undefined) {
+  if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ block: "nearest" });
+}
+
 /** The wire status is a stable token; the popover shows a phrase. */
 const STATUS_LABEL: Record<string, MessageKey> = {
   queued: "transfer.statusQueued",
@@ -148,10 +158,20 @@ export function TransferCenter() {
   const [failureJob, setFailureJob] = useState<string | null>(null);
   const [detail, setDetail] = useState<{ jobId: string; title: string; text: string } | null>(null);
   const detailInput = useRef<HTMLTextAreaElement>(null);
-  const detailTrigger = useRef<HTMLButtonElement | null>(null);
+  const detailTrigger = useRef<HTMLElement | null>(null);
+  const failuresRef = useRef<HTMLElement>(null);
+  const clearBandRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (detail && open) detailInput.current?.focus();
   }, [detail, open]);
+  // Both disclosure surfaces take the keyboard when they appear: the control
+  // that opened them may be the one that has just scrolled away.
+  useEffect(() => {
+    if (!open || !failureJob) return;
+    const section = failuresRef.current;
+    revealSection(section);
+    section?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [open, failureJob]);
   useEffect(() => {
     if (!open || (detail && !records[detail.jobId])) setDetail(null);
   }, [open, records, detail]);
@@ -165,6 +185,12 @@ export function TransferCenter() {
   const [bulkClear, setBulkClear] = useState(false);
   /** The bulk "clear interrupted" awaiting confirmation. */
   const [bulkForget, setBulkForget] = useState(false);
+  useEffect(() => {
+    if (!open || !bulkClear) return;
+    const band = clearBandRef.current;
+    revealSection(band);
+    band?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [open, bulkClear]);
   const recoveryRows = useMemo(
     () => recoverable.map((entry) => ({ ...entry, path: entry.id })),
     [recoverable],
@@ -538,7 +564,12 @@ export function TransferCenter() {
         </div>
       )}
       {bulkClear && failedJobs.length > 0 && (
-        <div className="transfer-clear-band" role="group" aria-label={t("transfer.clearFailed")}>
+        <div
+          ref={clearBandRef}
+          className="transfer-clear-band"
+          role="group"
+          aria-label={t("transfer.clearFailed")}
+        >
           <span className="transfer-clear-question">
             {t("transfer.clearFailedBulk", { count: failedJobs.length })}
           </span>
@@ -671,14 +702,42 @@ export function TransferCenter() {
                       </span>
                     </div>
                     <div className="transfer-job-meta">
-                      <span
-                        className={
-                          job.error ? "transfer-job-meta-text is-error" : "transfer-job-meta-text"
-                        }
-                        title={meta}
-                      >
-                        {meta}
-                      </span>
+                      {job.error ? (
+                        // A failure's message is the one thing on the row worth
+                        // reading in full, and the row can only ellipsise it.
+                        // Opening it in the detail panel makes it selectable
+                        // and copyable without a hunt through the popover.
+                        <span
+                          className="transfer-job-meta-text is-error"
+                          role="button"
+                          tabIndex={0}
+                          title={meta}
+                          onClick={(event) => {
+                            detailTrigger.current = event.currentTarget;
+                            setDetail({
+                              jobId: job.id,
+                              title: t("transfer.failureDetails"),
+                              text: job.error?.message ?? "",
+                            });
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key !== "Enter" && event.key !== " ") return;
+                            event.preventDefault();
+                            detailTrigger.current = event.currentTarget;
+                            setDetail({
+                              jobId: job.id,
+                              title: t("transfer.failureDetails"),
+                              text: job.error?.message ?? "",
+                            });
+                          }}
+                        >
+                          {meta}
+                        </span>
+                      ) : (
+                        <span className="transfer-job-meta-text" title={meta}>
+                          {meta}
+                        </span>
+                      )}
                       {job.failedFiles.length > 0 && (
                         <button
                           type="button"
@@ -701,7 +760,11 @@ export function TransferCenter() {
         </>
       )}
       {failureJob && records[failureJob] && (
-        <section aria-label={t("transfer.failedFilesSection")} className="transfer-failures">
+        <section
+          ref={failuresRef}
+          aria-label={t("transfer.failedFilesSection")}
+          className="transfer-failures"
+        >
           <div className="transfer-section-head">
             <strong title={records[failureJob].name}>
               {records[failureJob].name}

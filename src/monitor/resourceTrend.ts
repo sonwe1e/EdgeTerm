@@ -122,6 +122,36 @@ export function trendPointFrom(metrics: TrendSource | null | undefined, at: numb
   };
 }
 
+/**
+ * Appends a break to the trend: a sample-shaped hole carrying no reading. The
+ * sparklines start a fresh run at every null, so the sample before and the one
+ * after a period no poll ran (the window was minimized or in the tray) are not
+ * joined by a straight segment that claims to know what happened in between.
+ */
+export function pushGap(
+  history: readonly TrendPoint[],
+  at: number,
+  limit: number = TREND_LIMIT,
+): TrendPoint[] {
+  return pushTrend(
+    history,
+    { at, cpu: null, memory: null, disk: null, net: null, gpu: null, npu: null },
+    limit,
+  );
+}
+
+/**
+ * Whether a pause was long enough to have missed samples, and therefore
+ * deserves a break in the trend rather than a line drawn across it. Two
+ * sampling intervals, and never less than a second: the poll is what stops
+ * while the window is hidden, so a pause shorter than an interval only skipped
+ * samples that were never due.
+ */
+export function trendGapAfter(pausedMs: number, intervalSeconds: number): boolean {
+  const interval = Number.isFinite(intervalSeconds) && intervalSeconds > 0 ? intervalSeconds : 0;
+  return pausedMs >= Math.max(1000, interval * 2000);
+}
+
 /** Picks the series a sparkline plots, preserving null gaps. */
 export function series(
   history: readonly TrendPoint[],

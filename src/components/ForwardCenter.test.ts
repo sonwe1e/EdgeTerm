@@ -202,6 +202,42 @@ it("creates a dynamic SOCKS5 tunnel without naming a target", async () => {
     host.remove();
   }
 });
+it("turns a Dynamic SOCKS5 form back into a Local one when a remote port is chosen", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(h(ForwardCenter)));
+    await act(async () => host.querySelector("button")!.click());
+    await act(async () =>
+      host
+        .querySelector<HTMLInputElement>('input[name="forward-direction"][value="dynamic"]')!
+        .click(),
+    );
+    // Dynamic hides the target row: the tunnel has no fixed far end.
+    expect(host.querySelector('[aria-label="Tunnel target host"]')).toBeNull();
+    await choosePort(host);
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Use port 8080"]')!.click(),
+    );
+    // The chosen port used to be written into a hidden field, so pressing Use
+    // changed nothing on screen. It now restores the row it fills.
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Tunnel target host"]')!.value).toBe(
+      "::1",
+    );
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Tunnel target port"]')!.value).toBe(
+      "8080",
+    );
+    expect(
+      host.querySelector<HTMLInputElement>('input[name="forward-direction"][value="local"]')!
+        .checked,
+    ).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
 it("scans periodically with one in-flight request, cancels owner switches and hidden panels, and rejects stale results", async () => {
   vi.useFakeTimers();
   let release!: (value: PortDiscovery) => void;

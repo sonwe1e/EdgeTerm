@@ -23,7 +23,7 @@ import * as api from "../../api";
 import { sendUnits } from "../../senderSend";
 import { IS_WINDOWS } from "../../platform";
 import { useStore, type Tab } from "../../store";
-import type { SavedCommand } from "../../types";
+import type { SavedCommand, SessionProfile } from "../../types";
 import { SenderPanel } from "./SenderPanel";
 
 const initial = useStore.getState();
@@ -34,6 +34,15 @@ const saved: SavedCommand = {
   ending: "crlf",
   scope: { type: "global" },
 };
+
+/** A saved profile, so a scope chain has something to name. */
+const profile = (id: string, name: string): SessionProfile => ({
+  id,
+  name,
+  kind: "ssh",
+  host: "10.0.1.11",
+  port: 22,
+});
 
 const senderTab = (id: string, state: Tab["state"], kind: Tab["info"]["kind"] = "ssh"): Tab => ({
   info: {
@@ -116,6 +125,35 @@ it("restores the compose draft after editing a saved command across the split li
   );
   expect(command().value).toBe("unfinished draft");
   expect(api.saveSenderCommand).not.toHaveBeenCalled();
+});
+
+it("opens the repeat strip with the row's command instead of repeating it at once", async () => {
+  useStore.setState({
+    tabs: [senderTab("sender-session", "connected")],
+    activeId: "sender-session",
+  });
+  await render();
+  await act(async () =>
+    host
+      .querySelector(".sender-command-tag")!
+      .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })),
+  );
+  const repeat = [...document.querySelectorAll('[role="menuitem"]')].find(
+    (element) => element.textContent?.trim() === "Send Repeatedly",
+  )!;
+  await click(repeat);
+  const strip = host.querySelector(".sender-repeat")!;
+  expect(strip).not.toBeNull();
+  // The command picked from the row is named on the strip — the compose box
+  // above it is empty, so without this line Start would run something the
+  // reader cannot see.
+  expect(strip.querySelector("code")?.textContent).toBe("status");
+  // It used to fire the first round on the spot with the stored interval,
+  // count and target; now it waits for Start with those settings on screen.
+  expect(strip.className).not.toContain("is-running");
+  const start = strip.querySelector<HTMLButtonElement>(".sender-save-btn")!;
+  expect(start.textContent).toBe("Start");
+  expect(sendUnits).not.toHaveBeenCalled();
 });
 
 it("sends a compact saved command with its stored ending to the active session", async () => {
@@ -279,6 +317,75 @@ it.each([false, true])(
     expect(host.querySelector('option[value="all"]')?.textContent).toBe("All Sessions (2)");
   },
 );
+
+it("filters a long library from the panel instead of paging through it", async () => {
+  const library: SavedCommand[] = Array.from({ length: 30 }, (_, index) => ({
+    id: `saved-${index}`,
+    name: `Command ${index}`,
+    text: `run ${index}`,
+    ending: "lf" as const,
+    scope: { type: "global" as const },
+  }));
+  vi.mocked(api.listSenderCommands).mockResolvedValue(library);
+  await render();
+  // Two pages of tags, so the finder is offered: a thousand saved commands was
+  // forty pages and no way to search them from the expanded panel.
+  expect(host.querySelectorAll(".sender-command-tag")).toHaveLength(24);
+  const search = host.querySelector<HTMLInputElement>(".sender-library-search input")!;
+  expect(search).not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+      search,
+      "run 27",
+    );
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(host.querySelectorAll(".sender-command-tag")).toHaveLength(1);
+  expect(host.querySelector(".sender-command-load")?.textContent).toBe("Command 27");
+  // The count in the head describes what the finder matched, not the library.
+  expect(host.querySelector(".sender-library-head")?.textContent).toContain("1 saved commands");
+});
+
+it("keeps a command's own scope in the update picker when the tab changes", async () => {
+  const bound: SavedCommand = { ...saved, scope: { type: "profile", id: "a" } };
+  vi.mocked(api.listSenderCommands).mockResolvedValue([bound]);
+  vi.mocked(api.saveSenderCommand).mockImplementation(async (command) => command);
+  useStore.setState({
+    tabs: [senderTab("a", "connected"), senderTab("b", "connected")],
+    activeId: "a",
+    profiles: [profile("a", "Alpha"), profile("b", "Beta")],
+    groups: [],
+  });
+  await render();
+  await act(async () =>
+    host
+      .querySelector(".sender-command-tag")!
+      .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })),
+  );
+  await click(
+    [...document.querySelectorAll('[role="menuitem"]')].find(
+      (element) => element.textContent?.trim() === "Edit",
+    )!,
+  );
+  // The reader switches to another session to look something up, then updates.
+  await act(async () => useStore.setState({ activeId: "b" }));
+  const update = [...host.querySelectorAll<HTMLButtonElement>(".sender-save-btn")].find(
+    (button) => button.textContent === "Update",
+  )!;
+  await click(update);
+  const own = [...document.querySelectorAll('[role="menuitemradio"]')].find((element) =>
+    element.textContent?.includes("Alpha"),
+  )!;
+  // The scope the command already has stays on offer and stays checked; it used
+  // to vanish with the other tab's chain, and every remaining entry was a
+  // different scope — so pressing one moved the command without saying so.
+  expect(own).toBeTruthy();
+  expect(own.getAttribute("aria-checked")).toBe("true");
+  await click(own);
+  expect(api.saveSenderCommand).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "status", scope: { type: "profile", id: "a" } }),
+  );
+});
 
 it("reloads the mounted library after imports and discards a stale edit", async () => {
   await render();

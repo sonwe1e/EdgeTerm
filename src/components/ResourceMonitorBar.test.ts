@@ -282,6 +282,46 @@ it("keeps intermediate numeric edits in the sample interval field and clamps on 
   }
 });
 
+it("keeps the trend across a minimized window and only breaks it after a real pause", async () => {
+  vi.useFakeTimers();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const line = () => host.querySelector(".monitor-tile .spark-line")?.getAttribute("d") ?? "";
+  const see = (hidden: boolean) => {
+    const spy = vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    spy.mockRestore();
+  };
+  try {
+    await act(async () => root.render(h(ResourceMonitorBar, { tab: tab("ssh") })));
+    await act(async () => host.querySelector<HTMLButtonElement>(".resource-summary")!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    // Two samples: the CPU tile has a real trend to keep.
+    expect(line()).not.toBe("");
+
+    // Minimized. The poll stops, and the window coming back must not start the
+    // trend over — that is what threw the 60-point history away.
+    see(true);
+    see(false);
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(line()).not.toBe("");
+
+    // A pause long enough to have missed samples gets a break, so the two
+    // sides are drawn as separate runs instead of one line across the gap.
+    see(true);
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    see(false);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(line().split("M")).toHaveLength(3);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
 it("keeps one in-flight sample and cancels switched or hidden hosts without stale repaint", async () => {
   vi.useFakeTimers();
   let old!: (value: ResourceMetrics) => void;

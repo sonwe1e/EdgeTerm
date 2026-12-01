@@ -38,8 +38,12 @@ const HUNK_HEADER = /^@{1,3} (?:-(\d+)(?:,\d+)? )+\+(\d+)(?:,\d+)? @@/;
  * unless every parent agreed on it.
  */
 function bodyKind(columns: number, line: string): "+" | "-" | " " {
-  if (columns < 2) return line[0] as "+" | "-" | " ";
-  return line.includes("+") ? "+" : line.includes("-") ? "-" : " ";
+  // Only the prefix columns describe the line: the body that follows is source
+  // code, and a context line containing `x + y`, `--flag` or `a -> b` used to
+  // be painted — and counted — as an addition or a deletion.
+  const prefix = line.slice(0, columns);
+  if (columns < 2) return prefix[0] as "+" | "-" | " ";
+  return prefix.includes("+") ? "+" : prefix.includes("-") ? "-" : " ";
 }
 
 export function parsePatch(text: string) {
