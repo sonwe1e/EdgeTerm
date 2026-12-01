@@ -198,4 +198,21 @@ describe("dragging between and within the dual panes, through FtpPane", () => {
     await drag(row("/local/up.txt"), list("Local Computer file list"));
     expect(transfers()).toEqual([]);
   });
+
+  it("drags the pane's whole selection when one of its rows is dragged", async () => {
+    // Ctrl/Shift build the group; the drag itself is an ordinary press, and it
+    // used to carry only the one row under the pointer.
+    await act(async () => row("/local/up.txt").click());
+    await act(async () =>
+      row("/local/folder2").dispatchEvent(
+        new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+      ),
+    );
+    await drag(row("/local/folder2"), list("SFTP Server file list"));
+    const { items } = onlyTransfer();
+    expect(items).toEqual([
+      { local: "/local/folder2", remote: "/remote/folder2", upload: true, directory: true },
+      { local: "/local/up.txt", remote: "/remote/up.txt", upload: true, directory: false },
+    ]);
+  });
 });

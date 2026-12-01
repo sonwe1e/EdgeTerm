@@ -8,7 +8,9 @@ import {
 } from "react";
 import * as api from "../../api";
 import { errorText, isCancelled } from "../../errorInfo";
+import { sameFileName } from "../../fileNames";
 import { useFileTransfers } from "../../fileTransfers";
+import { IS_MAC, IS_WINDOWS } from "../../platform";
 import { useStore } from "../../store";
 import type { Translate } from "../../i18n";
 import { ask, open as openDialog } from "../../nativeDialog";
@@ -147,9 +149,13 @@ export function useFilerUpload({
     setBusy(true);
     setError(null);
     let skipped = 0;
-    const retry = () => void runCopy(sources, destination);
     try {
-      for (const source of sources) {
+      for (let index = 0; index < sources.length; index++) {
+        const source = sources[index];
+        // The retry runs the copies that were not attempted yet — this one
+        // included — instead of starting the whole batch over from the first
+        // file that had already landed.
+        const retry = () => void runCopy(sources.slice(index), destination);
         beginTransfer("copy", localFileName(source), false, retry);
         const summary = await api.localCopyInto(source, destination, updateTransferProgress);
         if (summary.files === 0 && summary.skipped > 0) skipped += 1;
@@ -192,7 +198,40 @@ export function useFilerUpload({
     ) {
       return;
     }
-    await runCopy(sources, path);
+    const destination = path;
+    // The backend replaces a same-named entry in place; a drop that would
+    // overwrite must ask first, the way the remote upload and the dual-pane
+    // copies do. Local volumes fold case on macOS and Windows.
+    const fold = IS_MAC || IS_WINDOWS;
+    const clashes = sources.filter((source) =>
+      entries.some((entry) => sameFileName(entry.name, localFileName(source), fold)),
+    );
+    if (clashes.length > 0) {
+      const target = context.current;
+      const confirmed = await ask(
+        clashes.length === 1
+          ? t("filer.replaceConfirmOne")
+          : t("filer.replaceConfirm", { count: clashes.length }),
+        {
+          title: t("filer.replaceTitle"),
+          kind: "warning",
+          okLabel: t("filer.replace"),
+          cancelLabel: t("common.cancel"),
+        },
+      );
+      // The dialog yields; the drop still belongs to the folder it was made
+      // in, and the selection here is the one that folder had.
+      if (
+        !confirmed ||
+        context.current !== target ||
+        remoteIdRef.current ||
+        offlineReasonRef.current ||
+        busyRef.current
+      ) {
+        return;
+      }
+    }
+    await runCopy(sources, destination);
   };
 
   const upload = () => chooseUpload(async () => pickedPaths(await openDialog({ multiple: true })));

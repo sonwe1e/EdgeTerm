@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import type { DiffRow } from "../api";
 import type { DiffChange } from "../fileDiffLayout";
 import { useT } from "../useT";
@@ -21,6 +21,8 @@ export function FileDiffOverview({
   onJump: (index: number) => void;
 }) {
   const t = useT();
+  /** The pointer the bar is tracking while it is being dragged. */
+  const dragPointer = useRef<number | null>(null);
   // Logical rows keep markers fixed while wrapped rows are measured or resized.
   // At most 400 bins per kind bound the overview DOM even for alternating changes.
   const markers = useMemo(() => {
@@ -35,6 +37,24 @@ export function FileDiffOverview({
     return [...bins.values()];
   }, [rows]);
 
+  /**
+   * Where a position on the bar jumps to: the change nearest to the pointer
+   * wins within six pixels, so a one-line change stays easy to hit; anywhere
+   * else maps to the line under the pointer.
+   */
+  const jumpTo = (element: HTMLDivElement, clientY: number) => {
+    const box = element.getBoundingClientRect();
+    const fraction = Math.max(0, Math.min(1, (clientY - box.top) / box.height));
+    const target = Math.min(rows.length - 1, Math.floor(fraction * rows.length));
+    const nearest = changes.reduce<DiffChange | null>(
+      (best, change) =>
+        !best || Math.abs(change.start - target) < Math.abs(best.start - target) ? change : best,
+      null,
+    );
+    const nearMarker = nearest && (Math.abs(nearest.start - target) / rows.length) * box.height < 6;
+    onJump(nearMarker ? nearest.start : target);
+  };
+
   return (
     <div
       className="file-diff-overview"
@@ -48,21 +68,32 @@ export function FileDiffOverview({
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.currentTarget.focus();
-        const box = event.currentTarget.getBoundingClientRect();
-        const fraction = Math.max(0, Math.min(1, (event.clientY - box.top) / box.height));
-        const target = Math.min(rows.length - 1, Math.floor(fraction * rows.length));
-        // A six-pixel target makes even a one-line change easy to hit, without
-        // creating thousands of focusable buttons in the modal's tab order.
-        const nearest = changes.reduce<DiffChange | null>(
-          (best, change) =>
-            !best || Math.abs(change.start - target) < Math.abs(best.start - target)
-              ? change
-              : best,
-          null,
-        );
-        const nearMarker =
-          nearest && (Math.abs(nearest.start - target) / rows.length) * box.height < 6;
-        onJump(nearMarker ? nearest.start : target);
+        // A drag of the bar follows the pointer the way a scrollbar thumb
+        // does; without the capture the moves stopped at the bar's edge and a
+        // drag that began here did nothing at all.
+        dragPointer.current = event.pointerId;
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        jumpTo(event.currentTarget, event.clientY);
+      }}
+      onPointerMove={(event) => {
+        if (dragPointer.current !== event.pointerId) return;
+        if (event.buttons === 0) {
+          dragPointer.current = null;
+          return;
+        }
+        jumpTo(event.currentTarget, event.clientY);
+      }}
+      onPointerUp={(event) => {
+        if (dragPointer.current !== event.pointerId) return;
+        dragPointer.current = null;
+        if (event.currentTarget.hasPointerCapture?.(event.pointerId))
+          event.currentTarget.releasePointerCapture(event.pointerId);
+      }}
+      onPointerCancel={(event) => {
+        if (dragPointer.current !== event.pointerId) return;
+        dragPointer.current = null;
+        if (event.currentTarget.hasPointerCapture?.(event.pointerId))
+          event.currentTarget.releasePointerCapture(event.pointerId);
       }}
       onKeyDown={(event) => {
         const target =

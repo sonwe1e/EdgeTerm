@@ -38,6 +38,17 @@ interface FileListKeyboardOptions {
    * exactly the named keys this hook has always handled.
    */
   typeSelect?: boolean;
+  /**
+   * The standard file-list keys. Each is the pane's own operation: this hook
+   * only decides that the key means it, so Delete opens the same confirmation
+   * the toolbar does and Backspace takes the same route up as the Parent
+   * button. A pane without the operation leaves the key out.
+   */
+  onClearSelection?: () => void;
+  onGoUp?: () => void;
+  onDelete?: () => void;
+  onRename?: () => void;
+  onSelectAll?: () => void;
 }
 
 interface FileListKeyboard {
@@ -82,6 +93,11 @@ export function useFileListKeyboard({
   onSelect,
   onActivate,
   typeSelect = false,
+  onClearSelection,
+  onGoUp,
+  onDelete,
+  onRename,
+  onSelectAll,
 }: FileListKeyboardOptions): FileListKeyboard {
   const activePathRef = useRef<string | null>(null);
   const [activeDescendant, setActiveDescendant] = useState<string | null>(null);
@@ -204,6 +220,30 @@ export function useFileListKeyboard({
       return;
     }
     if (entries.length === 0) return;
+    const ctrl = event.ctrlKey || event.metaKey;
+    // Esc is the list's own way out of a selection, before any dialog or
+    // window-level handler sees it; Backspace goes up a folder, Ctrl/Cmd+A
+    // selects the listing — the keys every file manager binds.
+    if (event.key === "Escape") {
+      if (!onClearSelection) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClearSelection();
+      return;
+    }
+    if (event.key === "Backspace") {
+      if (!onGoUp || ctrl || event.altKey) return;
+      event.preventDefault();
+      onGoUp();
+      return;
+    }
+    if (ctrl && (event.code === "KeyA" || event.key.toLowerCase() === "a")) {
+      if (!onSelectAll) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onSelectAll();
+      return;
+    }
     // Type-to-select (upstream issue #108), when the list opted in: a
     // printable key moves the cursor to the matching entry, and a key within
     // a second extends the run. Only the listbox itself takes these keys — one
@@ -249,6 +289,25 @@ export function useFileListKeyboard({
         event.preventDefault();
         moveTo(entries.length - 1, move);
         return;
+      case "PageUp":
+      case "PageDown": {
+        event.preventDefault();
+        const page = Math.max(1, Math.floor((listRef?.current?.clientHeight ?? 0) / rowHeight));
+        moveTo((active < 0 ? 0 : active) + (event.key === "PageDown" ? page : -page), move);
+        return;
+      }
+      case "F2": {
+        if (ctrl || event.altKey || event.metaKey || !onRename) return;
+        event.preventDefault();
+        onRename();
+        return;
+      }
+      case "Delete": {
+        if (ctrl || event.altKey || event.metaKey || !onDelete) return;
+        event.preventDefault();
+        onDelete();
+        return;
+      }
       case "Enter": {
         event.preventDefault();
         // The row the cursor is on, through the very path a double-click

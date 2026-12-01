@@ -7,8 +7,9 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
-import { previewImageFile } from "../api";
+import * as api from "../api";
 import { errorText } from "../errorInfo";
+import { openRemoteFileExternally } from "../fileTransfers";
 import { imagePreviewMime, type ImagePreviewTarget } from "../imagePreview";
 import {
   clampImagePan,
@@ -22,9 +23,19 @@ import {
 import { useT } from "../useT";
 import { ModalDialog } from "./ModalDialog";
 
+/** One other image of the folder the preview was opened from. */
+export interface ImagePreviewSibling {
+  path: string;
+  name: string;
+}
+
 interface Props {
   target: ImagePreviewTarget;
   onClose: () => void;
+  /** The folder's other previewable images, in the listing's own order. */
+  siblings?: readonly ImagePreviewSibling[];
+  /** Opens a sibling in this same dialog; without it the steps stay hidden. */
+  onNavigate?: (sibling: ImagePreviewSibling) => void;
 }
 
 const MAX_SIDE = 16_384;
@@ -41,7 +52,7 @@ interface DragStart {
 }
 
 /** A read-only image canvas. No external-editor copy or upload watcher. */
-export function ImagePreviewDialog({ target, onClose }: Props) {
+export function ImagePreviewDialog({ target, onClose, siblings, onNavigate }: Props) {
   const t = useT();
   const stageRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragStart | null>(null);
@@ -53,6 +64,18 @@ export function ImagePreviewDialog({ target, onClose }: Props) {
   const [viewport, setViewport] = useState<ImageSize>({ width: 0, height: 0 });
   const [view, setView] = useState<ImageView>(EMPTY_VIEW);
   const [dragging, setDragging] = useState(false);
+  // A read the preview cannot show is still a file the reader wants to see:
+  // opening it in the system's own viewer is the way out, and the save is
+  // offered only while that hand-off is running.
+  const [openingExternally, setOpeningExternally] = useState(false);
+  const index = siblings?.findIndex((sibling) => sibling.path === target.path) ?? -1;
+  const stepCount = siblings?.length ?? 0;
+  const canStep = Boolean(onNavigate && stepCount > 1 && index >= 0);
+  const step = (direction: 1 | -1) => {
+    if (!canStep || !siblings || !onNavigate) return;
+    const next = siblings[index + direction];
+    if (next) onNavigate(next);
+  };
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -123,7 +146,7 @@ export function ImagePreviewDialog({ target, onClose }: Props) {
       try {
         const mime = imagePreviewMime(target.name);
         if (!mime) throw new Error(t("imagePreview.decodeFailed"));
-        const bytes = await previewImageFile(target.sessionId, target.path);
+        const bytes = await api.previewImageFile(target.sessionId, target.path);
         if (!active) return;
         // The binary comes from a raw IPC response, not a base64/string URL.
         objectUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
@@ -214,15 +237,22 @@ export function ImagePreviewDialog({ target, onClose }: Props) {
       event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
-  const onStageKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (
-      !imageSize ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.nativeEvent.isComposing
-    )
+  /**
+   * The viewer's keys belong to the dialog, not to the canvas: pressing a
+   * zoom button with the mouse moves the focus to the footer, and the stage's
+   * own handler then never saw the next `+`, `0` or arrow key. The dialog
+   * boundary receives every key aimed at it, controls included.
+   */
+  const onDialogKeyDown = (event: ReactKeyboardEvent<HTMLDialogElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+    // Stepping to another image does not need this one to have decoded.
+    if (event.key === "PageUp" || event.key === "PageDown") {
+      if (!canStep) return;
+      event.preventDefault();
+      step(event.key === "PageDown" ? 1 : -1);
       return;
+    }
+    if (!imageSize) return;
     const key = event.key;
     if (key === "+" || key === "=") zoomAtCenter(view.scale * ZOOM_STEP);
     else if (key === "-" || key === "_") zoomAtCenter(view.scale / ZOOM_STEP);
@@ -240,6 +270,26 @@ export function ImagePreviewDialog({ target, onClose }: Props) {
     event.preventDefault();
   };
 
+  /**
+   * Hands the file to the desktop's own viewer. A remote image is downloaded
+   * to the staging folder first, the way any other file handed to the system
+   * is; a local one is already where the application can read it.
+   */
+  const openExternally = async () => {
+    if (openingExternally) return;
+    setOpeningExternally(true);
+    try {
+      if (target.sessionId)
+        await openRemoteFileExternally(target.sessionId, target.path, target.name);
+      else await api.openLocalPath(target.path);
+      onClose();
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setOpeningExternally(false);
+    }
+  };
+
   return (
     <ModalDialog
       open
@@ -247,6 +297,7 @@ export function ImagePreviewDialog({ target, onClose }: Props) {
       title={t("imagePreview.title")}
       ariaLabel={t("imagePreview.title")}
       contentClassName="image-preview-dialog"
+      onKeyDown={onDialogKeyDown}
     >
       <div className="image-preview-destination">
         <div className="image-preview-file">
@@ -264,7 +315,6 @@ export function ImagePreviewDialog({ target, onClose }: Props) {
         role="region"
         aria-label={t("imagePreview.viewport")}
         tabIndex={0}
-        onKeyDown={onStageKeyDown}
         onDoubleClick={onStageDoubleClick}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -316,6 +366,33 @@ export function ImagePreviewDialog({ target, onClose }: Props) {
           role="toolbar"
           aria-label={t("imagePreview.controls")}
         >
+          {canStep && (
+            <>
+              <button
+                className="btn image-preview-tool"
+                type="button"
+                disabled={index <= 0}
+                aria-label={t("imagePreview.previous")}
+                title={t("imagePreview.previous")}
+                onClick={() => step(-1)}
+              >
+                ‹
+              </button>
+              <span className="image-preview-scale" role="status">
+                {index + 1} / {stepCount}
+              </span>
+              <button
+                className="btn image-preview-tool"
+                type="button"
+                disabled={index >= stepCount - 1}
+                aria-label={t("imagePreview.next")}
+                title={t("imagePreview.next")}
+                onClick={() => step(1)}
+              >
+                ›
+              </button>
+            </>
+          )}
           <button
             className="btn image-preview-tool"
             type="button"
@@ -359,9 +436,20 @@ export function ImagePreviewDialog({ target, onClose }: Props) {
           </button>
         </div>
         {error && (
-          <button className="btn" type="button" onClick={() => setAttempt((value) => value + 1)}>
-            {t("imagePreview.retry")}
-          </button>
+          <>
+            <button
+              className="btn"
+              type="button"
+              disabled={openingExternally}
+              title={t("imagePreview.openExternally")}
+              onClick={() => void openExternally()}
+            >
+              {t("imagePreview.openExternally")}
+            </button>
+            <button className="btn" type="button" onClick={() => setAttempt((value) => value + 1)}>
+              {t("imagePreview.retry")}
+            </button>
+          </>
         )}
         <button className="btn" type="button" onClick={onClose}>
           {t("common.close")}

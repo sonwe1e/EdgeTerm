@@ -1,6 +1,14 @@
 import { expect, it } from "vitest";
 
-import { formatBytes, formatDate, joinLocal, joinRemote, remoteParent } from "./ftpPresentation";
+import {
+  filterShowsNothing,
+  formatBytes,
+  formatDate,
+  joinLocal,
+  joinRemote,
+  remoteParent,
+  rowPitch,
+} from "./ftpPresentation";
 
 // The FTP column used to print the machine's full locale date, so a row read
 // "2026/11/18 14:32" beside the Filer's "11-18 14:32" — a different order, and
@@ -35,4 +43,29 @@ it("takes its path rules from the Filer's module, not a second copy", () => {
   expect(remoteParent("/data")).toBe("/");
   expect(joinLocal("/home/me", "file.txt")).toBe("/home/me/file.txt");
   expect(joinLocal("C:\\Users", "file.txt")).toBe("C:\\Users\\file.txt");
+});
+
+// The dual-pane lists drew 29px rows at every panel font size while the
+// stylesheet sized them with --list-row-pitch; past the virtualization
+// threshold the two numbers have to agree or rows overlap. Expectations here
+// are literals, the same formula written out, not the token compared to
+// itself.
+it("pitches rows from the panel font size, not a constant", () => {
+  expect(rowPitch(13)).toBe(26);
+  expect(rowPitch(17)).toBe(29);
+  expect(rowPitch(18)).toBe(30);
+  expect(rowPitch(10)).toBe(26);
+});
+
+// A filtered-to-nothing pane used to be a white rectangle: no row, no word.
+it("only calls a listing filter-empty when a filter emptied real rows", () => {
+  expect(filterShowsNothing(5, 0, "zzz", false)).toBe(true);
+  // An empty folder is not a filter result.
+  expect(filterShowsNothing(0, 0, "zzz", false)).toBe(false);
+  // A failed read owns the pane's message.
+  expect(filterShowsNothing(5, 0, "zzz", true)).toBe(false);
+  // Whitespace is not a filter.
+  expect(filterShowsNothing(5, 0, "   ", false)).toBe(false);
+  // Rows on screen are not empty.
+  expect(filterShowsNothing(5, 2, "a", false)).toBe(false);
 });

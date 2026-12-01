@@ -30,8 +30,11 @@ export function FileDiffDialog({
   // successful retry. Keep its identity until this comparison is replaced.
   const currentRequest = useRef<string | null>(null);
   const close = useStableCallback(onClose);
+  // The comparison is read once per pair of files, not once per tab switch:
+  // `active` only opens and closes the dialog, so switching to the terminal
+  // and back shows the result that was already downloaded instead of reading
+  // both files again and throwing away the reader's place in them.
   useEffect(() => {
-    if (!active) return;
     let disposed = false;
     const requestId = crypto.randomUUID();
     pending.current = requestId;
@@ -63,8 +66,7 @@ export function FileDiffDialog({
         void api.cancelFileDiff(requestId).catch(() => {});
       }
     };
-  }, [sessionId, local, remote, active, attempt]);
-  if (!active) return null;
+  }, [sessionId, local, remote, attempt]);
   const cancel = () => {
     const id = pending.current;
     pending.current = null;

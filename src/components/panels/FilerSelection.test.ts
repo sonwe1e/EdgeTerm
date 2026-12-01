@@ -54,6 +54,7 @@ vi.mock("../../api", async (original) => ({
   cancelTransfer: vi.fn(),
   localRename: vi.fn(),
   localCopyInto: vi.fn(),
+  localCreateFile: vi.fn(),
   sftpRename: vi.fn(),
   sftpDownload: vi.fn(),
   previewImageFile: vi.fn(),
@@ -345,6 +346,44 @@ it("moves a file dragged onto a parent folder in the path bar", async () => {
     "/selection/folder/file2.txt",
     "/selection/file2.txt",
   );
+  delete (document as unknown as Record<string, unknown>).elementFromPoint;
+});
+
+it("hands the dragged rows to the system when the drag leaves the panel", async () => {
+  await mount();
+  const folderRow = row("folder");
+  // The pointer first lights up the folder row (internal move), then leaves
+  // the panel. Leaving has to take the gesture back out of move mode and hand
+  // the rows to the system; otherwise touching any folder row captured a drag
+  // forever and nothing could ever be dragged out of the window.
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: () => folderRow,
+  });
+  const panel = host.querySelector<HTMLElement>(".filer-panel")!;
+  panel.getBoundingClientRect = () =>
+    ({ left: 0, top: 0, right: 300, bottom: 400, width: 300, height: 400, x: 0, y: 0 }) as DOMRect;
+  const element = row("file2.txt");
+  element.setPointerCapture = vi.fn();
+  element.releasePointerCapture = vi.fn();
+  element.hasPointerCapture = () => true;
+  await act(async () => {
+    element.dispatchEvent(
+      new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 10, clientY: 10 }),
+    );
+    element.dispatchEvent(
+      new MouseEvent("pointermove", { bubbles: true, clientX: 60, clientY: 10 }),
+    );
+  });
+  expect(folderRow.classList.contains("is-drop-target"), "the move target lit up").toBe(true);
+  await act(async () => {
+    element.dispatchEvent(
+      new MouseEvent("pointermove", { bubbles: true, clientX: 600, clientY: 10 }),
+    );
+  });
+  expect(api.startFileDrag).toHaveBeenCalledWith(["/selection/file2.txt"], expect.any(Function));
+  expect(api.localRename).not.toHaveBeenCalled();
+  expect(folderRow.classList.contains("is-drop-target")).toBe(false);
   delete (document as unknown as Record<string, unknown>).elementFromPoint;
 });
 
@@ -1353,6 +1392,50 @@ describe("Filer multiple selection at the real panel entry", () => {
       expect(api.localList).toHaveBeenCalledTimes(listingsBeforeRefresh + 1);
     });
 
+    const dropPaths = (paths: string[]) =>
+      act(async () => {
+        webviewDrop.listener?.({
+          payload: {
+            type: "drop",
+            paths,
+            position: { toLogical: () => ({ x: 0, y: 0 }) },
+          },
+        });
+      });
+
+    it("retries only the copies that had not finished yet", async () => {
+      vi.mocked(api.localCopyInto)
+        .mockResolvedValueOnce({ files: 1, skipped: 0 })
+        .mockRejectedValueOnce(Error("disk full"))
+        .mockResolvedValueOnce({ files: 1, skipped: 0 });
+      await mount();
+      await dropPaths(["/incoming/a.txt", "/incoming/b.txt"]);
+      // The first file landed; the second failed. The retry must not copy the
+      // first one over itself again.
+      expect(api.localCopyInto).toHaveBeenCalledTimes(2);
+      const retry = host.querySelector<HTMLButtonElement>(".filer-transfer-retry")!;
+      await act(async () => retry.click());
+      expect(api.localCopyInto).toHaveBeenCalledTimes(3);
+      expect(api.localCopyInto).toHaveBeenNthCalledWith(
+        3,
+        "/incoming/b.txt",
+        "/selection",
+        expect.any(Function),
+      );
+    });
+
+    for (const confirmed of [true, false])
+      it(`asks before a local drop replaces a same-named entry (accepted=${confirmed})`, async () => {
+        vi.mocked(nativeDialog.ask).mockResolvedValueOnce(confirmed);
+        await mount();
+        await dropPaths(["/incoming/file2.txt"]);
+        expect(nativeDialog.ask).toHaveBeenCalledExactlyOnceWith(
+          "A file with this name already exists in this folder. Replace it?",
+          expect.objectContaining({ title: "Replace Existing Items" }),
+        );
+        expect(api.localCopyInto).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+      });
+
     /** Picks one local file and uploads it; settles once the attempt is over. */
     const startUpload = async () => {
       vi.mocked(nativeDialog.open).mockResolvedValue(["/local/notes.txt"]);
@@ -1772,6 +1855,20 @@ describe("Filer multiple selection at the real panel entry", () => {
       });
     });
 
+    it("toggles the cursor row with Space without moving the cursor", async () => {
+      await mount();
+      press("file2.txt");
+      expect(chosen()).toEqual(["file2.txt"]);
+      // The row is under the keyboard cursor, so Space takes it out of the
+      // selection and puts it back; the cursor stays where it is.
+      key(" ");
+      expect(chosen()).toEqual([]);
+      key(" ");
+      expect(chosen()).toEqual(["file2.txt"]);
+      key(" ", { ctrlKey: true });
+      expect(chosen()).toEqual([]);
+    });
+
     it("opens the row menu with the menu key and with Shift+F10", async () => {
       await mount();
       press("file2.txt");
@@ -1796,14 +1893,31 @@ describe("Filer multiple selection at the real panel entry", () => {
       dismissMenu();
     });
 
+    it("closes an emptied create draft when it loses focus", async () => {
+      await mount();
+      await act(async () => toolbar("New file").click());
+      const input = host.querySelector<HTMLInputElement>(".filer-new-entry input")!;
+      type(input, "draft.txt");
+      type(input, "");
+      // Clicking elsewhere blurs the inline editor. An empty draft has nothing
+      // to commit, and it used to stay there as a dead, unfocusable input.
+      act(() => {
+        input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      });
+      await act(async () => {});
+      expect(host.querySelector(".filer-new-entry")).toBeNull();
+      expect(api.localCreateFile).not.toHaveBeenCalled();
+    });
+
     it("closes the inline create draft when the directory changes", async () => {
       await mount();
       await act(async () => {});
       act(() => toolbar("New file").click());
       expect(host.querySelector(".filer-new-entry")).not.toBeNull();
-      // An empty draft has nothing to commit, so its own blur leaves it open —
-      // and it used to ride along into the next directory, where committing it
-      // would have named the entry into a folder it was never typed for.
+      // An empty draft has nothing to commit and closes on its own blur; a
+      // draft that was never blurred (programmatic navigation) must not ride
+      // along into the next directory either, where committing it would name
+      // the entry into a folder it was never typed for.
       vi.mocked(api.localHome).mockResolvedValue("/home/tester");
       await act(async () => {
         host.querySelector<HTMLButtonElement>('.filer-path [aria-label="Home folder"]')!.click();

@@ -80,14 +80,28 @@ export function useFilerDrag({
    * Kept in a ref as well because the pointer handlers read it before React
    * has re-rendered.
    */
-  const [moveDrag, setMoveDrag] = useState<{ entries: FileEntry[] } | null>(null);
-  const moveDragRef = useRef<{ entries: FileEntry[] } | null>(null);
+  const [moveDrag, setMoveDrag] = useState<{ entries: FileEntry[]; origin: FileEntry } | null>(
+    null,
+  );
+  const moveDragRef = useRef<{ entries: FileEntry[]; origin: FileEntry } | null>(null);
   const [moveOver, setMoveOver] = useState<string | null>(null);
   const moveOverRef = useRef<string | null>(null);
-  /** The folder row under the pointer, if any row there can take a drop. */
-  const folderAt = (x: number, y: number): string | null => {
+  /**
+   * The folder row under the pointer, if any row there can take a drop. A row
+   * cannot be dropped on itself: that resolves to a rename onto its own path,
+   * which every platform refuses — and treating its own row as a target is
+   * what held a folder dragged out of the window in internal-move mode.
+   *
+   * The current folder's own crumb stays a target on purpose: the move rules
+   * already turn "into the folder it is in" into a quiet no-op, and the path
+   * bar highlights where the rows are going while the pointer is there
+   * (filerDragMove.browser.test.ts pins that).
+   */
+  const folderAt = (x: number, y: number, moving: readonly FileEntry[]): string | null => {
     const hit = document.elementFromPoint?.(x, y);
-    return hit?.closest<HTMLElement>("[data-drop-folder]")?.dataset.dropFolder ?? null;
+    const folder = hit?.closest<HTMLElement>("[data-drop-folder]")?.dataset.dropFolder ?? null;
+    if (folder === null) return null;
+    return moving.some((entry) => entry.path === folder) ? null : folder;
   };
   /**
    * Whether the pointer is still inside the panel. Inside it a drag may still
@@ -95,20 +109,34 @@ export function useFilerDrag({
    * rows stay here; leaving the panel is what hands them to the system, which is
    * the same boundary the drop verdict already uses.
    */
-  const insidePanel = (x: number, y: number): boolean => {
+  const panelBounds = (): DOMRect | null => {
     const bounds = panelRef.current?.getBoundingClientRect();
     // Without a laid-out panel there is no boundary to be inside of: a test
-    // environment reports every rect as zero, and treating that as "inside"
-    // would swallow the gesture forever.
-    if (!bounds || bounds.width === 0 || bounds.height === 0) return false;
+    // environment reports every rect as zero, and treating that as "outside"
+    // would hand a drag to the system before it could reach a folder.
+    if (!bounds || bounds.width === 0 || bounds.height === 0) return null;
+    return bounds;
+  };
+  const insidePanel = (x: number, y: number): boolean => {
+    const bounds = panelBounds();
+    if (!bounds) return false;
     return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
   };
-  const trackMove = useStableCallback((entries: FileEntry[] | null, folder: string | null) => {
-    moveDragRef.current = entries ? { entries } : null;
-    moveOverRef.current = folder;
-    setMoveDrag(entries ? { entries } : null);
-    setMoveOver(folder);
-  });
+  /** Like `insidePanel`, but a panel that cannot be measured is never outside. */
+  const outsidePanel = (x: number, y: number): boolean => {
+    const bounds = panelBounds();
+    if (!bounds) return false;
+    return x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom;
+  };
+  const trackMove = useStableCallback(
+    (entries: FileEntry[] | null, folder: string | null, origin?: FileEntry) => {
+      const next = entries && origin ? { entries, origin } : null;
+      moveDragRef.current = next;
+      moveOverRef.current = folder;
+      setMoveDrag(next);
+      setMoveOver(folder);
+    },
+  );
   const panelRef = useRef<HTMLDivElement>(null);
   const dropFilesRef = useRef<(paths: string[]) => void>(() => {});
   /** Read from the drop handler, which must not act during our own drag. */
@@ -364,9 +392,26 @@ export function useFilerDrag({
   };
 
   const onEntryPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    // Already carrying rows to a folder: only the highlight follows the pointer.
+    // Already carrying rows to a folder: the highlight follows the pointer, and
+    // leaving the panel hands the gesture back to the system. Without that
+    // hand-off a drag that touched any folder row was captured here for good,
+    // so a folder could never be dragged out of the window.
     if (moveDragRef.current) {
-      trackMove(moveDragRef.current.entries, folderAt(event.clientX, event.clientY));
+      const moving = moveDragRef.current;
+      if (outsidePanel(event.clientX, event.clientY)) {
+        dragPress.current = null;
+        trackMove(null, null);
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }
+        void beginDragOut(moving.origin);
+        return;
+      }
+      trackMove(
+        moving.entries,
+        busyRef.current ? null : folderAt(event.clientX, event.clientY, moving.entries),
+        moving.origin,
+      );
       return;
     }
     const press = dragPress.current;
@@ -384,7 +429,8 @@ export function useFilerDrag({
     // A running operation owns the panel, exactly as it does for a drag out of
     // the window: starting a move on top of a deletion or a transfer would put
     // two writers on the same listing.
-    const folder = busyRef.current ? null : folderAt(event.clientX, event.clientY);
+    const moving = selected.has(press.entry.path) ? selectedEntries : [press.entry];
+    const folder = busyRef.current ? null : folderAt(event.clientX, event.clientY, moving);
     if (!folder && insidePanel(event.clientX, event.clientY)) {
       // The threshold is crossed while the pointer is still inside the list —
       // which it almost always is, rows being 24px tall. Handing the rows to
@@ -396,7 +442,7 @@ export function useFilerDrag({
     dragPress.current = null;
     collapseSelection.current = null;
     if (folder) {
-      trackMove(selected.has(press.entry.path) ? selectedEntries : [press.entry], folder);
+      trackMove(moving, folder, press.entry);
       return;
     }
     // The system drag needs the pointer itself; a capture would keep every

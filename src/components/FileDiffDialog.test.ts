@@ -94,6 +94,11 @@ describe("read-only file comparison", () => {
       expect(host.textContent).toContain("Files differ");
       expect(host.textContent).toContain("CRLF");
       expect(host.querySelector('[data-diff-row="1:1"]')!.textContent).toContain("current");
+      // The change the navigation count names is drawn, so "next difference"
+      // is visible on a short file too.
+      expect(host.querySelector('[data-diff-row="1:1"]')!.hasAttribute("data-diff-current")).toBe(
+        true,
+      );
       expect(host.querySelector("textarea,input[contenteditable]")).toBeNull();
     } finally {
       act(() => root.unmount());
@@ -141,8 +146,7 @@ describe("read-only file comparison", () => {
       act(() => root.unmount());
     }
   });
-  it("cancels when hidden and supports an explicit retry after errors", async () => {
-    api.compareFiles.mockRejectedValueOnce(new Error("permission denied"));
+  it("keeps a loaded comparison across a tab switch instead of reading it again", async () => {
     const host = document.createElement("div");
     const root = createRoot(host);
     const close = vi.fn();
@@ -150,6 +154,68 @@ describe("read-only file comparison", () => {
       h(FileDiffDialog, { sessionId: "ssh", local: "/a", remote: "/b", active, onClose: close });
     try {
       await act(async () => root.render(render(true)));
+      expect(api.compareFiles).toHaveBeenCalledTimes(1);
+      expect(host.textContent).toContain("Files differ");
+
+      // The reader looked at the terminal: the dialog closes, but what it
+      // already downloaded stays — reopening used to read both files again
+      // and drop the browsing position.
+      await act(async () => root.render(render(false)));
+      expect(api.compareFiles).toHaveBeenCalledTimes(1);
+      expect(api.cancelFileDiff).not.toHaveBeenCalled();
+
+      await act(async () => root.render(render(true)));
+      expect(api.compareFiles).toHaveBeenCalledTimes(1);
+      expect(host.textContent).toContain("Files differ");
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+  it("keeps a comparison that is still being read across a tab switch", async () => {
+    let complete!: (value: FileComparison) => void;
+    api.compareFiles.mockReturnValueOnce(
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+    );
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const close = vi.fn();
+    const render = (active: boolean) =>
+      h(FileDiffDialog, { sessionId: "ssh", local: "/a", remote: "/b", active, onClose: close });
+    try {
+      await act(async () => root.render(render(true)));
+      const request = api.compareFiles.mock.calls[0][1];
+      await act(async () => root.render(render(false)));
+      // Hiding is not a cancel: the read finishes for the pane the reader is
+      // coming back to.
+      expect(api.cancelFileDiff).not.toHaveBeenCalled();
+      await act(async () => complete(result("slow comparison")));
+      await act(async () => root.render(render(true)));
+      expect(host.textContent).toContain("slow comparison");
+      expect(api.compareFiles).toHaveBeenCalledTimes(1);
+      expect(request).toEqual(expect.any(String));
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+  it("offers an explicit retry after an error", async () => {
+    api.compareFiles.mockRejectedValueOnce(new Error("permission denied"));
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const close = vi.fn();
+    try {
+      await act(async () =>
+        root.render(
+          h(FileDiffDialog, {
+            sessionId: "ssh",
+            local: "/a",
+            remote: "/b",
+            active: true,
+            onClose: close,
+          }),
+        ),
+      );
       expect(host.querySelector('[role="alert"]')!.textContent).toContain("permission denied");
       await act(async () =>
         [...host.querySelectorAll("button")]
@@ -157,16 +223,7 @@ describe("read-only file comparison", () => {
           .click(),
       );
       expect(host.querySelector('[role="alert"]')).toBeNull();
-      api.compareFiles.mockReturnValueOnce(new Promise(() => {}));
-      await act(async () =>
-        [...host.querySelectorAll("button")]
-          .find((b) => b.textContent === "Compare again")!
-          .click(),
-      );
-      const id = api.compareFiles.mock.calls[2][1];
-      await act(async () => root.render(render(false)));
-      expect(api.cancelFileDiff).toHaveBeenCalledWith(id);
-      expect(host.childElementCount).toBe(0);
+      expect(host.textContent).toContain("Files differ");
     } finally {
       act(() => root.unmount());
     }
@@ -215,7 +272,7 @@ describe("read-only file comparison", () => {
       act(() => root.unmount());
     }
   });
-  it.each(["retry", "selection", "hide"])(
+  it.each(["retry", "selection"])(
     "ignores an old cancellation failure after %s starts a new comparison",
     async (next) => {
       let rejectCancel!: (reason: Error) => void;
@@ -246,9 +303,6 @@ describe("read-only file comparison", () => {
           );
         } else if (next === "selection") {
           await act(async () => root.render(render(true, "/new")));
-        } else {
-          await act(async () => root.render(render(false)));
-          await act(async () => root.render(render()));
         }
         expect(api.compareFiles).toHaveBeenCalledTimes(2);
         expect(host.textContent).toContain("new comparison");

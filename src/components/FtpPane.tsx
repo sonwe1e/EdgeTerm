@@ -9,6 +9,8 @@ import { useFtpTransfer } from "./useFtpTransfer";
 export { FileBrowser } from "./ftpPresentation";
 
 import * as api from "../api";
+import { openFileEditor } from "../fileEditor";
+import { imagePreviewMime, type ImagePreviewTarget } from "../imagePreview";
 import type { MenuItem } from "./ContextMenu";
 import type { FileEntry } from "../types";
 import { useStableCallback } from "../useStableCallback";
@@ -18,6 +20,7 @@ import { DeleteEntryDialog } from "./DeleteEntryDialog";
 import { FileDiffDialog } from "./FileDiffDialog";
 import { GroupNameDialog } from "./GroupNameDialog";
 import { Icon } from "./icons";
+import { ImagePreviewDialog } from "./ImagePreviewDialog";
 
 interface NamePrompt {
   title: string;
@@ -41,6 +44,7 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
   const sessionId = tab.info.id;
   const [namePrompt, setNamePrompt] = useState<NamePrompt | null>(null);
   const [comparison, setComparison] = useState<{ local: string; remote: string } | null>(null);
+  const [imagePreview, setImagePreview] = useState<ImagePreviewTarget | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   useEffect(() => {
@@ -49,6 +53,7 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
       setNamePrompt(null);
       setMenu(null);
       setPendingDelete(null);
+      setImagePreview(null);
     }
   }, [tab.state]);
 
@@ -59,6 +64,7 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
       setNamePrompt(null);
       setMenu(null);
       setPendingDelete(null);
+      setImagePreview(null);
     }
   }, [active]);
   // Closing the tab that was in front used to leave the keyboard on the
@@ -104,6 +110,11 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
     localHome,
     setLocalSelection,
   } = useFtpDirectory({ sessionId, tab });
+  // "This PC" is the virtual drive list: its rows are whole volumes, so
+  // everything that would write beside them — a new folder, a rename, a
+  // delete, a download into it, an upload of a whole drive — is refused. The
+  // Filer panel guards the same root the same way.
+  const atLocalDrivesRoot = localPath === api.LOCAL_DRIVES_ROOT;
   const {
     transferring,
     runUpload,
@@ -116,6 +127,8 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
     transferPercent,
     transferId,
     transferJob,
+    retryTransfer,
+    dismissTransfer,
   } = useFtpTransfer({
     remotePath,
     remoteEntries,
@@ -137,13 +150,37 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
     dragCancel,
     dropHover,
     localListRef,
-  } = useFtpDrag({ transferring, runUpload, runDownload, active });
+  } = useFtpDrag({
+    transferring,
+    runUpload,
+    runDownload,
+    // A drag carries the pane's selection when it starts on one of its rows,
+    // not only the row under the pointer.
+    selectionFor: (side) => (side === "local" ? selectedLocal : selectedRemote),
+    active,
+  });
 
+  /** Opens a file the pane cannot show in place: the editor, or a preview. */
+  const openFile = (sessionIdForFile: string | null, entry: FileEntry) => {
+    if (imagePreviewMime(entry.name)) {
+      setImagePreview({
+        id: crypto.randomUUID(),
+        tabId: sessionId,
+        sessionId: sessionIdForFile,
+        path: entry.path,
+        name: entry.name,
+      });
+      return;
+    }
+    void openFileEditor(sessionIdForFile, entry.path);
+  };
   const activateRemote = useStableCallback((entry: FileEntry) => {
     if (entry.isDir) void loadRemote(entry.path);
+    else if (!transferring) openFile(sessionId, entry);
   });
   const activateLocal = useStableCallback((entry: FileEntry) => {
     if (entry.isDir) void loadLocal(entry.path);
+    else if (!transferring) openFile(null, entry);
   });
   const {
     createRemoteFolder,
@@ -175,6 +212,7 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
 
   const requestName = (side: Side, mode: "create" | "rename", entry?: FileEntry) => {
     const remote = side === "remote";
+    if (!remote && atLocalDrivesRoot) return;
     const base = remote ? remotePath : localPath;
     const selected = remote ? selectedRemote : selectedLocal;
     // A row menu names its row; the toolbar names the one selected entry.
@@ -207,6 +245,7 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
    */
   const requestDelete = (side: Side, entries: readonly FileEntry[]) => {
     if (entries.length === 0) return;
+    if (side === "local" && atLocalDrivesRoot) return;
     if (entries.length === 1) {
       void (side === "remote" ? removeRemoteEntries(entries) : removeLocalEntries(entries));
       return;
@@ -239,8 +278,9 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
         label: menuLabel(uploadSide ? t("ftp.upload") : t("ftp.download"), count),
         icon: uploadSide ? "cloud-upload" : "cloud-download",
         // Either direction needs a directory to land in; without one the
-        // transfer code returns silently and the item would do nothing.
-        disabled: transferring || (uploadSide ? !remotePath : !localPath),
+        // transfer code returns silently and the item would do nothing. A
+        // drive in "This PC" is not something either direction can copy.
+        disabled: transferring || atLocalDrivesRoot || (uploadSide ? !remotePath : !localPath),
         action: () => (uploadSide ? uploadEntries(targets) : downloadEntries(targets)),
       },
       ...(count === 1 && entry.isDir
@@ -270,14 +310,14 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
       {
         label: t("ftp.rename"),
         icon: "edit" as const,
-        disabled: count !== 1 || transferring,
+        disabled: count !== 1 || transferring || (side === "local" && atLocalDrivesRoot),
         action: () => requestName(side, "rename", entry),
       },
       {
         label: menuLabel(t("common.delete"), count),
         icon: "trash" as const,
         danger: true,
-        disabled: transferring,
+        disabled: transferring || (side === "local" && atLocalDrivesRoot),
         action: () => requestDelete(side, targets),
       },
     ];
@@ -327,6 +367,8 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
               onParent={() => void loadRemote(remoteParent(remotePath))}
               onRefresh={() => void loadRemote(remotePath || remoteHome)}
               onSelectionChange={setRemoteSelection}
+              onRenameSelection={() => requestName("remote", "rename")}
+              onDeleteSelection={() => requestDelete("remote", selectedRemote)}
               onRowMenu={rowMenu}
               onActivate={activateRemote}
               actions={
@@ -385,7 +427,10 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
                 // Without a remote directory there is nowhere to put the file,
                 // and the transfer code silently returns — the button would do
                 // nothing at all, which reads as broken rather than unready.
-                disabled={selectedLocal.length === 0 || transferring || !remotePath}
+                // A drive in "This PC" cannot be uploaded as an entry either.
+                disabled={
+                  selectedLocal.length === 0 || transferring || !remotePath || atLocalDrivesRoot
+                }
                 title={t("ftp.uploadTitle")}
               >
                 <span>←</span>
@@ -397,8 +442,11 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
                 // The mirror of the upload guard: without a local directory
                 // there is nowhere to put the file, and the transfer code
                 // silently returns - the button would do nothing at all,
-                // which reads as broken rather than unready.
-                disabled={selectedRemote.length === 0 || transferring || !localPath}
+                // which reads as broken rather than unready. "This PC" is the
+                // same dead end: nothing can be written beside whole drives.
+                disabled={
+                  selectedRemote.length === 0 || transferring || !localPath || atLocalDrivesRoot
+                }
                 title={t("ftp.downloadTitle", { protocol: protocolLabel })}
               >
                 {t("ftp.download")}
@@ -427,9 +475,14 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
               onDraftChange={setLocalDraft}
               onOpenPath={(path) => void loadLocal(path)}
               onHome={() => void loadLocal(localHome)}
-              onParent={() => void loadLocalParent()}
+              onParent={() => {
+                if (!atLocalDrivesRoot) void loadLocalParent();
+              }}
+              parentDisabled={atLocalDrivesRoot}
               onRefresh={() => void loadLocal(localPath || localHome)}
               onSelectionChange={setLocalSelection}
+              onRenameSelection={() => requestName("local", "rename")}
+              onDeleteSelection={() => requestDelete("local", selectedLocal)}
               onRowMenu={rowMenu}
               onActivate={activateLocal}
               actions={
@@ -437,21 +490,26 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
                   <ToolButton
                     label={t("ftp.newLocalFolder")}
                     onClick={() => requestName("local", "create")}
-                    disabled={localLoading || transferring || !localPath}
+                    disabled={localLoading || transferring || !localPath || atLocalDrivesRoot}
                   >
                     <Icon name="new-folder" />
                   </ToolButton>
                   <ToolButton
                     label={t("ftp.renameLocal")}
                     onClick={() => requestName("local", "rename")}
-                    disabled={!soleLocal || localLoading || transferring}
+                    disabled={!soleLocal || localLoading || transferring || atLocalDrivesRoot}
                   >
                     <Icon name="edit" />
                   </ToolButton>
                   <ToolButton
                     label={t("ftp.deleteLocal")}
                     onClick={() => requestDelete("local", selectedLocal)}
-                    disabled={selectedLocal.length === 0 || localLoading || transferring}
+                    disabled={
+                      selectedLocal.length === 0 ||
+                      localLoading ||
+                      transferring ||
+                      atLocalDrivesRoot
+                    }
                     danger
                   >
                     <Icon name="trash" />
@@ -497,7 +555,24 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
                     style={transferPercent === null ? undefined : { width: `${transferPercent}%` }}
                   />
                 </div>
-                {transfer.message && <div className="ftp-transfer-error">{transfer.message}</div>}
+                {transfer.message && (
+                  <div className="ftp-transfer-error" title={transfer.message}>
+                    {transfer.message}
+                  </div>
+                )}
+                {transfer.status === "error" && (
+                  <div className="transfer-job-actions">
+                    {/* The job ended, so pause/cancel are gone; a failed copy
+                        can be run again from the footer that names it, and the
+                        message can be dismissed without starting another. */}
+                    <button type="button" onClick={retryTransfer}>
+                      {t("common.retry")}
+                    </button>
+                    <button type="button" onClick={dismissTransfer}>
+                      {t("common.close")}
+                    </button>
+                  </div>
+                )}
                 {transferring && transferId.current && (
                   <div className="transfer-job-actions">
                     <span>
@@ -522,7 +597,10 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
                             transferId.current!,
                             transferJob?.status === "paused" ? "resume" : "pause",
                           )
-                          .catch((e) => setRemoteError(errorText(e)))
+                          // A pause/resume the backend refused is an operation
+                          // notice beside the rows, not a read failure: routing
+                          // it to `setRemoteError` replaced the whole listing.
+                          .catch((e) => setRemoteNotice(errorText(e)))
                       }
                     >
                       {transferJob?.status === "paused" ? t("ftp.resume") : t("ftp.pause")}
@@ -532,7 +610,7 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
                       onClick={() =>
                         void api
                           .cancelTransfer(transferId.current!)
-                          .catch((e) => setRemoteError(errorText(e)))
+                          .catch((e) => setRemoteNotice(errorText(e)))
                       }
                     >
                       {t("common.cancel")}
@@ -545,6 +623,13 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
             )}
           </div>
         </>
+      )}
+      {imagePreview && (
+        <ImagePreviewDialog
+          key={imagePreview.id}
+          target={imagePreview}
+          onClose={() => setImagePreview(null)}
+        />
       )}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
       {pendingDelete && tab.state === "connected" && (

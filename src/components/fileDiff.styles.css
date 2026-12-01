@@ -171,6 +171,13 @@
   background: color-mix(in srgb, var(--green) 12%, transparent);
   box-shadow: inset 3px 0 var(--green);
 }
+/* Where "previous / next difference" landed. The rows are absolutely
+   positioned inside the scroller, so the ring is drawn on the row itself and
+   sits above the cell backgrounds, which only tint one side of a change. */
+.file-diff-row.is-current {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .file-diff-overview {
   position: relative;
   flex: 0 0 22px;

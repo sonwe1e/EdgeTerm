@@ -43,6 +43,12 @@ export function useFtpTransfer({
   const [transfer, setTransfer] = useState<TransferState | null>(null);
   const attemptActive = useRef(false);
   const transferId = useRef<string | null>(null);
+  /** The last attempt, kept so a failed job can be run again from its footer. */
+  const lastAttempt = useRef<{
+    direction: "upload" | "download";
+    items: readonly FileEntry[];
+    destination: string;
+  } | null>(null);
   const transferJob = useFileTransfers((s) => s.jobs[transferId.current ?? ""]);
 
   const updateProgress = (progress: api.TransferProgress) => {
@@ -193,6 +199,10 @@ export function useFtpTransfer({
             }
           : current,
       );
+      // What did land (a cancelled or failed batch keeps its finished files)
+      // has to show in the destination listing. The failure itself stays in
+      // this footer, which is where its retry also lives.
+      await refresh(null);
     }
   };
 
@@ -205,6 +215,7 @@ export function useFtpTransfer({
     // Listing and confirmation can suspend before the UI shows a running
     // job, so claim this pane's attempt synchronously.
     attemptActive.current = true;
+    lastAttempt.current = { direction, items, destination };
     try {
       await transferToDestination(direction, items, destination);
     } finally {
@@ -214,11 +225,30 @@ export function useFtpTransfer({
     }
   };
 
-  /** The drag/drop path: one entry into the folder it was dropped on. */
-  const runUpload = (incoming: FileEntry, destDir: string) =>
-    runTransfer("upload", [incoming], destDir);
-  const runDownload = (incoming: FileEntry, destDir: string) =>
-    runTransfer("download", [incoming], destDir);
+  /**
+   * Runs the failed attempt again. The item list is the one the footer's
+   * failure names, so a retry does not depend on a selection that may have
+   * moved since.
+   */
+  const retryTransfer = () => {
+    const attempt = lastAttempt.current;
+    if (!attempt || transferring) return;
+    void runTransfer(attempt.direction, attempt.items, attempt.destination);
+  };
+
+  /** Takes a failed/cancelled footer away; the transfer itself has ended. */
+  const dismissTransfer = () => {
+    setTransfer(null);
+    lastAttempt.current = null;
+  };
+
+  /** The drag/drop path: every dragged entry into the folder it was dropped on. */
+  const asItems = (incoming: FileEntry | readonly FileEntry[]): readonly FileEntry[] =>
+    "path" in incoming ? [incoming] : incoming;
+  const runUpload = (incoming: FileEntry | readonly FileEntry[], destDir: string) =>
+    runTransfer("upload", asItems(incoming), destDir);
+  const runDownload = (incoming: FileEntry | readonly FileEntry[], destDir: string) =>
+    runTransfer("download", asItems(incoming), destDir);
 
   /** The toolbar, rail and context menu: whatever the pane has selected. */
   const upload = () => void runTransfer("upload", selectedLocal, remotePath);
@@ -248,5 +278,7 @@ export function useFtpTransfer({
     transferPercent,
     transferId,
     transferJob,
+    retryTransfer,
+    dismissTransfer,
   };
 }

@@ -2,7 +2,7 @@ import { act, createElement as h } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ previewImageFile: vi.fn() }));
+const api = vi.hoisted(() => ({ previewImageFile: vi.fn(), openLocalPath: vi.fn() }));
 vi.mock("../api", () => api);
 vi.mock("../useT", async () => {
   const i18n = await vi.importActual<typeof import("../i18n")>("../i18n");
@@ -13,6 +13,7 @@ vi.mock("../useT", async () => {
 });
 
 import type { ImagePreviewTarget } from "../imagePreview";
+import { translate } from "../i18n";
 import { ImagePreviewDialog } from "./ImagePreviewDialog";
 
 const target = (id = "a", name = "one.png"): ImagePreviewTarget => ({
@@ -226,5 +227,63 @@ describe("read-only, on-demand image preview modal", () => {
     });
     expect(image.style.transform).toContain("scale(0.388)");
     expect(button("Fit").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  // The keys used to be bound to the canvas alone: pressing a footer control
+  // moved the focus there, and the next `+`, `0` or arrow key was lost.
+  it("answers the zoom keys from a footer control as well", async () => {
+    api.previewImageFile.mockResolvedValue(Uint8Array.of(1));
+    await render(target());
+    const { image } = decodeImage(2000, 1200);
+    const zoomIn = button("+");
+    act(() => zoomIn.click());
+    expect(host.querySelector("output")?.textContent).toBe("49%");
+    act(() => zoomIn.focus());
+    act(() => zoomIn.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true })));
+    expect(host.querySelector("output")?.textContent).toBe("61%");
+    act(() => zoomIn.dispatchEvent(new KeyboardEvent("keydown", { key: "0", bubbles: true })));
+    expect(button("Fit").getAttribute("aria-pressed")).toBe("true");
+    expect(image.style.transform).toContain("scale(0.388)");
+  });
+
+  it("steps through the folder's other images", async () => {
+    api.previewImageFile.mockResolvedValue(Uint8Array.of(1));
+    const onNavigate = vi.fn();
+    const siblings = [
+      { path: "/remote/one.png", name: "one.png" },
+      { path: "/remote/two.png", name: "two.png" },
+    ];
+    await act(async () =>
+      root.render(
+        h(ImagePreviewDialog, { target: target(), siblings, onNavigate, onClose: vi.fn() }),
+      ),
+    );
+    const dialog = host.querySelector<HTMLDialogElement>("dialog")!;
+    expect(host.textContent).toContain("1 / 2");
+    act(() => button("›").click());
+    expect(onNavigate).toHaveBeenCalledWith({ path: "/remote/two.png", name: "two.png" });
+    act(() =>
+      dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", bubbles: true })),
+    );
+    expect(onNavigate).toHaveBeenCalledTimes(2);
+    // The first image has nothing before it.
+    expect(button("‹").disabled).toBe(true);
+    act(() => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true })));
+    expect(onNavigate).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers opening a file the preview cannot show in the system viewer", async () => {
+    api.previewImageFile.mockRejectedValueOnce(new Error("the image exceeds the 16 MiB limit"));
+    const onClose = vi.fn();
+    // A local image: the application can read it where it is. A remote one is
+    // downloaded into the staging folder first (`openRemoteFileExternally`).
+    await render({ ...target(), sessionId: null }, onClose);
+    const open = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (element) => element.textContent === translate("en", "imagePreview.openExternally"),
+    )!;
+    act(() => open.click());
+    await act(async () => {});
+    expect(api.openLocalPath).toHaveBeenCalledWith("/remote/one.png");
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });

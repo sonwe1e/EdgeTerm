@@ -19,7 +19,14 @@ interface State {
   target: FileEditorTarget | null;
   file: TextFile | null;
   content: string;
+  /** A save or reload is being written/read. */
   busy: boolean;
+  /**
+   * The opening read is still in flight. Kept apart from `busy` because the
+   * dialog may be dismissed while a slow remote file is being fetched: an
+   * opening dialog has nothing to lose, a saving one has a draft to protect.
+   */
+  opening: boolean;
   error: string | null;
   conflict: boolean;
   saved: boolean;
@@ -29,6 +36,7 @@ const empty: State = {
   file: null,
   content: "",
   busy: false,
+  opening: false,
   error: null,
   conflict: false,
   saved: false,
@@ -95,11 +103,11 @@ const revealLineOf = (line: number | undefined): number | null =>
 /**
  * Opens one file in the built-in editor.
  *
- * The file is read before the dialog is shown, so a missing, unreadable,
- * oversized or binary file reports in the status bar instead of opening an
- * empty editor shell; the read doubles as the existence check for a path a
- * terminal link printed. False means the read failed and another candidate
- * directory may be tried. Null means cancelled/superseded: callers must stop.
+ * The target is published before the read, so a slow remote file shows the
+ * editor with its loading state instead of appearing to do nothing; the read
+ * doubles as the existence check for a path a terminal link printed. False
+ * means the read failed and another candidate directory may be tried. Null
+ * means cancelled/superseded: callers must stop.
  */
 export async function openFileEditor(
   sessionId: string | null,
@@ -124,12 +132,23 @@ export async function openFileEditor(
     useFileEditor.setState({ ...empty, target, error: t("fileEditor.ftpUnsupported") });
     return false;
   }
+  useFileEditor.setState({ ...empty, target, opening: true });
   let file: TextFile;
   try {
     file = await api.readText(sessionId, path);
   } catch (error) {
     if (!isFileEditorOpenCurrent(request)) return null;
-    useStore.getState().setStatus(t("status.linkOpenFailed", { path, error: errorText(error) }));
+    useFileEditor.setState({ ...empty });
+    // A failure of the panel's own open action has to stay on screen: the
+    // status line drops it after three seconds, and an existing error there
+    // hid it completely. The terminal-link path keeps the status line — it
+    // retries the other candidate directories and reports the last one there.
+    const message = t("status.linkOpenFailed", { path, error: errorText(error) });
+    if (options.request !== undefined) useStore.getState().setStatus(message);
+    else
+      useStore
+        .getState()
+        .setError(message, sessionId ?? undefined, errorInfo(error).requestId ?? undefined);
     return false;
   }
   // Request order, not read completion order, decides which file the user sees.

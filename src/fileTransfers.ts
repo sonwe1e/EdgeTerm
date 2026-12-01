@@ -89,6 +89,29 @@ export async function startTransferSubscription(): Promise<() => void> {
 export const transferActive = (status: api.FileTransfer["status"]) =>
   ["queued", "running", "pausing", "paused", "retrying", "cancelling"].includes(status);
 
+/**
+ * Hands one remote file to the desktop's own application: it is downloaded to
+ * the same staging folder a drag out uses and then opened there. Used where a
+ * built-in viewer cannot show the file (an oversized image, an FTP file the
+ * editor does not support), so the reader still gets the file's own program
+ * instead of a dead end. One queue job, so the transfer centre and its cancel
+ * have the same shape as every other copy.
+ */
+export async function openRemoteFileExternally(
+  sessionId: string,
+  remotePath: string,
+  name: string,
+): Promise<void> {
+  const local = await api.dragStagingPath(name);
+  await api.transferFiles(
+    sessionId,
+    [{ local, remote: remotePath, upload: false }],
+    () => {},
+    api.newTransferId(),
+  );
+  await api.openLocalPath(local);
+}
+
 export function transferBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KiB", "MiB", "GiB", "TiB"];

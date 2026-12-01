@@ -175,6 +175,24 @@ it("opens a file link at the line it printed, reading it before showing the edit
   expect(useFileEditor.getState().content).toBe("before\n");
 });
 
+it("publishes the loading state while a slow file is being read", async () => {
+  const pending = deferredRead();
+  vi.mocked(api.readText).mockReturnValueOnce(pending.promise);
+  const opening = openFileEditor(null, "/slow.txt");
+  expect(useFileEditor.getState()).toMatchObject({
+    opening: true,
+    file: null,
+    target: { path: "/slow.txt" },
+  });
+  pending.resolve({ ...loadedFile, path: "/slow.txt" });
+  expect(await opening).toBe(true);
+  expect(useFileEditor.getState()).toMatchObject({
+    opening: false,
+    target: { path: "/slow.txt" },
+  });
+  expect(useFileEditor.getState().content).toBe("before\n");
+});
+
 it("does not open an empty editor when the file cannot be read", async () => {
   vi.mocked(api.readText).mockRejectedValue({
     code: "notFound",
@@ -184,7 +202,9 @@ it("does not open an empty editor when the file cannot be read", async () => {
   expect(opened).toBe(false);
   expect(useFileEditor.getState().target).toBeNull();
   expect(useFileEditor.getState().file).toBeNull();
-  expect(useStore.getState().status).toBe("Cannot open /srv/gone.py: no such file: /srv/gone.py");
+  // A panel's own open action reports where an existing status message cannot
+  // hide it: the app-wide error lane, which stays until dismissed.
+  expect(useStore.getState().error).toBe("Cannot open /srv/gone.py: no such file: /srv/gone.py");
 });
 
 it("clears the reveal line once the editor scrolled to it", async () => {

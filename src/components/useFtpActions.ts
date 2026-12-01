@@ -91,7 +91,10 @@ export function useFtpActions({
   /**
    * Removes `entries`, asking the same question a single delete has always
    * asked. The batch confirmation, when the caller has several selected, is
-   * the caller's delete dialog; this only does the work.
+   * the caller's delete dialog; this only does the work. One entry that fails
+   * does not stop the rest: a batch that removed some of its files must not
+   * leave the others silently behind, and the notice names each one that
+   * stayed.
    */
   const removeRemoteEntries = async (entries: readonly FileEntry[]) => {
     const [target] = entries;
@@ -115,20 +118,23 @@ export function useFtpActions({
     // A confirmed attempt replaces whatever the last operation reported; a
     // declined one keeps it, since nothing new was tried.
     setRemoteNotice(null);
-    let failure: string | null = null;
-    try {
-      for (const entry of entries) {
+    const failures: string[] = [];
+    for (const entry of entries) {
+      try {
         const { recursive } = deleteMode(entry);
         await api.sftpRemove(sessionId, entry.path, entry.isDir, recursive);
+      } catch (error) {
+        failures.push(`${entry.name}: ${friendlyFtpError(error)}`);
       }
-    } catch (error) {
-      failure = friendlyFtpError(error);
     }
-    await refresh(failure);
+    await refresh(failures.length ? failures.join("\n") : null);
   };
 
+  /** This PC is virtual: its rows are whole drives, which cannot be edited. */
+  const atLocalDrivesRoot = () => localPath === api.LOCAL_DRIVES_ROOT;
+
   const createLocalFolder = async (name: string) => {
-    if (!localPath || transferring) return;
+    if (!localPath || atLocalDrivesRoot() || transferring) return;
     setLocalError(null);
     setLocalNotice(null);
     try {
@@ -141,7 +147,7 @@ export function useFtpActions({
 
   const renameLocal = async (name: string, entry?: FileEntry) => {
     const target = entry ?? (selectedLocal.length === 1 ? selectedLocal[0] : undefined);
-    if (!target || transferring || name === target.name) return;
+    if (!target || atLocalDrivesRoot() || transferring || name === target.name) return;
     setLocalError(null);
     setLocalNotice(null);
     try {
@@ -154,7 +160,7 @@ export function useFtpActions({
 
   const removeLocalEntries = async (entries: readonly FileEntry[]) => {
     const [target] = entries;
-    if (!target || transferring) return;
+    if (!target || atLocalDrivesRoot() || transferring) return;
     const refresh = beginDirectoryRefresh("local", localPath);
     if (entries.length === 1) {
       const { folder } = deleteMode(target);
@@ -171,18 +177,19 @@ export function useFtpActions({
       );
       if (!confirmed) return;
     }
-    // See `removeRemoteEntries` for why this clears only a confirmed attempt.
+    // See `removeRemoteEntries` for why this clears only a confirmed attempt
+    // and why one failed entry does not stop the batch.
     setLocalNotice(null);
-    let failure: string | null = null;
-    try {
-      for (const entry of entries) {
+    const failures: string[] = [];
+    for (const entry of entries) {
+      try {
         const { recursive } = deleteMode(entry);
         await api.localRemove(entry.path, entry.isDir, recursive);
+      } catch (error) {
+        failures.push(`${entry.name}: ${errorText(error)}`);
       }
-    } catch (error) {
-      failure = errorText(error);
     }
-    await refresh(failure);
+    await refresh(failures.length ? failures.join("\n") : null);
   };
 
   return {

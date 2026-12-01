@@ -9,6 +9,7 @@ import { useFtpActions } from "./useFtpActions";
 import { useFtpDirectory } from "./useFtpDirectory";
 
 vi.mock("../api", () => ({
+  LOCAL_DRIVES_ROOT: "This PC",
   sftpHome: vi.fn(),
   localHome: vi.fn(),
   sftpList: vi.fn(),
@@ -94,14 +95,16 @@ describe.each(["remote", "local"] as const)("%s FTP-pane deletion", (side) => {
     react.IS_REACT_ACT_ENVIRONMENT = false;
   });
 
-  it("refreshes after partial deletion without hiding the failure or deleting later entries", async () => {
+  it("refreshes after a partial deletion without hiding the failure, and still removes the rest", async () => {
     remove.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("cannot delete b"));
     list.mockResolvedValueOnce({ path, entries: entries.slice(1) });
     await act(async () => deleteEntries(entries));
-    expect(remove).toHaveBeenCalledTimes(2);
+    // One failed entry no longer stops the batch: the remaining entries are
+    // still attempted, and the notice names the one that stayed.
+    expect(remove).toHaveBeenCalledTimes(3);
     // The reloaded rows are kept and the failure sits beside them, not in the
     // listing's error line, which would hide them.
-    expect(shown()).toEqual([path, entries.slice(1), null, "cannot delete b"]);
+    expect(shown()).toEqual([path, entries.slice(1), null, "b: cannot delete b"]);
   });
 
   it("reports the delete failure even when the refresh also fails", async () => {
@@ -111,7 +114,7 @@ describe.each(["remote", "local"] as const)("%s FTP-pane deletion", (side) => {
     expect(list).toHaveBeenCalledTimes(2);
     // Nothing was read, so the read's error replaces the rows; the operation
     // that prompted the reload is still reported beside it.
-    expect(shown()).toEqual([path, entries, "cannot list", "cannot delete a"]);
+    expect(shown()).toEqual([path, entries, "cannot list", "a: cannot delete a"]);
   });
 
   it("shows the refresh error if deletion succeeded", async () => {
@@ -156,13 +159,13 @@ describe.each(["remote", "local"] as const)("%s FTP-pane deletion", (side) => {
     // the failure the user has to hear about is reported on the view they are
     // looking at rather than dropped with the old listing.
     expect(list).toHaveBeenCalledTimes(2);
-    expect(shown()).toEqual(["/next", [], null, "old-directory failure"]);
+    expect(shown()).toEqual(["/next", [], null, "a: old-directory failure"]);
   });
 
   it("clears the failure when the next removal starts", async () => {
     remove.mockRejectedValueOnce(new Error("cannot delete a"));
     await act(async () => deleteEntries(entries));
-    expect(shown()[3]).toBe("cannot delete a");
+    expect(shown()[3]).toBe("a: cannot delete a");
 
     remove.mockResolvedValue(undefined);
     list.mockResolvedValueOnce({ path, entries: entries.slice(1) });
@@ -175,7 +178,7 @@ describe.each(["remote", "local"] as const)("%s FTP-pane deletion", (side) => {
   it("clears the failure when a rename starts and the pane does not reload", async () => {
     remove.mockRejectedValueOnce(new Error("cannot delete a"));
     await act(async () => deleteEntries(entries));
-    expect(shown()[3]).toBe("cannot delete a");
+    expect(shown()[3]).toBe("a: cannot delete a");
 
     // A rename that throws reports into its own dialog and never reloads, so
     // the stale notice has to go when the operation starts.
@@ -193,7 +196,7 @@ describe.each(["remote", "local"] as const)("%s FTP-pane deletion", (side) => {
   it("clears the failure when the pane navigates", async () => {
     remove.mockRejectedValueOnce(new Error("cannot delete a"));
     await act(async () => deleteEntries(entries));
-    expect(shown()[3]).toBe("cannot delete a");
+    expect(shown()[3]).toBe("a: cannot delete a");
 
     list.mockResolvedValueOnce({ path: "/next", entries: [] });
     await act(async () => {
@@ -256,8 +259,8 @@ describe.each(["remote", "local"] as const)("%s FTP-pane deletion", (side) => {
       expect(list).toHaveBeenCalledTimes(succeeds ? 2 : 3);
       expect(shown()).toEqual(
         succeeds
-          ? ["/next", [], null, "cannot delete b"]
-          : [path, entries.slice(1), null, "cannot delete b"],
+          ? ["/next", [], null, "b: cannot delete b"]
+          : [path, entries.slice(1), null, "b: cannot delete b"],
       );
     },
   );

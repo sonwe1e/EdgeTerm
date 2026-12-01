@@ -451,6 +451,13 @@ export function useFilerActions({
   const commitNewEntry = async () => {
     const draft = creating;
     const name = draft?.name.trim();
+    // An empty draft has nothing to create, and leaving the input behind makes
+    // the editor look stuck: it loses focus, keeps no text and can no longer
+    // commit, so clicking elsewhere closes it the way Escape does.
+    if (draft && !name) {
+      setCreating(null);
+      return;
+    }
     if (!draft || !name || !path || atDrivesRoot) return;
     const kindWord = draft.kind === "folder" ? t("filer.folder") : t("filer.file");
     if (name === "." || name === ".." || /[\\/]/.test(name)) {
@@ -507,6 +514,11 @@ export function useFilerActions({
   const commitRename = async () => {
     const draft = renaming;
     const name = draft?.name.trim();
+    // See `commitNewEntry`: an emptied rename leaves a dead input behind.
+    if (draft && !name) {
+      setRenaming(null);
+      return;
+    }
     if (!draft || !name || !path || atDrivesRoot) return;
     const from = draft.entry.path;
     if (name === draft.entry.name) {

@@ -18,7 +18,7 @@ import { ModalDialog } from "./ModalDialog";
 
 export function FileEditorDialog() {
   const t = useT();
-  const { target, file, content, busy, error, conflict, saved } = useFileEditor();
+  const { target, file, content, busy, opening, error, conflict, saved } = useFileEditor();
   const theme = useStore((state) => state.theme);
   const fontSize = useStore((state) => state.bufferFontSize);
   // The overwrite button is the one the reader just pressed, and it goes away
@@ -43,6 +43,9 @@ export function FileEditorDialog() {
    * from everywhere the editor cannot.
    */
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDialogElement>) => {
+    // AltGr reports Ctrl+Alt on some European layouts: Ctrl+Alt+S is a
+    // character there, not this application's save.
+    if (event.altKey) return;
     if (event.key.toLowerCase() !== "s" || !(event.ctrlKey || event.metaKey)) return;
     if ((event.target as Element).closest(".cm-content")) return;
     event.preventDefault();
@@ -99,7 +102,9 @@ export function FileEditorDialog() {
         />
       )}
       {!file && (
-        <p className="file-editor-empty">{t(busy ? "common.loading" : "fileEditor.textOnly")}</p>
+        <p className="file-editor-empty">
+          {t(opening || busy ? "common.loading" : "fileEditor.textOnly")}
+        </p>
       )}
       {error && (
         <div className="dialog-error" role="alert">
@@ -109,7 +114,7 @@ export function FileEditorDialog() {
       )}
       <div className="dialog-footer">
         <span role="status">
-          {busy
+          {opening || busy
             ? t("common.loading")
             : dirty
               ? t("fileEditor.unsaved")
@@ -119,16 +124,21 @@ export function FileEditorDialog() {
                   ? `${file.encoding} · ${file.eol.toUpperCase()}`
                   : ""}
         </span>
-        <button className="btn" disabled={busy} onClick={() => void reloadFileEditor()}>
+        <button className="btn" disabled={busy || opening} onClick={() => void reloadFileEditor()}>
           {t("fileEditor.reload")}
         </button>
+        {/* Closing is allowed while the read is in flight: the open request is
+            cancelled by `closeFileEditor`, which is exactly what a reader who
+            gave up on a slow remote file is asking for. */}
         <button className="btn" disabled={busy} onClick={() => void closeFileEditor()}>
           {t("common.close")}
         </button>
         {conflict && (
           <button
             className="btn is-warning"
-            disabled={busy}
+            // Overwriting needs a draft to write. Reverting the edit after a
+            // conflict (Ctrl+Z) left a live button whose press did nothing.
+            disabled={busy || opening || !dirty}
             onClick={() => void saveFileEditor(true)}
             title={t("fileEditor.overwriteHint")}
           >
@@ -137,7 +147,7 @@ export function FileEditorDialog() {
         )}
         <button
           className="btn is-primary"
-          disabled={busy || !dirty}
+          disabled={busy || opening || !dirty}
           onClick={() => void saveFileEditor()}
         >
           {t(target.sessionId ? "fileEditor.saveRemote" : "fileEditor.saveLocal")}

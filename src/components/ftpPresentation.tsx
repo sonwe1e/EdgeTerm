@@ -46,6 +46,30 @@ import { VirtualFileRows } from "./VirtualFileRows";
 export const DRAG_THRESHOLD = 5;
 
 /**
+ * Row pitch of the dual-pane lists, from the panel font size. This is the
+ * stylesheet's `--list-row-pitch` written out in JS — max(24px, panel font +
+ * 10px) plus the 2px gap — because the virtualiser positions rows with this
+ * number while the CSS sizes them with that token. The Filer's own
+ * virtualiser uses the same formula (see FilerPanel); the two numbers have to
+ * agree or a listing over the virtualization threshold scatters its rows.
+ */
+export const rowPitch = (panelFontSize: number): number => Math.max(24, panelFontSize + 10) + 2;
+
+/**
+ * Whether the filter removed every row of a listing that does have rows. The
+ * pane says so instead of showing a blank list, which reads as an empty
+ * folder; a listing that failed keeps its own error instead.
+ */
+export function filterShowsNothing(
+  total: number,
+  shown: number,
+  filter: string,
+  failed: boolean,
+): boolean {
+  return !failed && total > 0 && filter.trim() !== "" && shown === 0;
+}
+
+/**
  * Stable id of a rendered option, so the listbox can point
  * `aria-activedescendant` at it. A path may hold spaces or slashes, which
  * are not allowed in an id, so it is percent-encoded; the side keeps the
@@ -102,8 +126,14 @@ export interface FileBrowserProps {
   onOpenPath: (path: string) => void;
   onHome: () => void;
   onParent: () => void;
+  /** The listing has no parent it can open (the Windows drive list). */
+  parentDisabled?: boolean;
   onRefresh: () => void;
   onSelectionChange: (selection: FileSelection) => void;
+  /** F2 on the pane: the rename prompt for the one selected entry. */
+  onRenameSelection?: () => void;
+  /** Delete on the pane: the same confirmation the toolbar opens. */
+  onDeleteSelection?: () => void;
   /**
    * A right click on a row, after the selection the menu acts on has been
    * applied; `targets` is that selection in listing order.
@@ -140,13 +170,17 @@ export function FileBrowser({
   onOpenPath,
   onHome,
   onParent,
+  parentDisabled = false,
   onRefresh,
   onSelectionChange,
+  onRenameSelection,
+  onDeleteSelection,
   onRowMenu,
   onActivate,
 }: FileBrowserProps) {
   const t = useT();
   const theme = useStore((s) => s.theme);
+  const panelFontSize = useStore((s) => s.panelFontSize);
   // One shared choice for both browsers and the Filer panel (see the store's
   // `filerSort`); reading the stored preference once per mount let the two
   // panes drift apart after a change on either side.
@@ -168,6 +202,11 @@ export function FileBrowser({
   }, [entries, sort, filter]);
   // The listing as shown, which is what a Shift-click range spans.
   const order = useMemo(() => sortedEntries.map((entry) => entry.path), [sortedEntries]);
+  // The virtualiser and the keyboard's scroll maths both need the same pitch
+  // the stylesheet draws with; a hard-coded 29 disagreed with `--list-row-pitch`
+  // as soon as the panel font setting grew.
+  const rowHeight = rowPitch(panelFontSize);
+  const filteredEmpty = filterShowsNothing(entries.length, sortedEntries.length, filter, !!error);
 
   // The keyboard model of the list: one Tab stop on the listbox, a cursor
   // announced through aria-activedescendant, selection following the
@@ -175,7 +214,7 @@ export function FileBrowser({
   const optionId = useCallback((path: string) => ftpOptionId(side, path), [side]);
   const { activeDescendant, onKeyDown, onRowSelect } = useFileListKeyboard({
     entries: sortedEntries,
-    rowHeight: 29,
+    rowHeight,
     listRef,
     optionId,
     // The cursor and a pointer press both change the pane's selection; the
@@ -187,6 +226,14 @@ export function FileBrowser({
     // rows but keeps the listing they came from, so there is nothing on
     // screen for a typed name to land on.
     typeSelect: !error,
+    // The standard file-list keys act on this pane: Esc drops the selection,
+    // Ctrl/Cmd+A takes the whole listing, F2 and Delete run the toolbar's own
+    // operations. Backspace goes up through the Parent button handed in.
+    onClearSelection: () => onSelectionChange({ paths: [], anchor: null }),
+    onSelectAll: () => onSelectionChange({ paths: order, anchor: order[0] ?? null }),
+    onGoUp: onParent,
+    onRename: onRenameSelection,
+    onDelete: onDeleteSelection,
   });
 
   /**
@@ -254,7 +301,7 @@ export function FileBrowser({
           <ToolButton
             label={t("filer.parentFolder")}
             onClick={onParent}
-            disabled={loading || !path}
+            disabled={loading || !path || parentDisabled}
           >
             <Icon name="arrow-up" />
           </ToolButton>
@@ -271,6 +318,9 @@ export function FileBrowser({
           aria-label={t("ftp.pathAria", { title })}
           onChange={(event) => onDraftChange(event.target.value)}
           onKeyDown={(event) => {
+            // An IME candidate list owns Enter/Escape while it is open; acting
+            // on those keys types a path or discards one mid-word.
+            if (event.nativeEvent.isComposing) return;
             if (event.key === "Enter") onOpenPath(draft);
             if (event.key === "Escape") onDraftChange(path);
           }}
@@ -294,6 +344,15 @@ export function FileBrowser({
               setFilter(event.target.value);
             }}
             onKeyDown={(event) => {
+              // A composing Enter/Escape belongs to the input method.
+              if (event.nativeEvent.isComposing) return;
+              // The filter narrows this pane's rows; its own keys hand the
+              // keyboard back so the list can be walked without Tab.
+              if (event.key === "ArrowDown" || event.key === "Enter") {
+                event.preventDefault();
+                listRef?.current?.focus();
+                return;
+              }
               if (event.key !== "Escape" || filter === "") return;
               event.preventDefault();
               event.stopPropagation();
@@ -377,10 +436,13 @@ export function FileBrowser({
         className={`ftp-browser-list${dropHover != null && dropHover.side === side && dropHover.dir === path ? " is-drop-target" : ""}`}
         data-drop-side={side}
         data-drop-dir={path}
-        role="listbox"
+        // A listbox may only contain options, so the filtered-empty message
+        // takes the role away while it stands in for the rows (the Filer's
+        // list does the same).
+        {...(filteredEmpty ? {} : { role: "listbox" as const })}
         aria-label={t("ftp.filesAria", { title })}
         tabIndex={0}
-        aria-activedescendant={activeDescendant ?? undefined}
+        aria-activedescendant={filteredEmpty ? undefined : (activeDescendant ?? undefined)}
         onKeyDown={(event) => {
           // "/" opens the filter (see `opensFilter`); everything else belongs
           // to the list's own keyboard model.
@@ -397,10 +459,25 @@ export function FileBrowser({
         {!error && !loading && entries.length === 0 && (
           <div className="ftp-browser-message">{t("ftp.emptyFolder")}</div>
         )}
+        {filteredEmpty && (
+          <div className="panel-empty" role="status">
+            <span>{t("filer.noMatches", { filter: filter.trim() })}</span>
+            <button
+              type="button"
+              className="panel-empty-action"
+              onClick={() => {
+                setFilter("");
+                filterRef.current?.focus();
+              }}
+            >
+              {t("panel.clearFilter")}
+            </button>
+          </div>
+        )}
         {!error && (
           <VirtualFileRows
             entries={sortedEntries}
-            rowHeight={29}
+            rowHeight={rowHeight}
             resetKey={`${side}:${path}:${sort.key}:${sort.direction}:${!!sort.explicit}`}
           >
             {(entry, index) => (

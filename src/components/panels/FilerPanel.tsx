@@ -42,7 +42,7 @@ import { IS_MAC } from "../../platform";
 import { chordLabel } from "../../shortcuts";
 import { tabTitle, useActiveTab, useStore } from "../../store";
 import type { FileEntry } from "../../types";
-import type { ImagePreviewTarget } from "../../imagePreview";
+import { imagePreviewMime, type ImagePreviewTarget } from "../../imagePreview";
 import { useFilerDownloads } from "../../useFilerDownloads";
 import { useFileSelection } from "../../useFileSelection";
 import { useStableCallback } from "../../useStableCallback";
@@ -147,6 +147,15 @@ function FilerPanelBase() {
       ? sorted
       : sorted.filter((entry) => entry.name.toLowerCase().includes(needle));
   }, [entries, sort, filter]);
+  // The images the preview can step through: the folder's own listing order,
+  // so "next" means the next row on screen rather than a second sort.
+  const previewSiblings = useMemo(
+    () =>
+      sortedEntries
+        .filter((entry) => !entry.isDir && imagePreviewMime(entry.name) !== null)
+        .map((entry) => ({ path: entry.path, name: entry.name })),
+    [sortedEntries],
+  );
   // The size column is a view choice, not a column width: the list gives the
   // name whatever the metadata does not need, so hiding the size returns that
   // room to the name instead of leaving a hole.
@@ -645,6 +654,20 @@ function FilerPanelBase() {
       return;
     }
     if (sortedEntries.length === 0) return;
+    // Space toggles the row under the cursor — Ctrl+Space too, the Windows
+    // convention — and leaves the cursor where it is, so a group is built
+    // without walking the list again. Handled before type-to-select, which
+    // would otherwise read it as a continuation of a typed name.
+    if (event.key === " " || event.code === "Space") {
+      const path = activePathRef.current;
+      const entry = path === null ? undefined : sortedEntries.find((item) => item.path === path);
+      if (!entry) return;
+      event.preventDefault();
+      typeRun.current = null;
+      collapseSelection.current = null;
+      selectEntry(entry.path, { toggle: true });
+      return;
+    }
     // Typing the start of a name jumps to it (upstream issue #108); see
     // `typeToSelect`. The run lives in a ref so a second letter a moment later
     // extends the first ("do" goes past Desktop to docs). Keys with a shortcut
@@ -1142,6 +1165,17 @@ function FilerPanelBase() {
               setFilter(event.target.value);
             }}
             onKeyDown={(event) => {
+              // An IME candidate list answers Enter/Escape itself; committing a
+              // path or clearing the filter while a composition is open acts
+              // on text the reader has not finished typing.
+              if (event.nativeEvent.isComposing) return;
+              // The filter feeds the list, so its own keys hand the keyboard
+              // back to the rows instead of trapping it in the field.
+              if (event.key === "ArrowDown" || event.key === "Enter") {
+                event.preventDefault();
+                listRef.current?.focus();
+                return;
+              }
               // Step back to the whole folder before anything else claims Esc.
               if (event.key !== "Escape" || filter === "") return;
               event.preventDefault();
@@ -1157,18 +1191,53 @@ function FilerPanelBase() {
         </div>
       )}
 
+      {/* An operation's failure keeps the listing it happened to: the banner
+          sits above the scroller instead of in it, so a long directory
+          scrolled to the middle still shows why the last action failed, and
+          the rows below stay readable and selectable. */}
+      {error && (
+        <div className="panel-empty is-error filer-error-banner" role="alert">
+          <Icon name="error" className="panel-empty-icon" />
+          <span className="panel-empty-title">{error}</span>
+          <button
+            type="button"
+            className="panel-empty-action"
+            onClick={() => {
+              if (retryAvailable) {
+                retryTransfer();
+                return;
+              }
+              // Reload the folder on screen, else the path the user last
+              // asked for. With neither — a session whose very first listing
+              // failed — there is no folder to reload and `path || draft`
+              // listed "", which fails the same way every time; ask for the
+              // home again the way the first load does.
+              if (path) void load(path);
+              else if (draft) void load(draft);
+              else void goHome();
+            }}
+          >
+            {t("common.retry")}
+          </button>
+          <button type="button" className="panel-empty-action" onClick={() => reportError(null)}>
+            {t("common.close")}
+          </button>
+        </div>
+      )}
+
       <div
         ref={listRef}
         className="panel-body filer-list"
         // A listbox may only contain options. While the listing has no rows
-        // the message below takes its place (an error, an offline notice,
-        // "empty folder", "loading"), and an in-place edit puts an input among
-        // them. Keeping the role exposed a listbox whose contents it cannot
+        // the message below takes its place (an offline notice, "empty
+        // folder", "loading"), and an in-place edit puts an input among them.
+        // Keeping the role exposed a listbox whose contents it cannot
         // announce: a reader said "0 items" and skipped the alert that said
-        // what went wrong.
-        {...(error ||
-        offlineReason ||
+        // what went wrong. The error banner now lives above the scroller, so
+        // it no longer forces the role off a listing that still has rows.
+        {...(offlineReason ||
         entries.length === 0 ||
+        sortedEntries.length === 0 ||
         creating !== null ||
         renaming !== null
           ? {}
@@ -1176,9 +1245,9 @@ function FilerPanelBase() {
               role: "listbox" as const,
               "aria-multiselectable": true,
               "aria-activedescendant": activeDescendant ?? undefined,
-              // The arrows and Home/End come with the list pattern; these three
-              // are this app's own and would otherwise go unannounced.
-              "aria-keyshortcuts": "F2 Delete Enter",
+              // The arrows and Home/End come with the list pattern; these are
+              // this app's own and would otherwise go unannounced.
+              "aria-keyshortcuts": "F2 Delete Enter Space Control+Space",
             })}
         tabIndex={0}
         onMouseDown={(event) => {
@@ -1235,32 +1304,6 @@ function FilerPanelBase() {
               </button>
             </div>
           )}
-        {error && (
-          <div className="panel-empty is-error" role="alert">
-            <Icon name="error" className="panel-empty-icon" />
-            <span className="panel-empty-title">{error}</span>
-            <button
-              type="button"
-              className="panel-empty-action"
-              onClick={() => {
-                if (retryAvailable) {
-                  retryTransfer();
-                  return;
-                }
-                // Reload the folder on screen, else the path the user last
-                // asked for. With neither — a session whose very first listing
-                // failed — there is no folder to reload and `path || draft`
-                // listed "", which fails the same way every time; ask for the
-                // home again the way the first load does.
-                if (path) void load(path);
-                else if (draft) void load(draft);
-                else void goHome();
-              }}
-            >
-              {t("common.retry")}
-            </button>
-          </div>
-        )}
         {!offlineReason && !error && entries.length === 0 && creating === null && (
           // Offline, error and filtered-empty all pair a message with an action,
           // and all are announced; an empty folder is the one state a reader
@@ -1328,6 +1371,7 @@ function FilerPanelBase() {
                 key={entry.path}
                 entry={entry}
                 selected={selected.has(entry.path)}
+                cursor={activeDescendant === filerOptionId(entry.path)}
                 draggingOut={
                   dragOut?.path === entry.path || Boolean(moveDrag && selected.has(entry.path))
                 }
@@ -1353,6 +1397,16 @@ function FilerPanelBase() {
         <ImagePreviewDialog
           key={imagePreview.id}
           target={imagePreview}
+          siblings={previewSiblings}
+          onNavigate={(sibling) =>
+            setImagePreview({
+              id: crypto.randomUUID(),
+              tabId: tab?.info.id ?? null,
+              sessionId: remoteId,
+              path: sibling.path,
+              name: sibling.name,
+            })
+          }
           onClose={() => setImagePreview(null)}
         />
       )}

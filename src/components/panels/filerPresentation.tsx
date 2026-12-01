@@ -93,6 +93,7 @@ const BYTE_BASE = 1024;
 export const FilerRow = memo(function FilerRow({
   entry,
   selected,
+  cursor,
   draggingOut,
   dropTarget,
   theme,
@@ -108,6 +109,12 @@ export const FilerRow = memo(function FilerRow({
 }: {
   entry: FileEntry;
   selected: boolean;
+  /**
+   * The row the keyboard acts on without changing the selection (Ctrl+Arrow).
+   * It has to be drawn: aria-activedescendant names it for a screen reader,
+   * but a reader using the keyboard and a monitor saw nothing move.
+   */
+  cursor: boolean;
   draggingOut: boolean;
   /** A row drag is hovering this folder: dropping here moves into it. */
   dropTarget: boolean;
@@ -128,7 +135,11 @@ export const FilerRow = memo(function FilerRow({
   const kind = entryKind(entry);
   return (
     <div
-      className={`row filer-entry is-${kind}${selected ? " is-active" : ""}${draggingOut ? " is-dragging-out" : ""}${dropTarget ? " is-drop-target" : ""}`}
+      // `is-cursor` is the keyboard cursor; it draws its own accent ring, so
+      // it must not borrow `is-drop-target` (that state keeps its tint).
+      className={`row filer-entry is-${kind}${selected ? " is-active" : ""}${
+        cursor ? " is-cursor" : ""
+      }${draggingOut ? " is-dragging-out" : ""}${dropTarget ? " is-drop-target" : ""}`}
       role="option"
       // Where a drag of other rows may land. Only a folder can take one; the
       // drag hook reads this attribute from the element under the pointer.

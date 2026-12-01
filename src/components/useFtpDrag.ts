@@ -8,17 +8,35 @@ import { DRAG_THRESHOLD } from "./ftpPresentation";
 
 interface Options {
   transferring: boolean;
-  runUpload: (incoming: FileEntry, destDir: string) => Promise<void>;
-  runDownload: (incoming: FileEntry, destDir: string) => Promise<void>;
+  /** One entry or the whole selection; both land as one queue job. */
+  runUpload: (incoming: FileEntry | readonly FileEntry[], destDir: string) => Promise<void>;
+  runDownload: (incoming: FileEntry | readonly FileEntry[], destDir: string) => Promise<void>;
+  /** The pane side's selection, so a drag carries the whole group. */
+  selectionFor: (side: PaneSide) => readonly FileEntry[];
   active: boolean;
 }
 
-export function useFtpDrag({ transferring, runUpload, runDownload, active }: Options) {
-  // The entry a pointer drag is carrying, plus the press that may become
+/**
+ * The entry a press started on, plus every entry the gesture carries: the
+ * pane's whole selection when the press landed on one of its rows, otherwise
+ * the pressed row alone — the way a file manager drags a group.
+ */
+interface PressedDrag extends DraggedEntry {
+  entries: FileEntry[];
+}
+
+export function useFtpDrag({
+  transferring,
+  runUpload,
+  runDownload,
+  selectionFor,
+  active,
+}: Options) {
+  // The entries a pointer drag is carrying, plus the press that may become
   // one. Refs are what the gesture handlers read; the states re-render the
   // rows so the dragged one can dim and the target can highlight.
-  const draggedRef = useRef<DraggedEntry | null>(null);
-  const [dragging, setDragging] = useState<DraggedEntry | null>(null);
+  const draggedRef = useRef<PressedDrag | null>(null);
+  const [dragging, setDragging] = useState<PressedDrag | null>(null);
   const dragPressRef = useRef<{
     side: PaneSide;
     entry: FileEntry;
@@ -45,7 +63,12 @@ export function useFtpDrag({ transferring, runUpload, runDownload, active }: Opt
   };
 
   const beginPress = (side: PaneSide, entry: FileEntry, event: ReactPointerEvent) => {
-    if (event.button !== 0 || transferring) return;
+    // A modified press belongs to the selection, not to a drag: Ctrl/Shift are
+    // how a group is built, and a few pixels of travel while doing so used to
+    // start a cross-pane copy the reader never asked for.
+    if (event.button !== 0 || transferring || event.ctrlKey || event.metaKey || event.shiftKey) {
+      return;
+    }
     dragPressRef.current = {
       side,
       entry,
@@ -118,7 +141,14 @@ export function useFtpDrag({ transferring, runUpload, runDownload, active }: Opt
       ) {
         return;
       }
-      const source = { side: press.side, entry: press.entry };
+      const chosen = selectionFor(press.side);
+      const source: PressedDrag = {
+        side: press.side,
+        entry: press.entry,
+        entries: chosen.some((entry) => entry.path === press.entry.path)
+          ? [...chosen]
+          : [press.entry],
+      };
       draggedRef.current = source;
       setDragging(source);
     }
@@ -133,9 +163,9 @@ export function useFtpDrag({ transferring, runUpload, runDownload, active }: Opt
     endDragState();
     if (!source || !target || !action) return;
     if (action.kind === "upload") {
-      void runUpload(source.entry, target.dir);
+      void runUpload(source.entries, target.dir);
     } else {
-      void runDownload(source.entry, target.dir);
+      void runDownload(source.entries, target.dir);
     }
   };
 

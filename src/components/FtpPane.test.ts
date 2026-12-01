@@ -14,6 +14,9 @@ vi.mock("../nativeDialog", () => ({
   save: vi.fn(),
 }));
 vi.mock("../actions", () => ({ reconnectSession: vi.fn() }));
+// The pane hands a file to the app-wide editor; the wiring is what this test
+// proves, not the editor's own read.
+vi.mock("../fileEditor", () => ({ openFileEditor: vi.fn() }));
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   sftpHome: vi.fn(),
@@ -32,11 +35,13 @@ vi.mock("../api", async (original) => ({
   cancelTransfer: vi.fn(),
   controlFileTransfer: vi.fn(),
   startFileDrag: vi.fn(),
+  previewImageFile: vi.fn(),
   onRemoteEditState: async () => () => {},
 }));
 
 import { translate } from "../i18n";
 import * as api from "../api";
+import * as fileEditor from "../fileEditor";
 import * as nativeDialog from "../nativeDialog";
 import { useFileTransfers } from "../fileTransfers";
 import { useStore, type Tab } from "../store";
@@ -555,7 +560,7 @@ describe("FTP/SFTP operation failure feedback", () => {
     });
     await flush();
 
-    expect(noticeAt(0)).toBe("cannot remove app.log");
+    expect(noticeAt(0)).toBe("app.log: cannot remove app.log");
     // The refreshed listing is on screen and still usable: the entry whose
     // removal failed is listed and can be selected again.
     expect(rowNames(0)).toEqual(["app.log"]);
@@ -592,9 +597,124 @@ describe("FTP/SFTP operation failure feedback", () => {
 
     // The failure is reported on the view the user is looking at: the old
     // directory is not reloaded over it, and the new rows stay.
-    expect(noticeAt(0)).toBe("cannot remove app.log");
+    expect(noticeAt(0)).toBe("app.log: cannot remove app.log");
     expect(rowNames(0)).toEqual(["inner.log"]);
     expect(pathAt(0).value).toBe("/remote/conf");
     expect(listErrorAt(0)).toBeUndefined();
+  });
+});
+
+// The dual panes were pointer-first; the standard file-list keys now reach
+// the same operations the toolbar and the row menus run.
+describe("FTP/SFTP list keyboard shortcuts", () => {
+  const press = (index: number, key: string, init: KeyboardEventInit = {}) =>
+    act(() => {
+      listAt(index).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...init }));
+    });
+
+  it("selects the whole listing with Ctrl+A", async () => {
+    await mount();
+    press(0, "a", { ctrlKey: true, code: "KeyA" });
+    // Listing order: the folder first, then the file.
+    expect(selectedNames(0)).toEqual(["conf", "app.log"]);
+  });
+
+  it("deletes the selection through the same confirmation as the toolbar", async () => {
+    await mount();
+    clickRow(0, "app.log");
+    clickRow(0, "conf", { ctrlKey: true });
+    press(0, "Delete");
+    const dialog = alertDialog()!;
+    expect(dialog.textContent).toContain("app.log");
+    expect(dialog.textContent).toContain("conf");
+    await act(async () =>
+      dialog.querySelector<HTMLButtonElement>(".confirm-dialog .is-danger")!.click(),
+    );
+    await flush();
+    expect(vi.mocked(api.sftpRemove).mock.calls).toEqual([
+      ["ftp-session", "/remote/conf", true, true],
+      ["ftp-session", "/remote/app.log", false, false],
+    ]);
+  });
+
+  it("goes up a folder with Backspace", async () => {
+    await mount();
+    press(0, "Backspace");
+    await flush();
+    // remoteParent("/remote") is "/", which the pane then lists.
+    expect(vi.mocked(api.sftpList).mock.calls.some(([, path]) => path === "/")).toBe(true);
+  });
+});
+
+// A double-click used to open folders only: a file row did nothing at all, so
+// the dual-pane browser could not reach any viewer or editor.
+describe("FTP/SFTP file activation", () => {
+  const doubleClick = (index: number, name: string) =>
+    act(() => {
+      rowAt(index, name).dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+
+  it("opens an SFTP file in the built-in editor", async () => {
+    await mount();
+    doubleClick(0, "app.log");
+    expect(fileEditor.openFileEditor).toHaveBeenCalledWith("ftp-session", "/remote/app.log");
+  });
+
+  it("opens a local file through the same app-wide editor, with no session", async () => {
+    await mount();
+    doubleClick(1, "notes.txt");
+    expect(fileEditor.openFileEditor).toHaveBeenCalledWith(null, "/local/notes.txt");
+  });
+
+  it("previews an image instead of handing it to the editor", async () => {
+    vi.mocked(api.localList).mockImplementation(async (path) => ({
+      path,
+      entries: path === "/local" ? [file("/local", "shot.png")] : [],
+    }));
+    vi.mocked(api.previewImageFile).mockResolvedValue(Uint8Array.of(1));
+    await mount();
+    doubleClick(1, "shot.png");
+    expect(api.previewImageFile).toHaveBeenCalledWith(null, "/local/shot.png");
+    expect(fileEditor.openFileEditor).not.toHaveBeenCalled();
+  });
+});
+
+// "This PC" is the virtual drive list: its rows are whole volumes, so nothing
+// may be created, renamed, deleted or copied "into" it, and it has no parent.
+describe("FTP/SFTP local drive list", () => {
+  const drive = (letter: string): FileEntry => ({
+    name: `${letter}:`,
+    path: api.LOCAL_DRIVES_ROOT,
+    isDir: true,
+    isSymlink: false,
+    size: 0,
+    modified: null,
+    permissions: null,
+    owner: null,
+    group: null,
+  });
+
+  beforeEach(() => {
+    vi.mocked(api.localHome).mockResolvedValue(api.LOCAL_DRIVES_ROOT);
+    vi.mocked(api.localList).mockImplementation(async (path) => ({
+      path,
+      entries: path === api.LOCAL_DRIVES_ROOT ? [drive("C"), drive("D")] : [],
+    }));
+  });
+
+  it("refuses the local operations that cannot apply to a drive", async () => {
+    await mount();
+    expect(toolbarButton(translate("en", "ftp.newLocalFolder")).disabled).toBe(true);
+    expect(toolbarButton(translate("en", "ftp.renameLocal")).disabled).toBe(true);
+    expect(toolbarButton(translate("en", "ftp.deleteLocal")).disabled).toBe(true);
+    // Parent would walk out of the drive list into nothing.
+    const local = host.querySelectorAll(".ftp-file-browser")[1]!;
+    const parent = local.querySelector<HTMLButtonElement>('button[aria-label="Parent folder"]')!;
+    expect(parent.disabled).toBe(true);
+    // A whole drive is not an upload entry and not a download destination.
+    clickRow(1, "C:");
+    expect(railButton("Upload selected local file or folder").disabled).toBe(true);
+    clickRow(0, "app.log");
+    expect(railButton("Download selected SFTP file or folder").disabled).toBe(true);
   });
 });

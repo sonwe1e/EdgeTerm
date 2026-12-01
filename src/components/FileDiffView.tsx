@@ -17,6 +17,12 @@ export function FileDiffView({ rows }: { rows: readonly DiffRow[] }) {
       ? selectedRow
       : view.first;
   const current = changes.findIndex((change) => change.start <= cursor && change.end > cursor);
+  // The rows the navigation landed on. A change block is what "previous /
+  // next change" jumps to, so the whole block is marked; a jump that landed on
+  // an unchanged row (the overview bar maps every position) marks just it.
+  const currentChange = current >= 0 ? changes[current] : null;
+  const currentStart = currentChange ? currentChange.start : cursor;
+  const currentEnd = currentChange ? currentChange.end : cursor + 1;
   let previous = -1;
   for (let index = 0; index < changes.length; index++) {
     if (changes[index].start < cursor) previous = index;
@@ -111,9 +117,12 @@ export function FileDiffView({ rows }: { rows: readonly DiffRow[] }) {
               return (
                 <div
                   key={row.path}
-                  className={`file-diff-row is-${row.kind}`}
+                  className={`file-diff-row is-${row.kind}${
+                    index >= currentStart && index < currentEnd ? " is-current" : ""
+                  }`}
                   data-diff-row={row.path}
                   data-diff-index={index}
+                  data-diff-current={index >= currentStart && index < currentEnd ? "" : undefined}
                   style={{ top: view.offsets[index] }}
                 >
                   <DiffCell line={row.leftLine} text={row.left} ending={row.leftEnding} />
