@@ -13,7 +13,7 @@
 - 主修复：ZMODEM 取消死锁与 50ms 焦点劫持、粘贴警告 Enter 误执行、本地拖入覆盖确认、`~` 路径统一展开与密钥目录自动创建、加密私钥交互式口令（含公钥失败回退密码）、握手可取消（`code=cancelled` 静默）、SSH 写阻塞时 Close/SFTP/CWD 不冻结、同步输入防锁死、命令/标记跳转坐标系与滚动走查、搜索误提示与焦点、菜单/F6/分屏键盘流、Filer/FTP/编辑器/Diff/Sender/Git/冷历史/错误路径、浮层复选框与浅色对比度、zmodem/剪贴板/冷历史 i18n。
 - 行为变化：`ssh://` 需 Ctrl/⌘+点击；`close_session` 取消在途握手；写阻塞 Close 丢弃在途写（共享连接远端 shell 可能残留）；编辑器直接打开失败改持久错误通道；FTP 批量删除容错继续。详见记录。
 - 验证（同一工作树）：`format:check` 0、`lint` 0（2 条生成文件既有警告）、`typecheck` 0、单测 **241 文件 / 2145 用例**、`test:rust` **566 通过 / 0 失败 / 32 忽略**、`cargo fmt --check` 0、`check:clippy` 0、`check:bindings` fresh（110/116 命令、5 事件）。
-- 未验证：浏览器套件、真实 SSH/PPK 端到端、安装包构建（未升版本号）。
+- 未验证：浏览器套件、真实 SSH/PPK 端到端；开发安装包已构建（1.8.1 + `4e952b2`，见 `docs/team/build-1.8.1-dev-20261201.md`，未做安装验收）。
 - 记录：`docs/team/usability-fixes-20261201.md`。
 ## 本轮：菜单栏子菜单 Portal 化修复与全链路浮层/交互盲区筛查（2026-11-26 第二轮）
 
