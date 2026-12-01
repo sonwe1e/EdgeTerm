@@ -67,12 +67,20 @@ export const createProfileActions: StateCreator<
     const index = profiles.findIndex((p) => p.id === id);
     profiles.splice(index === -1 ? profiles.length : index + 1, 0, copy);
     set({ profiles });
+    // A startup command is stored against the profile id (startupCommands),
+    // not inside the profile file, so a copy does not inherit it by itself -
+    // a duplicated server would silently "forget" its login script.
+    const startup = get().startupCommands[id];
+    if (startup) get().setStartupCommand(copy.id, startup);
     return copy;
   },
 
   async removeProfile(id) {
     await api.deleteProfile(id);
     set({ profiles: get().profiles.filter((p) => p.id !== id) });
+    // The profile's startup command was keyed by its id; a deleted session
+    // must not leave an orphan line behind.
+    get().setStartupCommand(id, "");
     // Sender commands scoped to the profile went with it.
     get().bumpSenderLibrary();
   },

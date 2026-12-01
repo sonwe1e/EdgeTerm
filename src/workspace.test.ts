@@ -430,3 +430,16 @@ describe("tab titles in the workspace", () => {
     expect(numeric.tabs[0].title).toBeUndefined();
   });
 });
+
+describe("startup failures", () => {
+  it("shows a structured failure's message instead of an object string", async () => {
+    // The event channel can reject with the backend's AppError object, which
+    // is not an Error instance; the top-level catch used to String() it into
+    // "[object Object]" in the status bar.
+    const stop = startWorkspace(
+      Promise.reject({ code: "unknown", message: "events channel failed" }),
+    );
+    cleanups.push(stop);
+    await vi.waitFor(() => expect(useStore.getState().error).toBe("events channel failed"));
+  });
+});

@@ -300,9 +300,24 @@ export function DockArea({ dock, panels, size, render }: DockAreaProps) {
     };
   };
 
-  const applySplitFrame = (delta: number) => {
+  const applySplitFrame = (from: PanelName, to: PanelName, delta: number) => {
     const live = splitDrag.current;
-    if (!live) return;
+    if (!live) {
+      // A keyboard step arrives with no pointer drag behind it: `onDragStart`
+      // only runs for a pointer. Commit the step directly through the same
+      // preview maths the drag uses, so the arrangement and its stored copy
+      // move one visible step per arrow press instead of silently doing
+      // nothing.
+      const element = ref.current;
+      if (!element) return;
+      const extent = side ? element.clientHeight : element.clientWidth;
+      if (extent <= 0) return;
+      const preview = previewSplit({ panels, weights, from, to, delta, extent });
+      if (!preview) return;
+      setWeights(preview.weights);
+      saveDockWeights(dock, panels, preview.weights);
+      return;
+    }
     live.total += delta;
     const preview = previewSplit({
       panels,
@@ -466,7 +481,7 @@ export function DockArea({ dock, panels, size, render }: DockAreaProps) {
             <Splitter
               orientation={side ? "horizontal" : "vertical"}
               onDragStart={(target) => beginSplitDrag(panels[index - 1], panel, target)}
-              onResize={(delta) => applySplitFrame(delta)}
+              onResize={(delta) => applySplitFrame(panels[index - 1], panel, delta)}
               onEnd={() => endSplitDrag()}
               readout={() => {
                 const live = splitDrag.current;

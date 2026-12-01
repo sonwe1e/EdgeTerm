@@ -1,6 +1,6 @@
 import { act, createElement as h } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { useStore, type Tab } from "../store";
 import { QuitConfirmDialog } from "./QuitConfirmDialog";
@@ -38,12 +38,12 @@ let root: Root;
 
 const bodyText = () => (document.body.textContent ?? "").replace(/\s+/g, " ");
 
-const mount = () => {
+const mount = (onCancel: () => void = () => undefined) => {
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
   act(() => {
-    root.render(h(QuitConfirmDialog, { onConfirm: () => undefined, onCancel: () => undefined }));
+    root.render(h(QuitConfirmDialog, { onConfirm: () => undefined, onCancel }));
   });
 };
 
@@ -70,4 +70,15 @@ it("says the same thing in Chinese", () => {
   useStore.setState({ language: "zh-CN" });
   mount();
   expect(bodyText()).toContain("退出时将断开 3 个活动会话？");
+});
+
+it("dismisses itself when the work it guards ends while it is open", () => {
+  // The prompt asks whether to interrupt the live sessions; if they all end
+  // first (the server drops them, the user disconnects elsewhere), leaving it
+  // up asked an empty question with two buttons and no subject.
+  const onCancel = vi.fn();
+  mount(onCancel);
+  expect(onCancel).not.toHaveBeenCalled();
+  act(() => useStore.setState({ tabs: [] }));
+  expect(onCancel).toHaveBeenCalledTimes(1);
 });

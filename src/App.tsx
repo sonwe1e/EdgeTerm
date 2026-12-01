@@ -629,19 +629,50 @@ export default function App() {
 
   // Opening the box focuses it via its mount effect; when it is already
   // open that effect does not re-run, so refocus it explicitly.
+  // Search lives in a terminal's buffer, so it needs one: a file tab (FTP /
+  // SFTP) has no buffer, and an empty window has no session at all. Returning
+  // false lets the shortcut dispatcher report the refusal instead of setting
+  // `searchOpen` for a bar that would appear over whatever tab comes next.
   const openSearch = useCallback(() => {
-    if (fileMode) return;
+    const state = useStore.getState();
+    if (!state.activeId) {
+      state.setStatus(t("status.noActiveSession"));
+      return false;
+    }
+    if (fileMode) {
+      state.setStatus(t("status.noTerminal"));
+      return false;
+    }
     if (searchOpen) searchRef.current?.focus();
     else setSearchOpen(true);
-  }, [fileMode, searchOpen]);
+    return true;
+  }, [fileMode, searchOpen, t]);
 
   // Jump to the next match; with the search box closed this just opens it
   // so the user can type a query.
   const findNext = useCallback(() => {
-    if (fileMode) return;
+    const state = useStore.getState();
+    if (!state.activeId) {
+      state.setStatus(t("status.noActiveSession"));
+      return false;
+    }
+    if (fileMode) {
+      state.setStatus(t("status.noTerminal"));
+      return false;
+    }
     if (!searchOpen) setSearchOpen(true);
     else searchRef.current?.findNext();
-  }, [fileMode, searchOpen]);
+    return true;
+  }, [fileMode, searchOpen, t]);
+
+  // The bar belongs to the terminal it was opened over. Switching tabs must
+  // not leave it standing over another session: its own component would either
+  // search the old buffer or pull focus into a field the reader never asked
+  // for while the new terminal is taking focus. Closing is the honest answer;
+  // opening it again on the new tab is one keystroke.
+  useEffect(() => {
+    setSearchOpen(false);
+  }, [activeId]);
 
   // --- keyboard -------------------------------------------------------------
 
@@ -750,11 +781,9 @@ export default function App() {
           bumpFontSize(0);
           return true;
         case "find":
-          openSearch();
-          return true;
+          return openSearch();
         case "findNext":
-          findNext();
-          return true;
+          return findNext();
         case "clear":
           if (!activeId) return refuseNoSession();
           if (fileMode) return refuseNoTerminal();
@@ -889,15 +918,21 @@ export default function App() {
           // goes to the terminal directly and reports a refusal the same way
           // the two copy chords do.
           runTerminalCommand: (command) => {
+            const state = useStore.getState();
+            const controller = state.activeId ? getController(state.activeId) : null;
             if (command === "copy") {
-              copyFromTerminal((controller) => controller.copySelection());
+              // copyFromTerminal already answers a refused copy with a status.
+              copyFromTerminal((target) => target.copySelection());
               return;
             }
-            if (command === "paste") {
-              void getController(useStore.getState().activeId ?? "")?.pasteFromClipboard();
+            if (!controller) {
+              // The palette closes on run, so silence here reads as a command
+              // that worked: say which surface is missing instead.
+              state.setStatus(t(state.activeId ? "status.noTerminal" : "status.noActiveSession"));
               return;
             }
-            getController(useStore.getState().activeId ?? "")?.selectAll();
+            if (command === "paste") void controller.pasteFromClipboard();
+            else controller.selectAll();
           },
           sendSnippet: (id) => {
             const snippet = useStore.getState().snippets.find((item) => item.id === id);
@@ -953,7 +988,11 @@ export default function App() {
         return;
       }
       const target = event.target as HTMLElement | null;
-      if (target?.closest("dialog[open]")) return;
+      // A surface that owns the keyboard keeps it: a native dialog, a context
+      // menu or an open menubar dropdown is over the window, and cycling the
+      // regions underneath would move focus out from under the open panel
+      // (and, for the menubar, leave it standing over the new focus).
+      if (surfaceOwnsKeyboard(target)) return;
       const moved = event.shiftKey ? focusNextRegion(-1) : focusNextRegion(1);
       if (!moved) return;
       event.preventDefault();
@@ -1044,9 +1083,12 @@ export default function App() {
       if (live && !live.target.isConnected) sideDrag.current = null;
       // A keypress arrives with no drag behind it: apply it immediately,
       // through the same clamp the pointer meets, and commit like a release.
+      // The step is signed for the side: ArrowRight grows a left dock but
+      // shrinks a right one, because that dock's edge moves the other way.
+      const step = side === "left" ? delta : -delta;
       commitSide(
         side,
-        clampSide(widthRefs.current[side] + delta, window.innerWidth, otherShownSide(side)),
+        clampSide(widthRefs.current[side] + step, window.innerWidth, otherShownSide(side)),
       );
       return;
     }

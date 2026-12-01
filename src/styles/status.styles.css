@@ -62,8 +62,13 @@
 
 /* What the program says it is doing ("vim notes.txt", a nested prompt). It is
    transient text, so it may shrink: the session's own details must not be
-   pushed off the bar by a long title. */
+   pushed off the bar by a long title. `.status-item` is otherwise flex: none,
+   which made this one fixed-width too: at 900px the title kept its 28ch and
+   the status message was squeezed to nothing while the right-hand controls
+   overflowed the window. */
 .status-remote-title {
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 28ch;
   overflow: hidden;
   text-overflow: ellipsis;

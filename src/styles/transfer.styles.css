@@ -277,6 +277,17 @@
   font-size: var(--fs-sm);
 }
 
+/* The task-level error opens a copyable detail, so the line has to look
+   pressable: pointer cursor and the usual hover underline. */
+.transfer-job-meta-text[role="button"] {
+  cursor: pointer;
+}
+
+.transfer-job-meta-text[role="button"]:hover,
+.transfer-job-meta-text[role="button"]:focus-visible {
+  text-decoration: underline;
+}
+
 .status-popover .transfer-job-failures {
   flex: none;
   height: 20px;

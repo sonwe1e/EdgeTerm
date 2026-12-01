@@ -156,6 +156,24 @@ const dropTargetAt = (
 };
 
 /**
+ * Where a strip should draw the insertion marker for a tab dropped into it.
+ * Uses the same clamp `moveTabToPane` applies on release, so the marker cannot
+ * promise a slot the drop refuses. `dragged` must be looked up across every
+ * tab, not only this strip's: a pinned tab arriving from another pane is not
+ * in the destination strip's list, and reading it as unpinned drew its marker
+ * after the pinned region instead of inside it.
+ */
+export function dropMarkerIndex(
+  strip: readonly Tab[],
+  dragged: Tab | undefined,
+  targetPaneId: string,
+  index: number,
+): number {
+  const arriving = dragged === undefined || dragged.paneId !== targetPaneId;
+  return clampStripIndex(strip, dragged?.pinned === true, index, arriving);
+}
+
+/**
  * The sessions a strip's list should draw attention to: everything that has
  * finished a command or errored, except the one already on screen.
  *
@@ -263,18 +281,24 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
   // scrollbar is hidden and a mouse user otherwise has no cue that the strip
   // scrolls at all.
   const [overflow, setOverflow] = useState({ left: false, right: false });
+  // The actions block exists for three reasons at once; it only unmounts when
+  // none of them holds.
+  const showActions = overflow.left || overflow.right || Boolean(agentTab);
   /**
-   * True while a keyboard user stands on a control of the actions block. The
-   * whole block — scroll buttons, the tab list and the agent actions — goes
-   * away when the strip fits again, so the strip takes the keyboard back
-   * rather than letting focus fall to the document.
+   * True while a keyboard user stands on a control of the actions block. When
+   * the whole block goes away (the strip fits again, or the tab loses its
+   * agent actions) the strip takes the keyboard back rather than letting focus
+   * fall to the document. It must not happen on every overflow change: the
+   * scroll buttons change the very flags that used to trigger it, so pressing
+   * one moved focus off it after the first press. `agentTab` is also a new
+   * object on every tab update, which stole focus from the agent buttons.
    */
   const scrollFocused = useRef(false);
   useEffect(() => {
-    if (!scrollFocused.current) return;
+    if (!scrollFocused.current || showActions) return;
     scrollFocused.current = false;
     stripRef.current?.focus({ preventScroll: true });
-  }, [overflow.left, overflow.right, agentTab]);
+  }, [showActions]);
   const updateOverflow = useCallback(() => {
     const strip = stripRef.current;
     if (!strip) return;
@@ -402,10 +426,13 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
       },
       {
         // A pinned tab is the one thing "Close Others" leaves alone; closing
-        // it itself is still the explicit Close above.
+        // it itself is still the explicit Close above. The entry is disabled
+        // by what the action would actually close, not by "there are other
+        // tabs": with every other tab pinned the command was clickable and
+        // did nothing.
         label: t("tab.closeOthers"),
         icon: "close-all",
-        disabled: ids.filter((other) => other !== id).length === 0,
+        disabled: closeOthersTargets(tabs, id).length === 0,
         action: () => requestCloseTabs(closeOthersTargets(tabs, id)),
       },
       {
@@ -736,16 +763,12 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
 
   // Where a tab dragged from another strip would be inserted here. Clamped
   // like the drop itself, so the marker never promises a spot inside the
-  // pinned region that the drop would refuse.
-  const draggedTab = tabs.find((tab) => tab.info.id === draggingTabId);
+  // pinned region that the drop would refuse. The dragged tab is looked up in
+  // every tab, because a tab coming from another pane is not in `tabs`.
+  const draggedTab = allTabs.find((tab) => tab.info.id === draggingTabId);
   const marker =
     dropTarget?.paneId === paneId && dropTarget.zone === "strip"
-      ? clampStripIndex(
-          tabs,
-          draggedTab?.pinned === true,
-          dropTarget.index,
-          draggedTab === undefined,
-        )
+      ? dropMarkerIndex(tabs, draggedTab, paneId, dropTarget.index)
       : null;
 
   return (

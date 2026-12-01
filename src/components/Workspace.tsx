@@ -67,6 +67,28 @@ const splitterStyle = (splitter: SplitterRect): CSSProperties =>
       };
 
 /**
+ * Where a splitter's boundary sits, in fractions of the workspace. The layout
+ * tree reports rects as fractions (see layout.ts), not pixels: a boundary's
+ * coordinate is already the share, so it is read directly instead of being
+ * divided by the measured box again.
+ */
+const boundaryFraction = (splitter: SplitterRect): number =>
+  splitter.direction === "row"
+    ? splitter.rect.x + splitter.rect.w / 2
+    : splitter.rect.y + splitter.rect.h / 2;
+
+/** That boundary as the percentage `aria-valuenow` announces. */
+export const boundaryPercent = (splitter: SplitterRect): number =>
+  Math.round(boundaryFraction(splitter) * 100);
+
+/** That boundary in pixels from the workspace's left / top edge, for the readout. */
+export const boundaryOffsetPx = (
+  splitter: SplitterRect,
+  box: Pick<DOMRect, "width" | "height">,
+): number =>
+  Math.round(boundaryFraction(splitter) * (splitter.direction === "row" ? box.width : box.height));
+
+/**
  * The terminal area: the panes the layout tree divides it into, each with
  * its tab strip, and every open session placed over the pane that holds it.
  *
@@ -170,11 +192,7 @@ export function Workspace({ onNewSession, onSaveSession, onOpenProfile, children
     if (!box) return null;
     const total = splitter.direction === "row" ? box.width : box.height;
     if (total <= 0) return null;
-    const at =
-      splitter.direction === "row"
-        ? splitter.rect.x + splitter.rect.w / 2
-        : splitter.rect.y + splitter.rect.h / 2;
-    return Math.round((at / total) * 100);
+    return boundaryPercent(splitter);
   };
 
   // A splitter drag arrives in pixels; the tree takes fractions of the split
@@ -306,9 +324,10 @@ export function Workspace({ onNewSession, onSaveSession, onOpenProfile, children
               // announce one to assistive technology; a pane boundary is the
               // same control on the same app.
               value={boundaryShare(splitter)}
-              readout={() =>
-                Math.round(splitter.direction === "row" ? splitter.rect.x : splitter.rect.y)
-              }
+              readout={() => {
+                const box = ref.current?.getBoundingClientRect();
+                return box ? boundaryOffsetPx(splitter, box) : null;
+              }}
             />
           </div>
         ))}

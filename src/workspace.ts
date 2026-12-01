@@ -218,7 +218,9 @@ export function startWorkspace(eventsReady: Promise<unknown>): () => void {
     );
     if (!stopped) await captureWorkspaceDirectories();
   })().catch((error: unknown) => {
-    if (!stopped) useStore.getState().setError(String(error));
+    // A rejected event channel or profile load can arrive as the backend's
+    // AppError object, not an Error; String(error) showed "[object Object]".
+    if (!stopped) useStore.getState().setError(errorText(error));
   });
 
   return () => {

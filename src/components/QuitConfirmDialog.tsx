@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 import { tabTitle, useStore } from "../store";
 import { transferActive, useFileTransfers } from "../fileTransfers";
 import { useT } from "../useT";
@@ -26,6 +28,16 @@ export function QuitConfirmDialog({ onConfirm, onCancel }: Props) {
 
   const shown = live.slice(0, LISTED_SESSIONS);
   const extra = live.length - shown.length;
+  const empty = live.length === 0 && transfers === 0;
+
+  // The work this prompt asks about can finish while it is open: a server
+  // drops the last connection, or a transfer completes. The dialog then held
+  // its title and two buttons over nothing, asking whether to interrupt
+  // something that is already gone. The quit it guards is no longer risky, so
+  // dismiss it instead.
+  useEffect(() => {
+    if (empty) onCancel();
+  }, [empty, onCancel]);
 
   return (
     <ModalDialog

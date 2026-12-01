@@ -509,12 +509,18 @@
   animation: ftp-transfer-indeterminate 1.2s ease-in-out infinite alternate;
 }
 
+/* A batch delete reports one line per item it could not remove (useFtpActions
+   joins the failures with "\n"). `nowrap` showed only the first line and
+   clipped the rest; `pre-line` keeps every reported failure, wraps a long
+   path, and the band scrolls within a bounded height instead of pushing the
+   panes down. The element's own `title` still carries the whole message. */
 .ftp-transfer-error {
   margin-top: 4px;
-  overflow: hidden;
+  max-height: 5em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   color: var(--red);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-line;
 }
 
 @keyframes ftp-transfer-indeterminate {

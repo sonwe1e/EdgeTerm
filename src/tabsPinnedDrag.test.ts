@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { dropMarkerIndex } from "./components/TabStrip";
 import { clampStripIndex, placeTab } from "./storeLayout";
 import type { Tab } from "./storeTypes";
 
@@ -57,5 +58,27 @@ describe("clampStripIndex", () => {
     const dest = [tab("p1", true), tab("p2", true), tab("u")];
     expect(clampStripIndex(dest, true, 9, true), "arriving breaks after p2").toBe(2);
     expect(clampStripIndex(dest, true, 9), "already there stops at the last pin").toBe(1);
+  });
+});
+
+describe("dropMarkerIndex", () => {
+  // A tab coming from another pane is not in the destination strip's list, so
+  // lookups there reported it as unpinned: the marker was drawn after the
+  // pinned region while the drop itself (moveTabToPane) put the tab inside it.
+  const dest = [tab("p1", true, "right"), tab("p2", true, "right"), tab("u", false, "right")];
+
+  it("draws an arriving pinned tab inside the destination's pinned region", () => {
+    const arriving = tab("p3", true, "left");
+    expect(dropMarkerIndex(dest, arriving, "right", 0)).toBe(0);
+    expect(dropMarkerIndex(dest, arriving, "right", 99)).toBe(2);
+  });
+
+  it("still keeps an arriving unpinned tab out of the pinned region", () => {
+    expect(dropMarkerIndex(dest, tab("x", false, "left"), "right", 0)).toBe(2);
+  });
+
+  it("clamps a drag already inside the strip as 'not arriving'", () => {
+    expect(dropMarkerIndex(dest, dest[0], "right", 99)).toBe(1);
+    expect(dropMarkerIndex(dest, dest[2], "right", 0)).toBe(2);
   });
 });

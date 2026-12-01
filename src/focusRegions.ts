@@ -18,12 +18,29 @@ function isVisible(element: HTMLElement): boolean {
   return element.getClientRects().length > 0 && getComputedStyle(element).visibility !== "hidden";
 }
 
+/**
+ * What inside a region should actually take focus. A region wrapper is only a
+ * container: focusing it stops the cycle on an element with no keyboard model
+ * (the tab strip's own keys, the session tree's arrows, the Sender's field),
+ * so each region names its real control. First match wins.
+ */
+const FOCUS_TARGETS = [
+  ".xterm-helper-textarea",
+  // The strip's roving Tab stop: the active tab, not the tablist wrapper.
+  ".tab[tabindex='0']",
+  // A docked panel's own composite surface: the session tree, the Filer's list.
+  "[role='tree']",
+  "[role='listbox']",
+  // The Sender's command field, which is its keyboard entry point.
+  ".sender-command-input",
+];
+
 /** What inside a region should actually take focus. */
 function focusTarget(region: HTMLElement): HTMLElement {
-  const terminal = region.querySelector<HTMLElement>(".xterm-helper-textarea");
-  if (terminal) return terminal;
-  const listbox = region.querySelector<HTMLElement>("[role='listbox']");
-  if (listbox) return listbox;
+  for (const selector of FOCUS_TARGETS) {
+    const target = region.querySelector<HTMLElement>(selector);
+    if (target) return target;
+  }
   return region;
 }
 

@@ -210,6 +210,11 @@
 .sender-more-search input:focus {
   box-shadow: none;
 }
+/* The expanded library's search row: a little air under the panel's top border
+   so the field does not read as glued to it. */
+.sender-library-search {
+  margin-top: var(--sp-8);
+}
 
 .sender-more-list {
   min-height: 0;
@@ -495,7 +500,10 @@
   color: var(--green);
 }
 
-.sender-repeat-number {
+/* The interval / count fields are shared NumericSettingInputs (no className),
+   so they are addressed through the row's own field wrapper. Without the
+   width they fell back to the browser's default number-field width. */
+.sender-repeat .sender-field input[type="number"] {
   width: 64px;
   height: var(--h-control);
   padding: 0 var(--sp-6);
@@ -504,10 +512,10 @@
   background: var(--bg-field);
   font-variant-numeric: tabular-nums;
 }
-.sender-repeat-number:hover {
+.sender-repeat .sender-field input[type="number"]:hover {
   border-color: var(--border-strong);
 }
-.sender-repeat-number:focus {
+.sender-repeat .sender-field input[type="number"]:focus {
   border-color: var(--accent);
 }
 

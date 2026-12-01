@@ -225,6 +225,14 @@ export function ModalDialog({
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (!open) return;
+    // A dialog that stays mounted (the command palette is rendered for the
+    // window's whole life) keeps the element its ref callback saw on the first
+    // render, so that callback cannot record this open's opener. Capture it on
+    // every open, before showModal's focus algorithm moves focus inside - the
+    // close then hands focus back to the control that opened it this time
+    // instead of whatever was focused when the element first mounted.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && !dialog.contains(active)) openerRef.current = active;
     if (supportsNativeModal()) {
       openedNatively.current = true;
       if (!dialog.open) dialog.showModal();

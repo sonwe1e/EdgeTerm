@@ -53,6 +53,40 @@ it("wraps from a focused child and prefers the destination terminal or listbox",
   expect(document.activeElement).toBe(listbox);
 });
 
+it("prefers each region's own keyboard surface over the wrapper", () => {
+  // F6 used to land on the wrapper <div> for the tab strip, the session tree
+  // and the Sender: the arrows and F2 there belong to the inner composite
+  // widget, so the cycle stopped on an element with no keyboard model.
+  const tabStrip = addRegion();
+  const tab = document.createElement("div");
+  tab.className = "tab";
+  tab.setAttribute("role", "tab");
+  tab.tabIndex = 0;
+  tabStrip.prepend(tab);
+
+  const panel = addRegion();
+  const tree = document.createElement("div");
+  tree.setAttribute("role", "tree");
+  tree.tabIndex = 0;
+  panel.append(tree);
+
+  const sender = addRegion();
+  const field = document.createElement("textarea");
+  field.className = "sender-command-input";
+  sender.append(field);
+
+  const outside = document.createElement("button");
+  document.body.append(outside);
+  outside.focus();
+
+  expect(focusNextRegion(1)).toBe(true);
+  expect(document.activeElement).toBe(tab);
+  expect(focusNextRegion(1)).toBe(true);
+  expect(document.activeElement).toBe(tree);
+  expect(focusNextRegion(1)).toBe(true);
+  expect(document.activeElement).toBe(field);
+});
+
 it("leaves focus alone when no visible region exists and can enter the only visible region", () => {
   const hidden = addRegion(undefined, false);
   hidden.focus();

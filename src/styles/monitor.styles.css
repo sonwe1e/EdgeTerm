@@ -370,11 +370,12 @@
   font-size: var(--fs-sm);
 }
 
+/* The monitor's own switches are 14px instead of the foundation box's 15px.
+   No accent-color here: the checkbox is `appearance: none`, so accent-color
+   never painted anything, and foundation already draws the checked state. */
 .status-popover .monitor-toggle input[type="checkbox"] {
   width: 14px;
   height: 14px;
-  padding: 0;
-  accent-color: var(--accent);
 }
 
 .status-popover .monitor-interval input[type="number"] {

@@ -164,7 +164,13 @@
   color: inherit;
 }
 
-.status-popover :where(input, select) {
+/* Checkboxes and radios are drawn by foundation.styles.css with appearance:
+   none (background, padding, a 15px grid box). This rule loads after
+   foundation and used to match them too: both selectors weigh (0,1,0), so a
+   checked box in a popover got --bg-field painted over the accent and its
+   15px box squeezed by 4px 6px of padding. Keep text fields and selects here;
+   the checkbox keeps foundation's checked rules. */
+.status-popover :where(input:not([type="checkbox"]):not([type="radio"]), select) {
   min-width: 0;
   padding: var(--sp-4) var(--sp-6);
   color: var(--fg);

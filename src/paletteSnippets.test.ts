@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { buildPaletteCommands, type PaletteSources } from "./commandPalette";
 import { translate } from "./i18n";
-import { defaultShortcuts } from "./shortcuts";
+import { chordLabel, defaultShortcuts } from "./shortcuts";
 
 const sources = (overrides: Partial<PaletteSources> = {}): PaletteSources => ({
   t: (key, params) => translate("en", key, params),
@@ -67,6 +67,11 @@ describe("saved commands in the palette", () => {
     const entry = commands.find((command) => command.id === "snippet:manage");
     expect(entry).toBeDefined();
     expect(entry!.label).toBe("Saved Commands");
+    // The shortcut opens this same dialog, so the row must advertise it like
+    // the View menu's "Saved Commands" entry does: the row used to be the one
+    // palette command with a chord and no hint of it.
+    expect(entry!.chord).toBe(chordLabel(defaultShortcuts().snippets));
+    expect(entry!.chord).toBeTruthy();
     entry!.run();
     expect(openSnippetsDialog).toHaveBeenCalled();
   });

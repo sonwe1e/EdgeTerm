@@ -40,7 +40,7 @@ import { DOCK_NAMES, dockLabels, dockOf, panelLabels, PANEL_NAMES } from "../pan
 import { HAS_TRAY, IS_MAC } from "../platform";
 import { chordLabel, type ShortcutCommand } from "../shortcuts";
 import { tabTitle, useActiveTab, useStore } from "../store";
-import type { GutterMode, RightClickAction } from "../terminal";
+import type { GutterMode, RightClickAction, TerminalController } from "../terminal";
 import { getController } from "../terminalRegistry";
 import { jumpInActiveTab } from "../terminalJump";
 import type { CloseAction } from "../storeTypes";
@@ -76,7 +76,10 @@ function reportWindowError(error: unknown) {
   const state = useStore.getState();
   state.setError(
     translate(state.language, "titleBar.actionFailed", {
-      error: error instanceof Error ? error.message : String(error),
+      // Tauri rejects with the structured AppError object, not an Error: the
+      // old `instanceof Error` check fell through to String(error) and the
+      // status bar showed "[object Object]".
+      error: errorText(error),
     }),
   );
 }
@@ -382,6 +385,23 @@ export function MenuBar(props: Props) {
 
   const withActive = (fn: (id: string) => void) => () => {
     if (activeId) fn(activeId);
+    // A menu entry that closes the menu and does nothing reads as a command
+    // that worked; name the missing session instead.
+    else setStatus(t("status.noActiveSession"));
+  };
+
+  /**
+   * The Edit menu's buffer commands need a terminal controller, not merely a
+   * tab: an FTP / SFTP tab carries a file manager and no terminal. They used
+   * to close the menu onto nothing, so say which surface is missing.
+   */
+  const withTerminal = (fn: (controller: TerminalController) => void) => () => {
+    const controller = activeId ? getController(activeId) : null;
+    if (controller) {
+      fn(controller);
+      return;
+    }
+    setStatus(t(activeId ? "status.noTerminal" : "status.noActiveSession"));
   };
 
   // Display names for the enumerations the menus list, in the current language.
@@ -574,31 +594,31 @@ export function MenuBar(props: Props) {
           label: t("menu.copy"),
           icon: "copy",
           shortcut: accel("copy"),
-          action: withActive((id) => getController(id)?.copySelection()),
+          action: withTerminal((controller) => controller.copySelection()),
         },
         {
           label: t("menu.paste"),
           icon: "clippy",
           shortcut: accel("paste"),
-          action: withActive((id) => getController(id)?.pasteFromClipboard()),
+          action: withTerminal((controller) => void controller.pasteFromClipboard()),
         },
         {
           // The two clipboard features that make long output usable: the
           // command line itself, and only the rows it printed.
           label: t("menu.copyCommandOutput"),
           shortcut: accel("copyCommandOutput"),
-          action: withActive((id) => getController(id)?.copyLastCommandOutput()),
+          action: withTerminal((controller) => controller.copyLastCommandOutput()),
         },
         {
           label: t("menu.copyCommandLine"),
           shortcut: accel("copyCommand"),
-          action: withActive((id) => getController(id)?.copyLastCommand()),
+          action: withTerminal((controller) => controller.copyLastCommand()),
         },
         {
           label: t("menu.selectAll"),
           icon: "list-selection",
           shortcut: accel("selectAll"),
-          action: withActive((id) => getController(id)?.selectAll()),
+          action: withTerminal((controller) => controller.selectAll()),
         },
         "separator",
         {
@@ -666,7 +686,7 @@ export function MenuBar(props: Props) {
           label: t("menu.clearBuffer"),
           icon: "clear-all",
           shortcut: accel("clear"),
-          action: withActive((id) => getController(id)?.clear()),
+          action: withTerminal((controller) => controller.clear()),
         },
         "separator",
         {
@@ -970,6 +990,11 @@ export function MenuBar(props: Props) {
 
   const rememberFocus = useCallback(() => {
     const active = document.activeElement;
+    // Stepping between menu titles while the bar is already open must not
+    // replace the place a command should return to: focus is on a title or a
+    // menu entry then, and recording that handed focus back to the previous
+    // menu title instead of the terminal after the command ran.
+    if (active instanceof HTMLElement && active.closest(".menubar")) return;
     returnFocus.current = active instanceof HTMLElement ? active : null;
   }, []);
 
@@ -978,6 +1003,25 @@ export function MenuBar(props: Props) {
     rememberFocus();
     initialFocus.current = focus;
     setOpen(title);
+  };
+
+  /**
+   * Move to the neighbouring menu title, which opens its panel. The dropdown
+   * asks for this on Left / Right: at the top level those keys used to fall
+   * out of the switch and do nothing, so a keyboard reader who stepped into a
+   * panel could not step across to the next menu again.
+   */
+  const stepMenu = (step: 1 | -1) => {
+    if (!open) return;
+    const index = menus.findIndex((menu) => menu.title === open);
+    if (index < 0) return;
+    const next = menus[(index + step + menus.length) % menus.length];
+    // Arrow-stepping from a title leaves focus on the title, so the next Down
+    // enters the panel; do the same here rather than pulling focus into a new
+    // panel the reader has not looked at.
+    initialFocus.current = null;
+    setOpen(next.title);
+    titleRefs.current.get(next.title)?.focus();
   };
 
   /** Keys on the title itself: move along the bar, or open the dropdown. */
@@ -1275,6 +1319,7 @@ export function MenuBar(props: Props) {
                   initialFocus={initialFocus.current}
                   panelsRef={submenuPanels}
                   onClose={closeMenu}
+                  onStepMenu={stepMenu}
                 />
               )}
             </div>
@@ -1329,12 +1374,15 @@ function MenuDropdown({
   initialFocus,
   panelsRef,
   onClose,
+  onStepMenu,
 }: {
   label: string;
   entries: Menu["entries"];
   initialFocus: "first" | "last" | null;
   panelsRef: RefObject<Map<string, HTMLElement>>;
   onClose: (mode: MenuClose) => void;
+  /** Left / Right at the top level: open the neighbouring menu. */
+  onStepMenu: (step: 1 | -1) => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -1450,17 +1498,31 @@ function MenuDropdown({
       case "End":
         return focusAt(items[items.length - 1]);
       case "ArrowRight": {
-        // Only a submenu parent has somewhere to go right to.
-        if (!item || item.getAttribute("aria-haspopup") !== "menu") return;
+        const submenuPath = level?.dataset.submenuPath;
+        // Inside a submenu only a nested submenu parent has somewhere right
+        // to go; at the top level a submenu parent opens its panel.
+        if (submenuPath !== undefined || !item) return;
         event.preventDefault();
-        const key = item.parentElement?.dataset.submenuKey;
-        if (key !== undefined) focusInto(key, "first");
+        if (item.getAttribute("aria-haspopup") === "menu") {
+          const key = item.parentElement?.dataset.submenuKey;
+          if (key !== undefined) {
+            focusInto(key, "first");
+            return;
+          }
+        }
+        // A plain entry steps to the next menu instead of dead-ending here.
+        onStepMenu(1);
         return;
       }
       case "ArrowLeft": {
         // Inside a portaled submenu: close it and return focus to its trigger.
         const path = level?.dataset.submenuPath;
-        if (path === undefined) return;
+        if (path === undefined) {
+          // At the top level: the previous menu, the counterpart of Right.
+          event.preventDefault();
+          onStepMenu(-1);
+          return;
+        }
         event.preventDefault();
         setKeyboardOpen(null);
         triggerRows.current.get(path)?.querySelector<HTMLElement>(":scope > .menu-entry")?.focus();

@@ -368,6 +368,9 @@ export function buildPaletteCommands(sources: PaletteSources): PaletteCommand[] 
       label: t("palette.openSnippets"),
       hint: t("palette.openSnippetsHint"),
       keywords: ["snippet", "saved commands", "manage", "edit"],
+      // The shortcut opens this same dialog (see snippetActions), so the row
+      // advertises it like every other command with a chord.
+      chord: shortcutChord(shortcuts, "snippets"),
       run: () => actions.openSnippetsDialog?.(),
     });
   }

@@ -797,7 +797,9 @@ dialog.dialog-backdrop.is-fallback[open] {
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--red) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--red) 35%, transparent);
-  color: var(--red);
+  /* --red-ink is the light-theme ink: base --red on the 12% red wash measured
+     4.06–4.45:1 there, below AA for this text size. The wash keeps the hue. */
+  color: var(--red-ink);
   user-select: text;
 }
 /* The connection error keeps its icon beside the text it belongs to. */
@@ -865,11 +867,36 @@ dialog.dialog-backdrop.is-fallback[open] {
   font-variant-numeric: tabular-nums;
 }
 /* Free text with the installed families as suggestions, shown in the face it
-   names so the setting previews itself. */
-.font-family-input {
+   names so the setting previews itself. The wrapper carries the preview font
+   and the row span; foundation's `font: inherit` passes the face into the
+   ComboBox field, and the field fills the wrapper like a plain input did. The
+   composite field is one control, so its border and focus ring live on the
+   wrapper (the same contract `.session-field .input-with-suffix` keeps). */
+.font-family-field {
   grid-column: 2 / -1;
+  min-width: 0;
+}
+
+.font-family-field .combo-field {
+  height: 100%;
+}
+
+.font-family-field .combo-field input {
+  flex: 1 1 auto;
   width: 100%;
   min-width: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.font-family-field .combo-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.font-family-field .combo-field input:focus {
+  box-shadow: none;
 }
 
 .scrollback-number {
@@ -938,7 +965,7 @@ dialog.dialog-backdrop.is-fallback[open] {
     grid-column: 2 / -1;
   }
 
-  .font-family-input {
+  .font-family-field {
     grid-column: 1 / -1;
   }
 
@@ -1469,13 +1496,15 @@ dialog.dialog-backdrop.is-fallback[open] {
 .key-setup-result.is-ok {
   border-color: color-mix(in srgb, var(--green) 45%, transparent);
   background: color-mix(in srgb, var(--green) 12%, transparent);
-  color: var(--green);
+  /* The light palettes' --green-ink clears AA on the 12% wash; base --green
+     measured 4.2–4.45:1 there. */
+  color: var(--green-ink);
 }
 
 .key-setup-result.is-warn {
   border-color: color-mix(in srgb, var(--yellow) 45%, transparent);
   background: color-mix(in srgb, var(--yellow) 12%, transparent);
-  color: var(--yellow);
+  color: var(--yellow-ink);
 }
 /* The install's path and the "nothing was saved" line under a verdict. */
 .key-setup-entry {

@@ -241,4 +241,49 @@ describe("the command palette", () => {
     });
     expect(options()[2].getAttribute("aria-selected")).toBe("true");
   });
+
+  it("keeps the remembered quick-connect targets when the field parses as a target", () => {
+    const onQuickConnect = vi.fn();
+    act(() =>
+      root.render(
+        h(CommandPalette, {
+          open: true,
+          onClose: () => {},
+          commands: catalogue(),
+          onQuickConnect,
+          recentTargets: ["root@10.0.0.5:2222", "ops@db.internal"],
+          describeQuickConnect: () => "SSH as root, port 2222",
+        }),
+      ),
+    );
+    type("10.0.0");
+    const labels = options().map((option) => option.textContent ?? "");
+    // The field's own row still leads, so Enter connects to what was typed.
+    expect(labels[0]).toContain("Connect to 10.0.0");
+    // Before the fix the parsed target short-circuited the list: every
+    // remembered machine vanished the moment the query became a valid target.
+    expect(labels.some((label) => label.includes("root@10.0.0.5:2222"))).toBe(true);
+  });
+
+  it("does not list the typed target twice when a remembered host has that label", () => {
+    act(() =>
+      root.render(
+        h(CommandPalette, {
+          open: true,
+          onClose: () => {},
+          commands: catalogue(),
+          onQuickConnect: () => {},
+          recentTargets: ["root@10.0.0.5:2222"],
+        }),
+      ),
+    );
+    type("root@10.0.0.5:2222");
+    // Both rows would be built from the same label and so the same id; the
+    // field's row is the one Enter runs, so the memory of it is dropped.
+    const matching = options().filter((option) =>
+      (option.textContent ?? "").includes("root@10.0.0.5:2222"),
+    );
+    expect(matching).toHaveLength(1);
+    expect(options()[0].textContent).toContain("root@10.0.0.5:2222");
+  });
 });

@@ -18,9 +18,10 @@ import {
   quickConnectCommand,
   rankCommands,
   saveRecents,
+  withoutTypedTarget,
   type PaletteCommand,
 } from "../commandPalette";
-import { parseQuickConnect, type QuickTarget } from "../quickConnect";
+import { parseQuickConnect, quickConnectLabel, type QuickTarget } from "../quickConnect";
 import { useT } from "../useT";
 import { Icon } from "./icons";
 import { ModalDialog } from "./ModalDialog";
@@ -99,35 +100,48 @@ export function CommandPalette({
   const ranked = useMemo(() => {
     const base = rankCommands(commands, query, recents);
     if (!onQuickConnect) return base;
-    // A query that parses as `user@host:port` is a target, not a search: the
+    // A query that parses as `user@host:port` is a target, not a search: its
     // row goes first so Enter connects without walking the list.
     const hint = (target: QuickTarget): string | undefined =>
       describeQuickConnect?.(target) ?? t("palette.quickConnectHint");
     const target = parseQuickConnect(query);
-    if (target)
-      return [quickConnectCommand(target, t, () => onQuickConnect(target), hint(target)), ...base];
     // Machines connected from here before are offered like any other command:
     // the ranking decides where they belong, and each one is still a target, so
     // Enter reconnects. The row says it is a recent one rather than a fresh
     // reading of the field.
-    const recent = recentTargets
-      .map((label) => parseQuickConnect(label))
-      .flatMap((entry) => (entry ? [entry] : []))
-      .map((entry) =>
-        // A remembered row says both where it came from and what it will use:
-        // only the first part tells it apart from the row the field makes.
-        quickConnectCommand(
-          entry,
-          t,
-          () => onQuickConnect(entry),
-          [t("palette.quickConnectRecent"), describeQuickConnect?.(entry)]
-            .filter((part): part is string => Boolean(part))
-            .join(" · "),
-        ),
-      );
+    const remembered = withoutTypedTarget(
+      recentTargets
+        .map((label) => parseQuickConnect(label))
+        .flatMap((entry) => (entry ? [entry] : [])),
+      // The field's own row and a remembered host with the same label would
+      // produce one id twice; the field's row is the one Enter runs, so it
+      // stays and the memory of it is dropped.
+      target ? quickConnectLabel(target) : null,
+    ).map((entry) =>
+      // A remembered row says both where it came from and what it will use:
+      // only the first part tells it apart from the row the field makes.
+      quickConnectCommand(
+        entry,
+        t,
+        () => onQuickConnect(entry),
+        [t("palette.quickConnectRecent"), describeQuickConnect?.(entry)]
+          .filter((part): part is string => Boolean(part))
+          .join(" · "),
+      ),
+    );
     // The remembered targets are ranked like everything else, so a query they
-    // do not match drops them and the "no match" exit stays reachable.
-    return [...base, ...rankCommands(recent, query)];
+    // do not match drops them and the "no match" exit stays reachable. A query
+    // that parses as a target is not a reason to hide them: typing a target
+    // prefix used to skip this list entirely, so the machine connected to
+    // yesterday vanished as soon as the field became a valid target.
+    const rememberedMatches = rankCommands(remembered, query);
+    if (target)
+      return [
+        quickConnectCommand(target, t, () => onQuickConnect(target), hint(target)),
+        ...base,
+        ...rememberedMatches,
+      ];
+    return [...base, ...rememberedMatches];
   }, [commands, query, recents, recentTargets, onQuickConnect, describeQuickConnect, t]);
 
   // One heading per group, rows of the same group kept together. The flattened

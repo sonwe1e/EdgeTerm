@@ -54,7 +54,7 @@ export function CloseSessionDialog({ tabs, onConfirm, onCancel }: Props) {
         {single ? (
           <>
             <span>
-              {t("close.close")} <strong>{single.info.name}</strong>
+              {t("close.close")} <strong>{tabTitle(single)}</strong>
               {t("common.question")}
             </span>
             <span className="confirm-dialog-target">

@@ -290,12 +290,14 @@
 }
 
 /* The name while it is being typed: field ink so it reads as editable, the
-   tab's own type size so the strip does not jump. */
+   tab's own type size so the strip does not jump. Height follows that size
+   (1.6em) rather than the fixed 18px it used: at 16–18px panel sizes a fixed
+   18px field clipped the glyph tops and bottoms. */
 .tab-rename {
   flex: 1 1 auto;
   min-width: 60px;
   max-width: 220px;
-  height: 18px;
+  height: 1.6em;
   padding: 0 4px;
   border: 1px solid var(--accent);
   border-radius: var(--radius-xs);

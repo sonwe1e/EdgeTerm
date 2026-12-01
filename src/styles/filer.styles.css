@@ -247,6 +247,14 @@
   outline-offset: -2px;
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
+/* The row a keyboard walk last landed on. It is a ring only, not a selection
+   (the list's selection is the tinted row): the same inset accent outline the
+   drag target draws, because both say "this row, here", but no background, so
+   it cannot be mistaken for a drop or multi-select target. */
+.filer-entry.is-cursor {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 /* The listing's own states — loading, error, empty — mount as fresh nodes
    inside the scroller. The rules themselves live on `.panel-empty` in
    panels.styles.css, which is shared with the other panels; this scoped rule
@@ -254,6 +262,30 @@
    the list being swapped for a sentence. */
 .filer-list .panel-empty {
   animation: filer-fade-in 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+/* An operation's failure is a band above the list, not an empty state: it
+   keeps the listing visible under it, so the centred 80px column layout would
+   push the rows down for a sentence and its two buttons. One compact row that
+   starts at the panel's own padding; the icon drops to the text's size. */
+.filer-error-banner {
+  min-height: 0;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  text-align: left;
+  padding: var(--sp-8) var(--sp-12);
+  gap: var(--sp-8);
+}
+
+.filer-error-banner .panel-empty-icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* The shared action row centres itself under an empty state; in this band the
+   buttons sit after the message instead of absorbing the free space. */
+.filer-error-banner .panel-empty-action {
+  margin: 0;
 }
 /* --- rows ----------------------------------------------------------------- */
 

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../api", () => ({ listSystemFonts: vi.fn(async () => []) }));
 vi.mock("../fonts", () => ({
-  fontChoices: () => [],
+  fontChoices: () => ["Inter", "JetBrains Mono"],
   fontStack: () => "monospace",
   installedFonts: () => [],
   symbolFallbacks: () => [],
@@ -225,5 +225,30 @@ describe("display settings numeric editing", () => {
     expect(input.value).toBe("16");
     apply();
     expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ panelFontSize: 16 }));
+  });
+});
+
+describe("display settings font family suggestions", () => {
+  it("uses the app's combo box instead of the native datalist", () => {
+    mount();
+    // The WebView renders <datalist> as a white OS popup over the dark themes
+    // and offers no way to browse; upstream issue #97 replaced it with the
+    // themed ComboBox the serial form already uses.
+    expect(host.querySelector("datalist")).toBeNull();
+    const field = host.querySelector<HTMLInputElement>("#panel-font-family")!;
+    expect(field.getAttribute("role")).toBe("combobox");
+    expect(field.getAttribute("aria-autocomplete")).toBe("list");
+
+    act(() => host.querySelector<HTMLButtonElement>(".font-family-field .combo-toggle")!.click());
+    const options = [...host.querySelectorAll<HTMLElement>(".combo-option")].map(
+      (option) => option.textContent,
+    );
+    expect(options).toEqual(["Inter", "JetBrains Mono"]);
+
+    // The field still previews the face it names: the preview moved to the
+    // wrapper, whose font the field inherits.
+    expect(host.querySelector<HTMLElement>(".font-family-field")!.style.fontFamily).toBe(
+      "monospace",
+    );
   });
 });

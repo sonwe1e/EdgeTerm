@@ -14,6 +14,7 @@ import type { CursorStyle } from "../terminal";
 import { useT } from "../useT";
 import { DEFAULT_LINE_HEIGHT, LINE_HEIGHTS, lineHeightPercent } from "../lineHeight";
 import { Icon } from "./icons";
+import { ComboBox } from "./ComboBox";
 import { ModalDialog } from "./ModalDialog";
 
 /** Everything the dialog hands back when Apply is pressed. */
@@ -363,6 +364,11 @@ export function FontSizeDialog({
  * knows to probe for, and a terminal user's face of choice is as likely to be
  * a private Nerd Font build as one of them. Empty means the platform default,
  * and the field shows its own value in the font it names.
+ *
+ * The suggestions come from the app's own ComboBox rather than the WebView's
+ * <datalist>: native list popups render as a white OS list over the dark
+ * themes and cannot be browsed — only retyped (upstream issue #97). The
+ * wrapper carries the preview face so the field itself still shows it.
  */
 function FontFamilyField({
   id,
@@ -381,7 +387,6 @@ function FontFamilyField({
   fonts: string[];
   onChange: (family: string) => void;
 }) {
-  const listId = `${id}-list`;
   const systemMonoFamily = useStore((s) => s.systemMonoFamily);
   const symbolFontFamilies = useStore((s) => s.symbolFontFamilies);
   const t = useT();
@@ -391,15 +396,8 @@ function FontFamilyField({
         <strong>{label}</strong>
         <small>{hint}</small>
       </span>
-      <input
-        aria-label={label}
-        className="font-family-input"
-        type="text"
-        list={listId}
-        spellCheck={false}
-        autoComplete="off"
-        placeholder={t("fontDialog.systemDefault")}
-        value={value}
+      <span
+        className="font-family-field"
         style={{
           fontFamily: fontStack(
             role,
@@ -408,13 +406,16 @@ function FontFamilyField({
             systemMonoFamily,
           ),
         }}
-        onChange={(event) => onChange(event.target.value)}
-      />
-      <datalist id={listId}>
-        {fonts.map((font) => (
-          <option key={font} value={font} />
-        ))}
-      </datalist>
+      >
+        <ComboBox
+          id={id}
+          value={value}
+          onChange={onChange}
+          options={fonts}
+          placeholder={t("fontDialog.systemDefault")}
+          listLabel={label}
+        />
+      </span>
     </label>
   );
 }

@@ -1,6 +1,7 @@
 import { act, createElement as h, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { IS_MAC } from "../platform";
 import { useStore } from "../store";
 import { ContextMenu } from "./ContextMenu";
 import { MenuBar } from "./MenuBar";
@@ -12,12 +13,16 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: (url: string) => openUrl(
 
 // Only the native window boundary is replaced. Alt tracking, document
 // capture/bubble ordering, menu focus and menu dismissal are production code.
+// The close control rejects with the structured AppError shape Tauri sends.
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
     isFullscreen: async () => false,
     isMaximized: async () => false,
     onResized: async () => () => {},
     setTitle: async () => {},
+    close: async () => {
+      throw { code: "io", message: "window is busy" };
+    },
   }),
 }));
 
@@ -223,4 +228,61 @@ it("toggles an open menubar closed on Alt and displays the Saved Commands shortc
   expect(snippetsRow!.querySelector(".menu-shortcut")?.textContent?.trim()).toBeTruthy();
   plainAlt();
   expect(host.querySelector(".menubar .menu-dropdown")).toBeNull();
+});
+
+it("steps to the neighbouring menu with Left/Right from inside an open dropdown", () => {
+  plainAlt();
+  const titles = [...host.querySelectorAll<HTMLButtonElement>('[id^="menu-title-"]')];
+  expect(titles[0].getAttribute("aria-expanded")).toBe("true");
+  // Focus starts on the first entry of the open menu.
+  expect(document.activeElement?.closest(".menubar .menu-dropdown")).not.toBeNull();
+
+  // Right used to fall out of the key switch and do nothing at the top level,
+  // leaving a keyboard reader inside one menu with no way across.
+  key("keydown", "ArrowRight");
+  expect(titles[1].getAttribute("aria-expanded")).toBe("true");
+  expect(titles[0].getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(titles[1]);
+
+  // Down enters the new panel; Left then steps back to the first menu.
+  key("keydown", "ArrowDown");
+  expect(document.activeElement?.closest(".menubar .menu-dropdown")).not.toBeNull();
+  key("keydown", "ArrowLeft");
+  expect(titles[0].getAttribute("aria-expanded")).toBe("true");
+  expect(titles[1].getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(titles[0]);
+});
+
+it("returns focus to where the bar was entered, not to the previous menu title", () => {
+  const textarea = host.querySelector("textarea")!;
+  plainAlt();
+  const [firstTitle, secondTitle] = [
+    ...host.querySelectorAll<HTMLButtonElement>('[id^="menu-title-"]'),
+  ];
+  // Stand on the open menu's title, which is where Escape leaves the keyboard.
+  act(() => firstTitle.focus());
+  expect(document.activeElement).toBe(firstTitle);
+
+  // Arrow-stepping along the bar must not replace the place a command sends
+  // focus back to: before the fix it recorded the *menu title* as the return
+  // target, so running a command afterwards did not return to the terminal.
+  key("keydown", "ArrowRight");
+  expect(secondTitle.getAttribute("aria-expanded")).toBe("true");
+  key("keydown", "ArrowDown");
+  key("keydown", "Enter");
+  expect(document.activeElement).toBe(textarea);
+});
+
+it.skipIf(IS_MAC)("reports a structured window failure instead of an object string", async () => {
+  // The close control rejects with Tauri's AppError object, which is not an
+  // Error instance; `String(error)` used to show "[object Object]".
+  const icon = host.querySelector<HTMLElement>(".menubar-icon")!;
+  await act(async () => {
+    icon.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, detail: 2 }),
+    );
+    await Promise.resolve();
+  });
+  expect(useStore.getState().error).toContain("window is busy");
+  expect(useStore.getState().error).not.toContain("[object Object]");
 });

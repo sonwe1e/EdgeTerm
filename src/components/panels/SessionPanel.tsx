@@ -12,7 +12,7 @@ import { openSession, toggleSessionConnection } from "../../actions";
 import * as api from "../../api";
 import { errorText } from "../../errorInfo";
 import { importSshConfig } from "../../dataTransfer";
-import { t as translateMsg, type Translate } from "../../i18n";
+import { t as translateMsg, type Language, type Translate } from "../../i18n";
 import { ask } from "../../nativeDialog";
 import {
   byName,
@@ -67,6 +67,26 @@ const powerTitles = (t: Translate): Record<SessionState, string> => ({
 
 /** Horizontal step per tree level; the kind headings sit at level 0. */
 const INDENT = 18;
+
+/**
+ * Joins the parts of a deletion summary with the interface language's own
+ * conjunction. The prompt used `contents.join(" and ")`, which left an English
+ * " and " inside the Chinese sentence assembled here from 中文 fragments.
+ * Intl.ListFormat is ES2021 and the app targets ES2020, so the constructor is
+ * named through a local shape; WebView2 and Node both ship it natively.
+ */
+type ListFormatInstance = { format: (parts: string[]) => string };
+type ListFormatConstructor = new (
+  locales: string,
+  options: { style: "long"; type: "conjunction" },
+) => ListFormatInstance;
+const ListFormat = (Intl as unknown as { ListFormat?: ListFormatConstructor }).ListFormat;
+
+export const listConjunction = (language: Language, parts: string[]): string => {
+  if (!parts.length) return "";
+  if (!ListFormat) return parts.join(", ");
+  return new ListFormat(language, { style: "long", type: "conjunction" }).format(parts);
+};
 
 /** One-line connection target, used for the row tooltip and delete prompt. */
 function describeProfile(profile: SessionProfile, jumpHost?: SessionProfile): string {
@@ -172,6 +192,7 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
   const upsertGroup = useStore((s) => s.upsertGroup);
   const removeGroup = useStore((s) => s.removeGroup);
   const setStatus = useStore((s) => s.setStatus);
+  const language = useStore((s) => s.language);
   // The header's power toggle acts on the active tab, like Session →
   // Disconnect / Reconnect Session.
   const activeTab = useStore((s) => s.tabs.find((tab) => tab.info.id === s.activeId));
@@ -180,6 +201,9 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
   // What has been typed for type-ahead, and when: a pause starts a new search.
   const typeAhead = useRef<TypeAheadBuffer>({ text: "", at: 0 });
   const filterRef = useRef<HTMLInputElement>(null);
+  // The tree the filter drops its query onto; focusing it engages the tree's
+  // own arrow model instead of leaving the reader in the field.
+  const treeRef = useRef<HTMLDivElement>(null);
   /**
    * Explicit open / closed state of the tree, keyed `kind:<kind>` for
    * headings and `group:<id>` for groups. Anything not in here is at its
@@ -570,7 +594,7 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
       contents.length === 0
         ? t("panel.groupEmpty")
         : t("panel.groupDeleteConsequence", {
-            contents: contents.join(" and "),
+            contents: listConjunction(language, contents),
           });
     const confirmed = await ask(t("panel.deleteGroupPrompt", { name: group.name, consequence }), {
       title: t("panel.deleteGroupTitle"),
@@ -656,6 +680,9 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
       label: t("panel.setUpKeyLogin"),
       icon: "key",
       disabled: !live,
+      // A disabled entry cannot be focused, so the reason has to travel with
+      // it: the setup runs over this profile's own connected SSH session.
+      title: live ? undefined : t("filer.sshOnly").trim(),
       action: () => {
         if (live) setKeySetup({ profile, sessionId: live.info.id });
       },
@@ -895,10 +922,23 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
           onChange={(event) => setFilter(event.target.value)}
           onKeyDown={(event) => {
             // Step back to the whole tree before anything else claims Esc.
-            if (event.key !== "Escape" || filter === "") return;
-            event.preventDefault();
-            event.stopPropagation();
-            setFilter("");
+            if (event.key === "Escape" && filter !== "") {
+              event.preventDefault();
+              event.stopPropagation();
+              setFilter("");
+              return;
+            }
+            // Down / Enter hand the query to the tree it filters. The field
+            // used to swallow both, leaving no way into the rows except Tab.
+            // An IME's Enter picks a candidate, so it is not a hand-off.
+            if (
+              (event.key === "ArrowDown" || event.key === "Enter") &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              setActive(treeItems[0]?.id ?? null);
+              treeRef.current?.focus({ preventScroll: true });
+            }
           }}
         />
       </div>
@@ -911,6 +951,7 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
           Space (fold) are this app's own, so the tree names them for assistive
           technology the way it names its role. */}
       <div
+        ref={treeRef}
         className="panel-body"
         role="tree"
         aria-label={t("panel.sessionTree")}
