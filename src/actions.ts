@@ -433,6 +433,22 @@ export async function splitSession(id: string, side: "right" | "down"): Promise<
 }
 
 /**
+ * Drops the questions a session's own handshake left on screen. A prompt can
+ * outlive the attempt that asked it — the connection timed out, was refused, or
+ * was cancelled — and the dialog then sits on top of the window owning a
+ * connection that no longer exists, which is both a lie and a way to block the
+ * next attempt. The backend is told the answer is gone so it stops waiting.
+ */
+function clearSessionAuthPrompts(id: string): void {
+  const store = useStore.getState();
+  for (const prompt of store.authPrompts) {
+    if (prompt.sessionId !== id) continue;
+    void api.answerAuthPrompt(prompt.id, null).catch(() => undefined);
+    store.clearAuthPrompt(prompt.id);
+  }
+}
+
+/**
  * Disconnects a tab's session but keeps the tab, its terminal and its
  * scrollback, so `reconnectSession` can bring it back in place. The backend
  * does not echo a "closed" state for a close it was asked for (see
@@ -448,11 +464,7 @@ export async function disconnectSession(id: string): Promise<void> {
   if (tab.state === "connecting") {
     invalidateConnectionAttempt(id);
     const store = useStore.getState();
-    for (const prompt of store.authPrompts) {
-      if (prompt.sessionId !== id) continue;
-      void api.answerAuthPrompt(prompt.id, null).catch(() => undefined);
-      store.clearAuthPrompt(prompt.id);
-    }
+    clearSessionAuthPrompts(id);
     const message = t("status.connectionCancelled");
     store.applyState(id, "closed", message);
     store.setStatus(message);
@@ -581,6 +593,11 @@ export async function connectSession(
   const attempt = beginConnectionAttempt(id);
   const current = () =>
     attempt.current() && useStore.getState().tabs.some((tab) => tab.info.id === id);
+  // Only the handshake itself can answer `cancelled` (the backend's code for
+  // an attempt told to abandon), so the failure is remembered here rather than
+  // read off whatever the outer catch happens to hold: a `close_session`
+  // failure further down is not a user cancellation.
+  const handshake = { cancelled: false };
   try {
     // The backend owns sessions by id, not frontend attempt. A cancelled
     // handshake must finish and be closed before a retry may claim that id.
@@ -620,21 +637,26 @@ export async function connectSession(
     // The controller exists before the backend is asked to connect (see
     // openSession), so the output channel handed over here already has a
     // terminal to land its bytes on.
-    const outcome = await api.openSession(
-      connectionProfile,
-      id,
-      (bytes, consumed) => {
-        if (!current()) {
-          consumed();
-          return;
-        }
-        const controller = getController(id);
-        if (controller) controller.write(bytes, consumed);
-        else consumed();
-      },
-      reuseSessionId,
-      useStore.getState().sshAutoReuse,
-    );
+    const outcome = await api
+      .openSession(
+        connectionProfile,
+        id,
+        (bytes, consumed) => {
+          if (!current()) {
+            consumed();
+            return;
+          }
+          const controller = getController(id);
+          if (controller) controller.write(bytes, consumed);
+          else consumed();
+        },
+        reuseSessionId,
+        useStore.getState().sshAutoReuse,
+      )
+      .catch((error: unknown) => {
+        handshake.cancelled = errorInfo(error).code === "cancelled";
+        throw error;
+      });
 
     // No later handshake can start until this cleanup has completed. Closing
     // by id here therefore cannot accidentally close a successful newer retry.
@@ -721,10 +743,24 @@ export async function connectSession(
       if (!useStore.getState().tabs.some((tab) => tab.info.id === id)) disposeController(id);
       return null;
     }
+    // The backend answers a handshake it was told to abandon with its own
+    // `cancelled` code (a cancel from another surface, a close, or a newer
+    // attempt that claimed the id). That is a decision, not a failure: no error
+    // state, no failure echo asking for a reconnect, and no question left on
+    // screen from the attempt that is gone.
+    if (handshake.cancelled) {
+      clearPendingInput(id);
+      clearSessionAuthPrompts(id);
+      parkCancelledConnection(id);
+      return null;
+    }
     const message = errorText(e);
     // The attempt is over and nothing will write these bytes: forgetting them
     // is better than replaying them into a later, unrelated session.
     clearPendingInput(id);
+    // A question the failed handshake had already put on screen belongs to an
+    // attempt that is gone (a 180-second timeout is the usual way here).
+    clearSessionAuthPrompts(id);
     if (useStore.getState().tabs.some((tab) => tab.info.id === id)) {
       // The failing call carries the diagnostics request id; keeping it lets
       // the bar's copy button hand over a report that can be traced in the log.
@@ -736,6 +772,27 @@ export async function connectSession(
   } finally {
     attempt.finish();
   }
+}
+
+/**
+ * Leaves a tab whose handshake the backend cancelled on the same "closed"
+ * state the frontend's own cancel produces, without the failure treatment: the
+ * reader asked for this (or a newer attempt did), so neither an error banner
+ * nor a "press Enter to reconnect" line belongs here. An error still showing
+ * for this session is cleared with it, because a cancelled retry must not leave
+ * the previous attempt's message behind.
+ */
+function parkCancelledConnection(id: string): void {
+  const store = useStore.getState();
+  if (!store.tabs.some((tab) => tab.info.id === id)) {
+    disposeController(id);
+    return;
+  }
+  const message = t("status.connectionCancelled");
+  store.applyState(id, "closed", message);
+  if (store.errorSessionId === id) store.setError(null);
+  store.setStatus(message);
+  getController(id)?.writeText(`\r\n\x1b[33m${message}\x1b[0m\r\n`);
 }
 
 /**

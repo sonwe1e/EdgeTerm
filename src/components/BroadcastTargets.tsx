@@ -1,5 +1,6 @@
 import { isFileSession } from "../types";
 import { broadcastTargets } from "../broadcast";
+import { groupPath } from "../sessionGroups";
 import { tabTitle, useStore } from "../store";
 import { useT } from "../useT";
 import { StatusPopover } from "./StatusPopover";
@@ -51,7 +52,7 @@ export function BroadcastTargets({ onClose }: { onClose: () => void }) {
                     onChange={(event) => setGroup(group.id, event.target.checked)}
                   />
                   <span className="broadcast-peer-name">
-                    {t("broadcast.group", { name: group.name })}
+                    {t("broadcast.group", { name: groupPath(groups, group.id).join(" / ") })}
                   </span>
                 </label>
               </li>
@@ -61,13 +62,27 @@ export function BroadcastTargets({ onClose }: { onClose: () => void }) {
       )}
       <ul className="broadcast-list">
         {peers.map((tab) => {
-          const included = !excluded.includes(tab.info.id);
+          // A member of a left-out group receives nothing, so its own box must
+          // not read "checked": the two switches would contradict each other,
+          // and the group box above is where that decision is taken.
+          const groupId = tab.profile?.groupId ?? null;
+          const leftOutGroup =
+            groupId && excludedGroups.includes(groupId)
+              ? groupPath(groups, groupId).join(" / ")
+              : null;
+          const included = !excluded.includes(tab.info.id) && leftOutGroup === null;
           return (
             <li key={tab.info.id}>
               <label className="broadcast-peer">
                 <input
                   type="checkbox"
                   checked={included}
+                  disabled={leftOutGroup !== null}
+                  title={
+                    leftOutGroup === null
+                      ? undefined
+                      : t("broadcast.leftOutByGroup", { name: leftOutGroup })
+                  }
                   onChange={(event) => setPeer(tab.info.id, event.target.checked)}
                 />
                 <span className="broadcast-peer-name">{tabTitle(tab)}</span>

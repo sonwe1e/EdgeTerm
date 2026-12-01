@@ -10,6 +10,36 @@ import {
 } from "./snippets";
 import type { AppStore } from "./storeTypes";
 
+/** The stored form of a name: no control characters, no padding, within the cap. */
+const cleanSnippetName = (name: string): string =>
+  name
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim()
+    .slice(0, MAX_NAME_LENGTH);
+
+const cleanSnippetCommand = (command: string): string => command.slice(0, MAX_COMMAND_LENGTH);
+
+/** Why adding a command would not land, or null when it would. */
+export type SnippetAddProblem = "empty" | "nameTaken" | "limit";
+
+/**
+ * What adding `name`/`command` to the list would hit. Saving a *new* command
+ * upserts by name (see `saveSnippet`), so the dialog has to ask before it
+ * overwrites an existing command or silently drops one at the cap: the reader
+ * pressed a button whose answer was "saved", and neither of those is that.
+ */
+export function snippetAddProblem(
+  snippets: readonly Snippet[],
+  name: string,
+  command: string,
+): SnippetAddProblem | null {
+  const cleanedName = cleanSnippetName(name);
+  if (!cleanedName || !cleanSnippetCommand(command).trim()) return "empty";
+  if (snippets.some((item) => item.name === cleanedName)) return "nameTaken";
+  if (snippets.length >= MAX_SNIPPETS) return "limit";
+  return null;
+}
+
 /**
  * Saved commands live in the store so every surface (the dialog, later the
  * palette) shares one list and one persistence point. Saving is upsert by
@@ -25,11 +55,8 @@ export const createSnippetActions: StateCreator<
   snippets: loadSnippets(),
 
   saveSnippet(name, command) {
-    const trimmedName = name
-      .replace(/[\u0000-\u001f\u007f]/g, "")
-      .trim()
-      .slice(0, MAX_NAME_LENGTH);
-    const trimmedCommand = command.slice(0, MAX_COMMAND_LENGTH);
+    const trimmedName = cleanSnippetName(name);
+    const trimmedCommand = cleanSnippetCommand(command);
     if (!trimmedName || !trimmedCommand.trim()) return;
     const snippets = get().snippets;
     const index = snippets.findIndex((item) => item.name === trimmedName);
@@ -50,11 +77,8 @@ export const createSnippetActions: StateCreator<
     const snippets = get().snippets;
     const target = snippets.find((item) => item.id === id);
     if (!target) return false;
-    const trimmedName = name
-      .replace(/[\u0000-\u001f\u007f]/g, "")
-      .trim()
-      .slice(0, MAX_NAME_LENGTH);
-    const trimmedCommand = command.slice(0, MAX_COMMAND_LENGTH);
+    const trimmedName = cleanSnippetName(name);
+    const trimmedCommand = cleanSnippetCommand(command);
     if (!trimmedName || !trimmedCommand.trim()) return false;
     if (snippets.some((item) => item.id !== id && item.name === trimmedName)) return false;
     const next = snippets.map((item) =>
@@ -69,11 +93,8 @@ export const createSnippetActions: StateCreator<
     let next = [...get().snippets];
     let landed = 0;
     for (const entry of entries) {
-      const trimmedName = entry.name
-        .replace(/[\u0000-\u001f\u007f]/g, "")
-        .trim()
-        .slice(0, MAX_NAME_LENGTH);
-      const trimmedCommand = entry.command.slice(0, MAX_COMMAND_LENGTH);
+      const trimmedName = cleanSnippetName(entry.name);
+      const trimmedCommand = cleanSnippetCommand(entry.command);
       if (!trimmedName || !trimmedCommand.trim()) continue;
       const index = next.findIndex((item) => item.name === trimmedName);
       if (index >= 0) {

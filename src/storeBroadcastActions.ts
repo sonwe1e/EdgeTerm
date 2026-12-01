@@ -42,14 +42,25 @@ export const createBroadcastActions: StateCreator<
       state.broadcastExcluded,
       state.broadcastExcludedGroups,
     );
-    if (targets.length === 0) {
+    if (targets.length > 0) {
+      set({ broadcastInput: true, status: t("broadcast.on", { count: targets.length }) });
+      return;
+    }
+    // Every other shell left the list rather than the window: unchecking the
+    // last recipient switches the mode off (see `setBroadcastPeer`), which also
+    // hides the only switch that could put an exclusion back. Re-arming the
+    // mode is a request to reach every shell, so a stale exclusion must not
+    // turn it into "open another session" with no session missing.
+    const every = broadcastTargets(state.tabs, state.activeId);
+    if (every.length === 0) {
       set({ status: t("broadcast.needsSecondSession") });
       return;
     }
     set({
       broadcastInput: true,
-      broadcastExcluded: state.broadcastExcluded,
-      status: t("broadcast.on", { count: targets.length }),
+      broadcastExcluded: [],
+      broadcastExcludedGroups: [],
+      status: t("broadcast.on", { count: every.length }),
     });
   },
   /**

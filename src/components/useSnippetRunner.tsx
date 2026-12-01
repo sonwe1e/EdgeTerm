@@ -6,13 +6,27 @@ import {
   registerSnippetSaver,
   sendSnippet,
 } from "../snippetActions";
-import { expandTemplate, templateNames, type Snippet } from "../snippets";
+import { MAX_SNIPPETS, expandTemplate, templateNames, type Snippet } from "../snippets";
+import { snippetAddProblem } from "../storeSnippetActions";
 import { useStore } from "../store";
 import { getController } from "../terminalRegistry";
+import { isFileSession } from "../types";
 import { useT } from "../useT";
 import { GroupNameDialog } from "./GroupNameDialog";
 import { SnippetArgsDialog } from "./SnippetArgsDialog";
 import { SnippetsDialog } from "./SnippetsDialog";
+
+/**
+ * Whether the active tab is a shell a command can be written to. Kept beside
+ * the run path because the same rule decides both: a file browser has no
+ * command line, and a disconnected session has nothing listening.
+ */
+function activeShell(): boolean {
+  const state = useStore.getState();
+  if (!state.activeId) return false;
+  const tab = state.tabs.find((item) => item.info.id === state.activeId);
+  return Boolean(tab && tab.state === "connected" && !isFileSession(tab.info.kind));
+}
 
 /**
  * Everything the saved-command surfaces need: one way to run a snippet from any
@@ -22,7 +36,8 @@ import { SnippetsDialog } from "./SnippetsDialog";
  */
 interface SnippetRunner {
   openSnippets: () => void;
-  runSnippet: (snippet: Snippet) => void;
+  /** Runs a snippet; false means there was nowhere to send it. */
+  runSnippet: (snippet: Snippet) => boolean;
   saveLastCommandAsSnippet: () => void;
   /** Render once: every dialog this feature owns. */
   surfaces: ReactNode;
@@ -38,14 +53,26 @@ export function useSnippetRunner(): SnippetRunner {
   const lastValues = useRef(new Map<string, Record<string, string>>());
 
   // Straight to the shell for a plain line; through the prompt for a template.
-  const runSnippet = useCallback((snippet: Snippet) => {
-    const names = templateNames(snippet.command);
-    if (names.length === 0) {
-      sendSnippet(snippet);
-      return;
-    }
-    setArgsFor({ snippet, names });
-  }, []);
+  // Returns whether the command went anywhere, so the dialog that offered it
+  // can say so where the reader is looking instead of behind its own backdrop.
+  const runSnippet = useCallback(
+    (snippet: Snippet): boolean => {
+      const names = templateNames(snippet.command);
+      if (names.length === 0) {
+        return sendSnippet(snippet);
+      }
+      // Ask for the parameters only when the answer has somewhere to go: the
+      // prompt used to open on a file tab or a dead session, take every value,
+      // and only then say the command could not be sent.
+      if (!activeShell()) {
+        useStore.getState().setStatus(t("snippets.needsShell"));
+        return false;
+      }
+      setArgsFor({ snippet, names });
+      return true;
+    },
+    [t],
+  );
 
   const saveLastCommandAsSnippet = useCallback(() => {
     const state = useStore.getState();
@@ -53,6 +80,12 @@ export function useSnippetRunner(): SnippetRunner {
     const command = controller?.lastCommandText() ?? "";
     if (!command.trim()) {
       state.setStatus(t("snippets.noCommandToSave"));
+      return;
+    }
+    // The prompt would accept a name and then drop the command on the floor at
+    // the cap; say so before asking for one.
+    if (state.snippets.length >= MAX_SNIPPETS) {
+      state.setStatus(t("snippets.limitReached", { max: String(MAX_SNIPPETS) }));
       return;
     }
     setNameFor(command);
@@ -99,12 +132,22 @@ export function useSnippetRunner(): SnippetRunner {
           title={t("snippets.saveTitle")}
           location=""
           label={t("snippets.nameLabel")}
+          placeholder={t("snippets.namePlaceholder")}
           hint={t("snippets.saveHint", { command: nameFor })}
           submitLabel={t("snippets.saveButton")}
           onSubmit={async (name) => {
-            useStore.getState().saveSnippet(name, nameFor);
+            const state = useStore.getState();
+            // The name prompt is where a clash has to be reported, not the
+            // status bar behind it: saving under an existing name replaces that
+            // command, and at the cap nothing lands at all.
+            const problem = snippetAddProblem(state.snippets, name, nameFor);
+            if (problem === "nameTaken") throw new Error(t("snippets.nameTaken"));
+            if (problem === "limit") {
+              throw new Error(t("snippets.limitReached", { max: String(MAX_SNIPPETS) }));
+            }
+            state.saveSnippet(name, nameFor);
             setNameFor(null);
-            useStore.getState().setStatus(t("snippets.saved", { name }));
+            state.setStatus(t("snippets.saved", { name }));
           }}
           onCancel={() => setNameFor(null)}
         />

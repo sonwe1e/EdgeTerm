@@ -1,7 +1,13 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { errorText } from "../errorInfo";
 
-import { openSession } from "../actions";
+import { disconnectSession, openSession } from "../actions";
 import * as api from "../api";
 import { forwardRoute } from "../forwardRoute";
 import {
@@ -276,6 +282,18 @@ export function SessionDialog({
       : newSessionProfile(initialGroup),
   );
   const [ports, setPorts] = useState<SerialPortDesc[]>([]);
+  // The port box keeps exactly what was typed. Deriving the input from the
+  // profile (`Number(value) || 22`) meant emptying `22` to type `8022` snapped
+  // straight back to the default and produced `228022`; an empty draft is a
+  // real state here, and an empty draft means "the default port".
+  const [portText, setPortText] = useState(() =>
+    profile.port == null ? "" : String(profile.port),
+  );
+  // The connection attempt can be abandoned mid-handshake, and the reader can
+  // try again before its promise settles. A sequence number says which attempt
+  // is still the one whose answer matters; an older one's failure and its
+  // `finally` must not touch the form the newer one is using.
+  const connectSeq = useRef(0);
   // The add-form row of the port-forward section below; kept across edits so
   // several forwards with one target can be added in a row.
   const [forwardDraft, setForwardDraft] = useState<api.PortForwardSpec>(FORWARD_DEFAULTS);
@@ -340,10 +358,36 @@ export function SessionDialog({
   };
   const patch = (fields: Partial<SessionProfile>) => {
     setProfile((prev) => ({ ...prev, ...fields }));
+    // A port change made anywhere but the port box (the protocol switch) has
+    // to move the box with it, or the field contradicts the profile.
+    if ("port" in fields) setPortText(fields.port == null ? "" : String(fields.port));
     // The message described the attempt as it was; editing the form makes it
     // stale, and a stale error pinned above the buttons contradicts the values
     // the user is now looking at.
     setError(null);
+  };
+
+  /**
+   * The port box's own handler: the text is kept verbatim, and only a whole
+   * number becomes the profile's port. An empty box means the default port
+   * (the backend's own rule), so it stays empty until the reader types again.
+   */
+  const changePort = (text: string) => {
+    setPortText(text);
+    const value = Number(text);
+    const port = text.trim() !== "" && Number.isInteger(value) ? value : null;
+    setProfile((prev) => ({ ...prev, port }));
+    setError(null);
+  };
+
+  /**
+   * A draft that is not a whole number of digits. `changePort` stores `null`
+   * for those, which the backend reads as "the default port" — so Connect used
+   * to dial the default while the field still showed `22.5` or `2e3`.
+   */
+  const portDraftInvalid = (): boolean => {
+    const text = portText.trim();
+    return text !== "" && !/^\d+$/.test(text);
   };
 
   const defaultName = () => {
@@ -357,6 +401,13 @@ export function SessionDialog({
 
   const normalized = (): SessionProfile => ({
     ...profile,
+    // Pasting an address usually brings a trailing blank with it, and an
+    // untrimmed host is an invisible DNS failure ("unknown host 'example.com '").
+    host: profile.kind === "serial" ? profile.host : profile.host?.trim() || null,
+    username: profile.kind === "serial" ? profile.username : profile.username?.trim() || null,
+    // An empty port box means the default port, which the backend spells as
+    // "no port"; the draft is the only place that distinction lives.
+    ...(profile.kind === "serial" ? {} : { port: profile.port ?? null }),
     // Telnet has no authentication method of its own: a username and
     // password are typed at the server's prompts (issue #89), and the SSH
     // form's key settings are not kept. The store drops a password saved
@@ -806,6 +857,53 @@ export function SessionDialog({
       </div>
     ) : null;
 
+  /** Editing a session that may already hold a secret the backend never sends back. */
+  const editingSaved = Boolean(initial?.id);
+
+  /**
+   * What an empty secret box means. A new session's blank box means "ask me
+   * when connecting" (issue #88); an edited one's means "leave whatever is
+   * stored alone" — the backend reads `None` as keep. Neither the dialog nor
+   * the profile listing says whether anything is stored (saved secrets never
+   * reach the webview), so the wording must not claim one is.
+   */
+  const secretPlaceholder = (): string =>
+    editingSaved ? t("session.secretKept") : t("session.askOnConnect");
+
+  /**
+   * A way out of a stored secret: the backend reads an empty string as "clear
+   * this", but only a change event can send one, and a blank box cannot be
+   * emptied again. Shown for an edited session only, and phrased as an action
+   * plus "if any" because the dialog cannot tell whether one is stored.
+   */
+  const secretClearButton = (value: string | null | undefined, clear: () => void) => {
+    if (!editingSaved || value === "") return null;
+    return (
+      <button type="button" className="btn" onClick={clear}>
+        {t("session.clearSecret")}
+      </button>
+    );
+  };
+
+  /** Confirms that the clear is queued, because the blank box looks unchanged. */
+  const secretClearNote = (value: string | null | undefined) =>
+    editingSaved && value === "" ? (
+      <small className="session-field-hint">{t("session.secretWillClear")}</small>
+    ) : null;
+
+  const browsePrivateKey = async () => {
+    try {
+      const picked = await openDialog({
+        multiple: false,
+        title: t("session.chooseKey"),
+        defaultPath: profile.privateKeyPath?.trim() || undefined,
+      });
+      if (typeof picked === "string") patch({ privateKeyPath: picked });
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
   // The authentication block shared by SSH and SFTP: they ride the same
   // transport, so both offer password, public-key, and ssh-agent auth with the
   // exact same inputs.
@@ -825,44 +923,80 @@ export function SessionDialog({
 
       {profile.auth === "password" && (
         <>
-          <label className="session-field is-wide">
-            <span className="session-field-label">{t("session.password")}</span>
-            <input
-              {...RAW_TEXT_INPUT}
-              type="password"
-              value={profile.password ?? ""}
-              // Left empty, the password is asked for at each connection
-              // (issue #88). Only a new session can say so: a saved password
-              // never reaches this dialog, so an existing one's empty field
-              // may hold one.
-              placeholder={initial?.id ? undefined : t("session.askOnConnect")}
-              onChange={(event) => patch({ password: event.target.value })}
-            />
-          </label>
+          <div className="session-field is-wide">
+            <label className="session-field-label" htmlFor="session-password">
+              {t("session.password")}
+            </label>
+            <div className="serial-port-row">
+              <input
+                {...RAW_TEXT_INPUT}
+                id="session-password"
+                type="password"
+                value={profile.password ?? ""}
+                // Left empty, the password is asked for at each connection
+                // (issue #88). Only a new session can say so: a saved password
+                // never reaches this dialog, so an existing one's empty field
+                // may hold one.
+                placeholder={secretPlaceholder()}
+                onChange={(event) => patch({ password: event.target.value })}
+              />
+              {secretClearButton(profile.password, () => patch({ password: "" }))}
+            </div>
+            {secretClearNote(profile.password)}
+          </div>
           {renderSecretsHint()}
         </>
       )}
 
       {profile.auth === "publicKey" && (
         <>
-          <label className="session-field is-wide">
-            <span className="session-field-label">{t("session.privateKey")}</span>
-            <input
-              {...RAW_TEXT_INPUT}
-              value={profile.privateKeyPath ?? ""}
-              placeholder="~/.ssh/id_ed25519"
-              onChange={(event) => patch({ privateKeyPath: event.target.value })}
-            />
-          </label>
-          <label className="session-field is-wide">
-            <span className="session-field-label">{t("session.passphrase")}</span>
-            <input
-              {...RAW_TEXT_INPUT}
-              type="password"
-              value={profile.passphrase ?? ""}
-              onChange={(event) => patch({ passphrase: event.target.value })}
-            />
-          </label>
+          <div className="session-field is-wide">
+            <label className="session-field-label" htmlFor="session-private-key">
+              {t("session.privateKey")}
+            </label>
+            <div className="serial-port-row">
+              <input
+                {...RAW_TEXT_INPUT}
+                id="session-private-key"
+                data-field="privateKey"
+                ref={(element) => {
+                  fieldRefs.current.privateKey = element;
+                }}
+                value={profile.privateKeyPath ?? ""}
+                placeholder="~/.ssh/id_ed25519"
+                onChange={(event) => patch({ privateKeyPath: event.target.value })}
+              />
+              <button
+                type="button"
+                className="btn serial-refresh"
+                onClick={() => void browsePrivateKey()}
+                title={t("session.chooseKey")}
+                aria-label={t("session.chooseKey")}
+              >
+                <Icon name="folder-opened" />
+              </button>
+            </div>
+          </div>
+          <div className="session-field is-wide">
+            <label className="session-field-label" htmlFor="session-passphrase">
+              {t("session.passphrase")}
+            </label>
+            <div className="serial-port-row">
+              <input
+                {...RAW_TEXT_INPUT}
+                id="session-passphrase"
+                type="password"
+                value={profile.passphrase ?? ""}
+                // An encrypted key asks for its passphrase during the
+                // handshake when this is left empty; that prompt is the
+                // authentication dialog, not this form.
+                placeholder={secretPlaceholder()}
+                onChange={(event) => patch({ passphrase: event.target.value })}
+              />
+              {secretClearButton(profile.passphrase, () => patch({ passphrase: "" }))}
+            </div>
+            {secretClearNote(profile.passphrase)}
+          </div>
           {renderSecretsHint()}
         </>
       )}
@@ -875,6 +1009,14 @@ export function SessionDialog({
   // silently.
   const prepare = (): ReturnType<typeof normalized> | null => {
     setConnectionError(false);
+    // The port draft is checked first: the profile only carries a whole port,
+    // so an unparseable draft would otherwise pass every other rule and dial
+    // the default port with the typed text still on screen.
+    if (portDraftInvalid()) {
+      setError(t("session.portError"));
+      focusField("port");
+      return null;
+    }
     const candidate = normalized();
     const validationError = validateProfile(candidate);
     if (validationError) {
@@ -914,6 +1056,12 @@ export function SessionDialog({
     const candidate = prepare();
     if (!candidate) return;
 
+    const seq = ++connectSeq.current;
+    const superseded = () => seq !== connectSeq.current;
+    // The tab id is minted before the save round trip, not after it: the footer
+    // offers "Cancel connection" from the first moment of the attempt, and a
+    // press during the profile save needs an id to retire.
+    attemptTabId.current ??= crypto.randomUUID();
     setBusyAction("connect");
     setBusy(true);
     setError(null);
@@ -932,7 +1080,9 @@ export function SessionDialog({
         : candidate;
       commitStartup(saved);
       setProfile((current) => ({ ...current, id: saved.id }));
-      attemptTabId.current ??= crypto.randomUUID();
+      // A cancel pressed while the profile was being saved retired this
+      // attempt already; opening the session now would race that cancel.
+      if (superseded()) return;
       const id = await openSession(
         {
           ...saved,
@@ -942,6 +1092,10 @@ export function SessionDialog({
         undefined,
         attemptTabId.current,
       );
+      // The reader abandoned this attempt from the Cancel button while the
+      // handshake ran (or started another one): its failure is their own
+      // decision, not news.
+      if (superseded()) return;
       if (id) {
         onSaved?.(saved);
         onClose();
@@ -950,11 +1104,74 @@ export function SessionDialog({
         setError(useStore.getState().error ?? t("session.connectionFailed"));
       }
     } catch (e) {
-      setError(errorText(e));
+      if (!superseded()) setError(errorText(e));
     } finally {
-      setBusy(false);
-      setBusyAction(null);
+      if (!superseded()) {
+        setBusy(false);
+        setBusyAction(null);
+      }
     }
+  };
+
+  /**
+   * Abandons the attempt this dialog started. The tab is created just before
+   * the backend is asked to connect, so `disconnectSession` is the existing way
+   * to retire the attempt: it invalidates the reply, closes whatever the
+   * backend opened, and parks the tab on its documented "connection cancelled"
+   * state. Pressed while the profile is still being saved there is no tab yet
+   * and nothing to close — the tab id minted up front is simply never opened.
+   * The dialog stays open so the form can be corrected and tried again.
+   */
+  const cancelConnect = () => {
+    // Retires this attempt's reply and its `finally` as well: a retry started
+    // right after this press owns the form now.
+    connectSeq.current += 1;
+    const id = attemptTabId.current;
+    if (id) void disconnectSession(id);
+    setBusy(false);
+    setBusyAction(null);
+  };
+
+  /**
+   * Escape while connecting abandons the attempt and leaves the form up; the
+   * dismissed-header × instead stays inert, because closing it hid the form
+   * while the attempt kept running (see the footer, which is the way out).
+   */
+  const requestClose = () => {
+    if (busyAction === "connect") {
+      cancelConnect();
+      return;
+    }
+    if (busy) return;
+    onClose();
+  };
+
+  /** What the dialog's primary button does; Enter in the form does the same. */
+  const primaryAction = () => {
+    if (!sshOnly && !saveSessionId) void connect();
+    else void save();
+  };
+
+  /**
+   * Enter submits the form. There is no `<form>` around the body (the
+   * port-forward row has its own), so the fields had no Enter at all and a
+   * connect meant Tab to the footer or a mouse trip.
+   */
+  const onBodyKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    // A field that already answered this key wins: the baud ComboBox takes
+    // Enter to pick its highlighted suggestion and only calls preventDefault,
+    // so without this the same Enter also pressed Connect.
+    if (event.defaultPrevented || event.nativeEvent.defaultPrevented) return;
+    if (event.key !== "Enter" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    if (event.nativeEvent.isComposing || busy) return;
+    const target = event.target as HTMLElement;
+    // A button activates itself, a select opens, a summary toggles, and the
+    // forward row has its own form: Enter already means something there.
+    if (target.closest("button, select, textarea, summary, form, a")) return;
+    event.preventDefault();
+    primaryAction();
   };
 
   const selectedPort = ports.find((port) => port.portName === profile.portName);
@@ -963,9 +1180,7 @@ export function SessionDialog({
   return (
     <ModalDialog
       open
-      onClose={() => {
-        if (!busy) onClose();
-      }}
+      onClose={requestClose}
       dismissable={false}
       draggable
       contentClassName="session-dialog"
@@ -1006,9 +1221,9 @@ export function SessionDialog({
           <button
             className="panel-action"
             type="button"
-            // The dialog's own onClose guards this, but the header calls the
-            // prop directly: closing mid-connect hid the form while the attempt
-            // kept running, so a tab could still appear afterwards.
+            // Closing mid-connect hid the form while the attempt kept running,
+            // so a tab could still appear afterwards; the footer's own button is
+            // the cancel path, and this one stays inert until the attempt ends.
             onClick={() => {
               if (!busy) onClose();
             }}
@@ -1019,7 +1234,7 @@ export function SessionDialog({
         </>
       }
     >
-      <div className="dialog-body session-dialog-body">
+      <div className="dialog-body session-dialog-body" onKeyDown={onBodyKeyDown}>
         <section className="session-section">
           <div className="session-section-heading">
             <Icon name="tag" />
@@ -1136,12 +1351,9 @@ export function SessionDialog({
                   ref={(element) => {
                     fieldRefs.current.port = element;
                   }}
-                  value={profile.port ?? (profile.kind === "ssh" ? 22 : 23)}
-                  onChange={(event) =>
-                    patch({
-                      port: Number(event.target.value) || (profile.kind === "ssh" ? 22 : 23),
-                    })
-                  }
+                  value={portText}
+                  placeholder={String(defaultPort(profile.kind) ?? "")}
+                  onChange={(event) => changePort(event.target.value)}
                 />
               </label>
 
@@ -1170,18 +1382,25 @@ export function SessionDialog({
                       onChange={(event) => patch({ username: event.target.value })}
                     />
                   </label>
-                  <label className="session-field">
-                    <span className="session-field-label">{t("session.password")}</span>
-                    <input
-                      {...RAW_TEXT_INPUT}
-                      type="password"
-                      value={profile.password ?? ""}
-                      // As for SSH, a saved password never reaches this
-                      // dialog, so only a new session can say "optional".
-                      placeholder={initial?.id ? undefined : t("session.optional")}
-                      onChange={(event) => patch({ password: event.target.value })}
-                    />
-                  </label>
+                  <div className="session-field">
+                    <label className="session-field-label" htmlFor="session-telnet-password">
+                      {t("session.password")}
+                    </label>
+                    <div className="serial-port-row">
+                      <input
+                        {...RAW_TEXT_INPUT}
+                        id="session-telnet-password"
+                        type="password"
+                        value={profile.password ?? ""}
+                        // As for SSH, a saved password never reaches this
+                        // dialog, so only a new session can say "optional".
+                        placeholder={editingSaved ? t("session.secretKept") : t("session.optional")}
+                        onChange={(event) => patch({ password: event.target.value })}
+                      />
+                      {secretClearButton(profile.password, () => patch({ password: "" }))}
+                    </div>
+                    {secretClearNote(profile.password)}
+                  </div>
                   {renderSecretsHint()}
                   <div className="session-note is-wide">
                     <Icon name="info" />
@@ -1262,12 +1481,9 @@ export function SessionDialog({
                   ref={(element) => {
                     fieldRefs.current.port = element;
                   }}
-                  value={profile.port ?? (profile.kind === "sftp" ? 22 : 21)}
-                  onChange={(event) =>
-                    patch({
-                      port: Number(event.target.value) || (profile.kind === "sftp" ? 22 : 21),
-                    })
-                  }
+                  value={portText}
+                  placeholder={String(defaultPort(profile.kind) ?? "")}
+                  onChange={(event) => changePort(event.target.value)}
                 />
               </label>
 
@@ -1288,16 +1504,28 @@ export function SessionDialog({
                 </>
               ) : (
                 <>
-                  <label className="session-field">
-                    <span className="session-field-label">{t("session.password")}</span>
-                    <input
-                      {...RAW_TEXT_INPUT}
-                      type="password"
-                      value={profile.password ?? ""}
-                      placeholder={t("session.optionalAnonFtp")}
-                      onChange={(event) => patch({ password: event.target.value })}
-                    />
-                  </label>
+                  <div className="session-field">
+                    <label className="session-field-label" htmlFor="session-ftp-password">
+                      {t("session.password")}
+                    </label>
+                    <div className="serial-port-row">
+                      <input
+                        {...RAW_TEXT_INPUT}
+                        id="session-ftp-password"
+                        type="password"
+                        value={profile.password ?? ""}
+                        // "Optional for anonymous FTP" is only true of a profile
+                        // with nothing saved; an edited one may hold a password
+                        // the backend will not send back.
+                        placeholder={
+                          editingSaved ? t("session.secretKept") : t("session.optionalAnonFtp")
+                        }
+                        onChange={(event) => patch({ password: event.target.value })}
+                      />
+                      {secretClearButton(profile.password, () => patch({ password: "" }))}
+                    </div>
+                    {secretClearNote(profile.password)}
+                  </div>
                   {renderSecretsHint()}
 
                   <div className="session-note is-warning is-wide">
@@ -1391,6 +1619,9 @@ export function SessionDialog({
                     value={profile.portName ?? ""}
                     data-field="serialPort"
                     aria-label={t("session.port")}
+                    ref={(element) => {
+                      fieldRefs.current.serialPort = element;
+                    }}
                     onChange={(event) => patch({ portName: event.target.value })}
                   >
                     <option value="">{t("session.selectPort")}</option>
@@ -1661,8 +1892,18 @@ export function SessionDialog({
       )}
 
       <div className="dialog-footer">
-        <button type="button" className="btn" onClick={onClose} disabled={busy}>
-          {t(profile.id && !initial?.id ? "common.close" : "common.cancel")}
+        {/* While the handshake runs this button is the documented way out:
+            it cancels the attempt instead of being disabled, which is what
+            "cannot cancel a connect in progress" used to mean. */}
+        <button
+          type="button"
+          className="btn"
+          onClick={busyAction === "connect" ? cancelConnect : onClose}
+          disabled={busy && busyAction !== "connect"}
+        >
+          {busyAction === "connect"
+            ? t("session.cancelConnect")
+            : t(profile.id && !initial?.id ? "common.close" : "common.cancel")}
         </button>
         <button
           type="button"

@@ -3,10 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import { readClipboardText, writeClipboardText } from "../api";
 import { opensFilter } from "../filterKey";
 import type { MessageKey } from "../i18n";
+import { ask } from "../nativeDialog";
 
 import type { Snippet } from "../snippets";
-import { MAX_COMMAND_LENGTH, MAX_NAME_LENGTH, copyName } from "../snippets";
+import { MAX_COMMAND_LENGTH, MAX_NAME_LENGTH, MAX_SNIPPETS, copyName } from "../snippets";
 import { exportSnippets, importSnippets } from "../snippetTransfer";
+import { snippetAddProblem } from "../storeSnippetActions";
 import { useStore } from "../store";
 import { useT } from "../useT";
 import { ModalDialog } from "./ModalDialog";
@@ -22,8 +24,12 @@ export function SnippetsDialog({
   onRun,
 }: {
   onClose: () => void;
-  /** Runs a snippet: straight to the shell, or through its parameter prompt. */
-  onRun: (snippet: Snippet) => void;
+  /**
+   * Runs a snippet: straight to the shell, or through its parameter prompt.
+   * False means there was no shell to write to, so the dialog says so itself —
+   * the status bar sits behind this dialog and its message was never seen.
+   */
+  onRun: (snippet: Snippet) => boolean;
 }) {
   const t = useT();
   const snippets = useStore((s) => s.snippets);
@@ -37,6 +43,8 @@ export function SnippetsDialog({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const filterRef = useRef<HTMLInputElement>(null);
 
   const needle = filter.trim().toLowerCase();
   const visible = needle
@@ -52,6 +60,13 @@ export function SnippetsDialog({
     // copyName only ever answers a free name, so this cannot overwrite: a
     // duplicate that replaced its source would be the worst kind of surprise.
     const copy = copyName(snippet.name, snippets);
+    // At the cap the copy itself cannot land; saying "duplicated" anyway was
+    // the lie this dialog used to tell on every button.
+    if (snippetAddProblem(snippets, copy, snippet.command) === "limit") {
+      setNotice(null);
+      setError(t("snippets.limitReached", { max: String(MAX_SNIPPETS) }));
+      return;
+    }
     saveSnippet(copy, snippet.command);
     setError(null);
     setNotice(t("snippets.duplicated", { name: copy }));
@@ -83,9 +98,61 @@ export function SnippetsDialog({
         return;
       }
     } else {
+      // Adding under a name in use replaced that command without a word, and
+      // adding at the cap answered nothing at all while saying "saved".
+      const problem = snippetAddProblem(snippets, name, command);
+      if (problem === "nameTaken") {
+        setError(t("snippets.nameTaken"));
+        return;
+      }
+      if (problem === "limit") {
+        setError(t("snippets.limitReached", { max: String(MAX_SNIPPETS) }));
+        return;
+      }
       saveSnippet(name, command);
     }
+    setNotice(null);
     resetForm();
+  };
+
+  /**
+   * Deletes a row and leaves the keyboard on the row that took its place: the
+   * button that was pressed disappears with the row, and focus used to be
+   * dropped to the body, so the next Tab restarted at the top of the window.
+   */
+  const deleteRow = (snippet: Snippet, position: number) => {
+    // Resolved before the delete, because the list is re-rendered without it.
+    const neighbour = visible[position + 1] ?? visible[position - 1];
+    deleteSnippet(snippet.id);
+    if (editingId === snippet.id) resetForm();
+    requestAnimationFrame(() => {
+      const target = neighbour
+        ? document.querySelector<HTMLElement>(`[data-snippet-id="${neighbour.id}"]`)
+        : nameRef.current;
+      target?.focus();
+    });
+  };
+
+  /**
+   * Backspace is the slip, not the decision: it is how the keyboard walks back
+   * through a list, and it used to erase a saved command for good with no
+   * question. Delete and the trash button stay immediate — they say what they
+   * do — so this only asks for the ambiguous key.
+   */
+  const confirmDeleteRow = async (snippet: Snippet) => {
+    const confirmed = await ask(t("snippets.deleteConfirm", { name: snippet.name }), {
+      title: t("snippets.deleteConfirmTitle"),
+      kind: "warning",
+      okLabel: t("snippets.delete", { name: snippet.name }),
+      cancelLabel: t("common.cancel"),
+    });
+    if (!confirmed) return;
+    // The list can change while the system dialog is up.
+    const current = useStore.getState().snippets;
+    const at = current.findIndex((item) => item.id === snippet.id);
+    if (at < 0) return;
+    const visibleAt = visible.findIndex((item) => item.id === snippet.id);
+    deleteRow(snippet, visibleAt >= 0 ? visibleAt : at);
   };
 
   // The clipboard is the transport: no file dialog, no path to remember.
@@ -121,9 +188,6 @@ export function SnippetsDialog({
         : t("snippets.imported", { count: String(landed) }),
     );
   };
-
-  const nameRef = useRef<HTMLInputElement>(null);
-  const filterRef = useRef<HTMLInputElement>(null);
 
   const edit = (snippet: Snippet) => {
     setEditingId(snippet.id);
@@ -199,10 +263,20 @@ export function SnippetsDialog({
                   className="snippets-send"
                   title={snippet.command}
                   data-snippet-id={snippet.id}
-                  // F2 loads the row into the form and Delete removes it; the
-                  // arrows between rows come with the list, so they stay out.
+                  // F2 loads the row into the form, Delete removes it and the
+                  // arrows between rows come with the list. Backspace also
+                  // removes one, but only after asking.
                   aria-keyshortcuts="F2 Delete"
-                  onClick={() => onRun(snippet)}
+                  onClick={() => {
+                    if (onRun(snippet)) {
+                      setError(null);
+                      return;
+                    }
+                    // A file browser or a dead session has nowhere to run it;
+                    // the bar's message is hidden behind this dialog.
+                    setNotice(null);
+                    setError(t("snippets.needsShell"));
+                  }}
                   onKeyDown={(event) => {
                     // A list that can only be walked with Tab is a list the
                     // keyboard cannot use for long; arrows move between rows and
@@ -235,11 +309,9 @@ export function SnippetsDialog({
                       return;
                     }
                     if (event.key === "Delete" || event.key === "Backspace") {
-                      // Backspace stays in the name/command fields; a row is a
-                      // place where it can only mean "remove this one".
                       event.preventDefault();
-                      deleteSnippet(snippet.id);
-                      if (editingId === snippet.id) resetForm();
+                      if (event.key === "Delete") deleteRow(snippet, index);
+                      else void confirmDeleteRow(snippet);
                     }
                   }}
                 >
@@ -269,10 +341,7 @@ export function SnippetsDialog({
                   className="snippets-delete"
                   aria-label={t("snippets.delete", { name: snippet.name })}
                   title={t("snippets.delete", { name: snippet.name })}
-                  onClick={() => {
-                    deleteSnippet(snippet.id);
-                    if (editingId === snippet.id) resetForm();
-                  }}
+                  onClick={() => deleteRow(snippet, index)}
                 >
                   <Icon name="trash" />
                 </button>
@@ -332,13 +401,16 @@ export function SnippetsDialog({
         {error && <div className="dialog-error">{error}</div>}
       </div>
       {/* A visible exit for readers who do not know Escape; the backdrop
-          press deliberately does not discard a half-typed command. */}
+          press deliberately does not discard a half-typed command. While an
+          edit is open this button steps out of the edit instead of closing the
+          manager, so it has to say so — it used to read "Close" and cancel the
+          edit. */}
       <div className="dialog-footer">
         <span className="confirm-dialog-keys">
-          <kbd>Esc</kbd> {t("common.close")}
+          <kbd>Esc</kbd> {editingId ? t("snippets.cancelEdit") : t("common.close")}
         </span>
         <button type="button" className="btn is-primary" onClick={requestClose}>
-          {t("common.close")}
+          {editingId ? t("snippets.cancelEdit") : t("common.close")}
         </button>
       </div>
     </ModalDialog>

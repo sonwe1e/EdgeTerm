@@ -20,6 +20,7 @@ import {
   reconnectSession,
   shouldApplySessionState,
 } from "./actions";
+import { translate } from "./i18n";
 import { useStore, type Tab } from "./store";
 import { disposeController, getController } from "./terminalRegistry";
 import type { OpenSessionOutcome, SessionProfile } from "./types";
@@ -476,6 +477,37 @@ describe("connection attempt ownership", () => {
     expect(api.openSession).toHaveBeenCalledTimes(1);
     expect(useStore.getState().tabs.find((tab) => tab.info.id === id)?.state).toBe("closed");
     expect(shouldApplySessionState(id)).toBe(false);
+  });
+
+  it("reads a backend-cancelled handshake as a cancel, not a connection failure", async () => {
+    const id = "backend-cancelled-handshake";
+    await ended(id);
+    useStore.getState().addAuthPrompt({
+      id: "cancelled-question",
+      sessionId: id,
+      address: "fixture:22",
+      username: "alice",
+      name: "",
+      instructions: "",
+      prompts: [{ prompt: "Password:", echo: false }],
+    });
+    // What `open_session` now answers when the attempt was abandoned by the
+    // cancel path, a close, or a newer attempt that claimed the same id.
+    vi.mocked(api.openSession).mockRejectedValueOnce({
+      code: "cancelled",
+      message: "the connection attempt was cancelled",
+    });
+
+    await reconnectSession(id);
+
+    const state = useStore.getState();
+    expect(state.tabs.find((tab) => tab.info.id === id)?.state).toBe("closed");
+    // No failure treatment: no error banner, and the bar says what happened.
+    expect(state.error).toBeNull();
+    expect(state.status).toBe(translate(state.language, "status.connectionCancelled"));
+    // The question the abandoned attempt had put on screen goes with it.
+    expect(api.answerAuthPrompt).toHaveBeenCalledWith("cancelled-question", null);
+    expect(state.authPrompts).toEqual([]);
   });
 });
 

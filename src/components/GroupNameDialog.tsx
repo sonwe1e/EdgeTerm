@@ -13,6 +13,12 @@ interface Props {
   label?: string;
   /** Overrides the "in {location}" hint when the caller has a better one. */
   hint?: string;
+  /**
+   * Placeholder for the field. Defaults to the caller's `label`, then to the
+   * group wording: the dialog is also the naming prompt for saved commands and
+   * remote folders, which must not ask for a "Group name".
+   */
+  placeholder?: string;
   submitLabel: string;
   /** Rejections are shown inline and keep the dialog open. */
   onSubmit: (name: string) => Promise<void>;
@@ -26,6 +32,7 @@ export function GroupNameDialog({
   initialName = "",
   label,
   hint,
+  placeholder,
   submitLabel,
   onSubmit,
   onCancel,
@@ -45,7 +52,9 @@ export function GroupNameDialog({
   const submit = async () => {
     const trimmed = name.trim();
     if (!trimmed) {
-      setError(t("groupName.error"));
+      // A group prompt has "group name" wording; every other surface names its
+      // own field, so the complaint has to follow that field.
+      setError(label ? t("groupName.required", { label }) : t("groupName.error"));
       inputRef.current?.focus();
       return;
     }
@@ -59,12 +68,21 @@ export function GroupNameDialog({
     }
   };
 
+  /**
+   * A cancel while the name is being sent would leave the work running with
+   * nothing on screen to report it, so every exit is closed until it answers.
+   */
+  const requestClose = () => {
+    if (busy) return;
+    onCancel();
+  };
+
   return (
     <ModalDialog
       open
       labelledBy="group-name-title"
       contentClassName="confirm-dialog"
-      onClose={onCancel}
+      onClose={requestClose}
       dismissable={false}
     >
       <form
@@ -86,7 +104,7 @@ export function GroupNameDialog({
               autoCorrect="off"
               spellCheck={false}
               value={name}
-              placeholder={t("groupName.placeholder")}
+              placeholder={placeholder ?? label ?? t("groupName.placeholder")}
               onChange={(event) => setName(event.target.value)}
             />
           </label>
@@ -97,7 +115,7 @@ export function GroupNameDialog({
           <span className="confirm-dialog-keys">
             <kbd>Enter</kbd> {submitLabel.toLowerCase()} · <kbd>Esc</kbd> {t("keys.cancel")}
           </span>
-          <button type="button" className="btn" onClick={onCancel}>
+          <button type="button" className="btn" onClick={requestClose} disabled={busy}>
             {t("common.cancel")}
           </button>
           <button type="submit" className="btn is-primary" disabled={busy}>

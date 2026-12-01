@@ -1,6 +1,6 @@
 import { LOCALE_NAME } from "./encodings";
 import { t } from "./i18n";
-import type { SessionProfile } from "./types";
+import { isSshTransport, type SessionProfile } from "./types";
 
 /**
  * What must be true before a session can be saved or dialled. Kept apart from
@@ -10,9 +10,18 @@ import type { SessionProfile } from "./types";
  * A remote transport without a host used to pass: Connect then saved a
  * profile named after the empty host and opened a tab that failed, leaving a
  * dead entry in the tree. Ports outside 1–65535 are rejected for the same
- * reason — the backend would refuse them after the same round trip.
+ * reason — the backend would refuse them after the same round trip. The last
+ * two are the same kind of round trip: a serial session with no device has
+ * nothing to open, and public-key authentication without a key path is refused
+ * by the backend (`authentication.rs` needs the path to load the key).
  */
-export type InvalidSessionField = "locale" | "baudRate" | "host" | "port";
+export type InvalidSessionField =
+  | "locale"
+  | "baudRate"
+  | "host"
+  | "port"
+  | "serialPort"
+  | "privateKey";
 
 /**
  * The first field that blocks Save/Connect. The dialog uses the field name to
@@ -28,6 +37,7 @@ export function invalidField(profile: SessionProfile): InvalidSessionField | nul
     if (baudRate == null || !Number.isInteger(baudRate) || baudRate <= 0 || baudRate > 0xffffffff) {
       return "baudRate";
     }
+    if (!profile.portName?.trim()) return "serialPort";
     return null;
   }
   if (profile.kind === "local") return null;
@@ -36,6 +46,9 @@ export function invalidField(profile: SessionProfile): InvalidSessionField | nul
   const port = profile.port;
   if (port != null && (!Number.isInteger(port) || port < 1 || port > 65535)) {
     return "port";
+  }
+  if (profile.auth === "publicKey" && isSshTransport(profile.kind)) {
+    if (!profile.privateKeyPath?.trim()) return "privateKey";
   }
   return null;
 }
@@ -50,6 +63,10 @@ export function validateProfile(profile: SessionProfile): string | null {
       return t("session.hostRequired");
     case "port":
       return t("session.portError");
+    case "serialPort":
+      return t("session.serialPortRequired");
+    case "privateKey":
+      return t("session.privateKeyRequired");
     default:
       return null;
   }

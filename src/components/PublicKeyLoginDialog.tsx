@@ -26,6 +26,41 @@ type Outcome = { kind: "failed"; message: string } | { kind: "ran"; setup: api.K
 
 type Preview = { kind: "ok"; summary: api.KeySummary } | { kind: "error"; message: string };
 
+/** The generate row's path field, so its Enter can be told apart from others. */
+const GENERATE_PATH_ID = "key-setup-generate-path";
+
+/**
+ * A typed path with `~` resolved to the home directory the backend reported.
+ * `~/.ssh/id_ed25519` is what every SSH guide writes and what this dialog's own
+ * placeholder shows, so it has to reach the backend as a real path — the key
+ * commands take a path, not a shell expression.
+ */
+async function resolvePath(raw: string): Promise<string> {
+  const path = raw.trim();
+  if (!path.startsWith("~")) return path;
+  const home = await api.localHome().catch(() => "");
+  if (!home) return path;
+  const rest = path.slice(1);
+  if (rest === "" || rest === "/" || rest === "\\") return home;
+  return home + (rest.startsWith("/") || rest.startsWith("\\") ? rest : `/${rest}`);
+}
+
+/** The folder a file path lives in, in either separator's spelling. */
+function parentDirectory(path: string): string {
+  const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return cut > 0 ? path.slice(0, cut) : "";
+}
+
+/** Whether the folder is missing, so a write there will fail. */
+async function directoryMissing(path: string): Promise<boolean> {
+  try {
+    await api.localList(path);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * What the last run means, in the user's words. The install and the check
  * are reported apart on purpose: a key that reached the server but was not
@@ -66,23 +101,31 @@ export function PublicKeyLoginDialog({ profile, sessionId, onConfigured, onClose
   /** The generate-a-key row, once the user opened it: the path to write. */
   const [generating, setGenerating] = useState<{ path: string } | null>(null);
   const [generateBusy, setGenerateBusy] = useState(false);
+  /** A folder the last generation could not write into, with a way to create it. */
+  const [missingParent, setMissingParent] = useState<string | null>(null);
 
   const target = `${profile.username ?? ""}@${profile.host ?? ""}:${profile.port ?? 22}`;
 
-  const inspect = async (path: string, pass: string) => {
+  const inspect = async (rawPath: string, pass: string) => {
     const serial = ++previewSerial.current;
-    if (!path) {
+    if (!rawPath.trim()) {
       setPreview(null);
       return;
     }
     try {
-      const summary = await api.inspectPrivateKey(path, pass || undefined);
+      const summary = await api.inspectPrivateKey(await resolvePath(rawPath), pass || undefined);
       if (serial === previewSerial.current) setPreview({ kind: "ok", summary });
     } catch (error) {
       if (serial === previewSerial.current) {
         setPreview({ kind: "error", message: errorText(error) });
       }
     }
+  };
+
+  /** A blur must not start a read that the button just started writing. */
+  const inspectOnBlur = () => {
+    if (busy || generateBusy) return;
+    void inspect(keyPath, passphrase);
   };
 
   const browse = async () => {
@@ -123,17 +166,49 @@ export function PublicKeyLoginDialog({ profile, sessionId, onConfigured, onClose
    * file; that refusal is reported like any other preview error and the row
    * stays open, so another path can be tried. On success the path lands in
    * the form and the new key's fingerprint becomes the preview.
+   *
+   * A folder that does not exist yet (`.ssh` on a fresh machine) is the one
+   * first-run failure worth naming: the row offers to create it and write the
+   * key again instead of leaving "No such file or directory" on screen.
    */
-  const generate = async () => {
-    const path = generating?.path.trim();
-    if (!path || generateBusy) return;
-    setGenerateBusy(true);
+  const writeKey = async (typed: string) => {
+    const serial = ++previewSerial.current;
+    setMissingParent(null);
     try {
+      const path = await resolvePath(typed);
       const summary = await api.generatePrivateKey(path, passphrase);
+      if (serial !== previewSerial.current) return;
       setKeyPath(path);
       setPreview({ kind: "ok", summary });
       setOutcome(null);
       setGenerating(null);
+    } catch (error) {
+      if (serial !== previewSerial.current) return;
+      setPreview({ kind: "error", message: errorText(error) });
+      const parent = parentDirectory(await resolvePath(typed));
+      if (parent && (await directoryMissing(parent))) setMissingParent(parent);
+    }
+  };
+
+  const generate = async () => {
+    const typed = generating?.path ?? "";
+    if (!typed.trim() || generateBusy) return;
+    setGenerateBusy(true);
+    try {
+      await writeKey(typed);
+    } finally {
+      setGenerateBusy(false);
+    }
+  };
+
+  const createParentDirectory = async () => {
+    const parent = missingParent;
+    if (!parent || generateBusy) return;
+    setGenerateBusy(true);
+    try {
+      await api.localMkdir(parent);
+      setMissingParent(null);
+      await writeKey(generating?.path ?? "");
     } catch (error) {
       setPreview({ kind: "error", message: errorText(error) });
     } finally {
@@ -142,15 +217,20 @@ export function PublicKeyLoginDialog({ profile, sessionId, onConfigured, onClose
   };
 
   const run = async () => {
-    const path = keyPath.trim();
-    if (!path || busy) return;
+    const typed = keyPath.trim();
+    if (!typed || busy) return;
     const id = api.newKeyCheckId();
     requestId.current = id;
+    // A preview still in flight must not land on top of the report this run is
+    // about to write.
+    previewSerial.current += 1;
     setBusy(true);
     setStopping(false);
     setOutcome(null);
     setPreview(null);
     try {
+      const path = await resolvePath(typed);
+      if (path !== typed) setKeyPath(path);
       const setup = await api.configurePublicKeyLogin(
         sessionId,
         id,
@@ -169,6 +249,29 @@ export function PublicKeyLoginDialog({ profile, sessionId, onConfigured, onClose
       setStopping(false);
       requestId.current = null;
     }
+  };
+
+  /**
+   * Accepts the key the check was refused by, then runs the check again. The
+   * backend hands the change back for exactly this decision; ignoring it left
+   * "installed, but not verified" as a dead end.
+   */
+  const acceptNewHostKey = async () => {
+    const change = outcome?.kind === "ran" ? outcome.setup.check.change : null;
+    if (!change || busy) return;
+    setBusy(true);
+    try {
+      await api.acceptHostKey(change);
+    } catch (error) {
+      setOutcome({
+        kind: "failed",
+        message: t("keySetup.acceptHostKeyFailed", { message: errorText(error) }),
+      });
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
+    await run();
   };
 
   /**
@@ -197,6 +300,25 @@ export function PublicKeyLoginDialog({ profile, sessionId, onConfigured, onClose
       labelledBy="key-setup-title"
       title={t("keySetup.title")}
       onClose={cancel}
+      // The generate row is a sub-panel: Escape closes the row first, and
+      // Enter in its path field writes the key. Both used to fall through —
+      // Escape shut the whole dialog and Enter did nothing.
+      onKeyDown={(event) => {
+        if (generating === null) return;
+        if (event.key === "Escape") {
+          if (generateBusy) return;
+          event.preventDefault();
+          setGenerating(null);
+          setMissingParent(null);
+          return;
+        }
+        if (event.key !== "Enter") return;
+        if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+        if (event.nativeEvent.isComposing) return;
+        if ((event.target as HTMLElement).id !== GENERATE_PATH_ID) return;
+        event.preventDefault();
+        void generate();
+      }}
     >
       <div className="dialog-body key-setup-body">
         <p className="key-setup-intro">{t("keySetup.intro", { target })}</p>
@@ -217,7 +339,7 @@ export function PublicKeyLoginDialog({ profile, sessionId, onConfigured, onClose
                 setPreview(null);
                 setOutcome(null);
               }}
-              onBlur={() => void inspect(keyPath.trim(), passphrase)}
+              onBlur={inspectOnBlur}
             />
             <button
               type="button"
@@ -246,6 +368,7 @@ export function PublicKeyLoginDialog({ profile, sessionId, onConfigured, onClose
             <div className="key-setup-path">
               <input
                 autoFocus
+                id={GENERATE_PATH_ID}
                 value={generating.path}
                 placeholder={t("keySetup.pathPlaceholder")}
                 spellCheck={false}
@@ -256,6 +379,7 @@ export function PublicKeyLoginDialog({ profile, sessionId, onConfigured, onClose
                 onChange={(event) => {
                   setGenerating({ path: event.target.value });
                   setPreview(null);
+                  setMissingParent(null);
                 }}
               />
               <button
@@ -269,13 +393,35 @@ export function PublicKeyLoginDialog({ profile, sessionId, onConfigured, onClose
               <button
                 type="button"
                 className="btn"
-                onClick={() => setGenerating(null)}
+                onClick={() => {
+                  setGenerating(null);
+                  setMissingParent(null);
+                }}
                 disabled={generateBusy}
               >
                 {t("keySetup.cancel")}
               </button>
             </div>
             <span className="confirm-dialog-hint">{t("keySetup.generateHint")}</span>
+            {/* A first run on a fresh machine has no ~/.ssh yet: name the
+                folder and offer to create it instead of only repeating the
+                operating system's "No such file or directory". */}
+            {missingParent && (
+              <>
+                <div className="session-note is-warning is-wide">
+                  <Icon name="warning" />
+                  <span>{t("keySetup.missingParent", { path: missingParent })}</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void createParentDirectory()}
+                  disabled={generateBusy}
+                >
+                  {t("keySetup.createParent")}
+                </button>
+              </>
+            )}
           </div>
         )}
 
@@ -291,7 +437,7 @@ export function PublicKeyLoginDialog({ profile, sessionId, onConfigured, onClose
                 setPassphrase(event.target.value);
                 setPreview(null);
               }}
-              onBlur={() => void inspect(keyPath.trim(), passphrase)}
+              onBlur={inspectOnBlur}
             />
             <span className="confirm-dialog-hint">{t("keySetup.passphraseHint")}</span>
           </div>
@@ -335,6 +481,23 @@ export function PublicKeyLoginDialog({ profile, sessionId, onConfigured, onClose
             </div>
             {!outcome.setup.saved && (
               <div className="key-setup-entry is-plain">{t("keySetup.notSaved")}</div>
+            )}
+            {/* The server's own key changed. Nothing was proven about the key,
+                and accepting the new host key is the reader's decision — the
+                backend sends it here for exactly that. */}
+            {outcome.setup.check.change && (
+              <>
+                <div className="key-setup-entry is-plain">{t("keySetup.hostKeyChanged")}</div>
+                <div className="key-setup-entry">{outcome.setup.check.change.fingerprint}</div>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void acceptNewHostKey()}
+                  disabled={busy}
+                >
+                  {t("keySetup.acceptHostKey")}
+                </button>
+              </>
             )}
           </>
         )}

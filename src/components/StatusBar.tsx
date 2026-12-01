@@ -53,6 +53,20 @@ function StatusBarBase() {
   const errorRequestId = useStore((s) => s.errorRequestId);
   const setError = useStore((s) => s.setError);
   const setStatus = useStore((s) => s.setStatus);
+  // The copy button says what it did: a silent write to the clipboard is
+  // indistinguishable from a button that does nothing, which is how a failed
+  // copy of a long batch error went unnoticed.
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  useEffect(() => {
+    // The message the "copied" answer belongs to has gone; a new one must not
+    // inherit it.
+    setCopied(false);
+  }, [error, errorRequestId]);
   const [clock, setClock] = useState(() => new Date());
 
   // A success or an ordinary notice clears itself; an error stays until it is
@@ -147,15 +161,15 @@ function StatusBarBase() {
             <button
               type="button"
               className="status-dismiss"
-              title={t("status.copyError")}
-              aria-label={t("status.copyError")}
-              onClick={() =>
-                void writeSystemClipboard(copiedErrorText(error, errorRequestId)).catch(
-                  () => undefined,
-                )
-              }
+              title={copied ? t("status.copiedError") : t("status.copyError")}
+              aria-label={copied ? t("status.copiedError") : t("status.copyError")}
+              onClick={() => {
+                void writeSystemClipboard(copiedErrorText(error, errorRequestId))
+                  .then(() => setCopied(true))
+                  .catch(() => undefined);
+              }}
             >
-              <Icon name="copy" />
+              <Icon name={copied ? "check" : "copy"} />
             </button>
             <button
               type="button"

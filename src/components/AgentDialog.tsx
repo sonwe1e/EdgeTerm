@@ -2,14 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import * as api from "../api";
 import { inspectAgent, insertPrompt, type Installation } from "../agents/api";
 import { piConfigs, usePiResumeHint, type PiConfig } from "../agents/diagnostics";
-import { useAgents, type AgentTool, type AgentView } from "../agents/model";
+import { setAgentDirectory, useAgents, type AgentTool, type AgentView } from "../agents/model";
 import { errorText } from "../errorInfo";
 import { chooseAgentReference, selectedAgentText } from "../agents/composer";
 import { editDraft } from "../agents/draftEdit";
+import { IS_MAC } from "../platform";
 import { useStore } from "../store";
 import { getController } from "../terminalRegistry";
 import { useT } from "../useT";
 import { ModalDialog } from "./ModalDialog";
+
+/** The chord this platform uses for "insert"; see the textarea's shortcut. */
+const INSERT_KEYS = IS_MAC ? "Meta+Enter" : "Control+Enter";
 
 /** Optional agent surface; terminal ownership and permission prompts stay with the CLI. */
 export function AgentDialog() {
@@ -20,7 +24,21 @@ function AgentDialogBody() {
   const t = useT();
   const tabs = useStore((s) => s.tabs);
   const activeId = useStore((s) => s.activeId);
-  const [target, setTarget] = useState(activeId ?? "");
+  // The dialog can only drive a shell, so its target starts on one. Opening it
+  // from an FTP or serial tab used to select that tab — which the list does not
+  // even offer — leaving every button disabled with no option to change.
+  const shellTabs = tabs.filter((row) => row.info.kind === "local" || row.info.kind === "ssh");
+  const firstShellId = shellTabs[0]?.info.id ?? "";
+  const [target, setTarget] = useState(() =>
+    activeId && shellTabs.some((row) => row.info.id === activeId) ? activeId : firstShellId,
+  );
+  const shellIds = shellTabs.map((row) => row.info.id).join(" ");
+  // A closed target would disable everything for the same reason; fall back to
+  // a shell that still exists.
+  useEffect(() => {
+    if (shellIds.split(" ").includes(target)) return;
+    setTarget(firstShellId);
+  }, [shellIds, target, firstShellId]);
   const tab = tabs.find((row) => row.info.id === target);
   const controller = getController(target);
   const revision = controller?.connectionRevision ?? -1;
@@ -28,7 +46,11 @@ function AgentDialogBody() {
   const [tool, setTool] = useState<AgentTool>(
     useAgents.getState().recognized[target] === "pi" ? "pi" : "opencode",
   );
-  const [directory, setDirectory] = useState(controller?.reportedCwd?.path ?? "");
+  /** What the shell reported; the reader's own answer wins over it. */
+  const [reportedDirectory, setReportedDirectory] = useState(controller?.reportedCwd?.path ?? "");
+  const overrideDirectory = useAgents((state) => state.directories[target]);
+  const directory = overrideDirectory ?? reportedDirectory;
+  const setDirectory = (value: string) => setAgentDirectory(target, value);
   const prompt = useAgents((state) => state.drafts[target] ?? "");
   const input = useRef<HTMLTextAreaElement>(null);
   const setPrompt = (value: string | ((text: string) => string)) =>
@@ -66,14 +88,14 @@ function AgentDialogBody() {
   useEffect(() => {
     const currentController = getController(target);
     const reported = currentController?.reportedCwd?.path;
-    setDirectory(reported ?? "");
+    setReportedDirectory(reported ?? "");
     if (reported || !live) return;
     let cancelled = false;
     void api
       .sessionCwd(target)
       .then((path) => {
         if (!cancelled && getController(target)?.connectionRevision === revision)
-          setDirectory((previous) => previous || path);
+          setReportedDirectory((previous) => previous || path);
       })
       .catch(() => undefined);
     return () => {
@@ -113,7 +135,9 @@ function AgentDialogBody() {
         }
       }
       if (!current()) return;
-      setDirectory(dir);
+      // Discovery fills in what has not been answered yet; it never overwrites
+      // a directory the reader chose.
+      setReportedDirectory((previous) => previous || dir);
       setInstallation(result);
       setMetrics(controller?.agentDiagnostics());
       if (tool === "pi") {
@@ -242,8 +266,17 @@ function AgentDialogBody() {
               key={target}
               className="agent-prompt input"
               aria-label={t("agent.prompt")}
+              aria-keyshortcuts={INSERT_KEYS}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(event) => {
+                // The inline composer already submits this way; the dialog had
+                // no keyboard path at all beyond Tab to the button.
+                if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
+                if (event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                if (live && !busy && prompt) insert();
+              }}
               spellCheck={false}
               autoCapitalize="none"
             />

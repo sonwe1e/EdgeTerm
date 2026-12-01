@@ -31,10 +31,50 @@ describe("validateProfile", () => {
 
   it("keeps the serial and local rules", () => {
     expect(
-      validateProfile({ id: "console", name: "console", kind: "serial", baudRate: 9600 }),
+      validateProfile({
+        id: "console",
+        name: "console",
+        kind: "serial",
+        baudRate: 9600,
+        portName: "COM3",
+      }),
     ).toBeNull();
     expect(validateProfile({ id: "console", name: "console", kind: "serial" })).toContain("Baud");
     expect(validateProfile({ id: "shell", name: "shell", kind: "local" })).toBeNull();
+  });
+
+  it("refuses a serial session with no device to open", () => {
+    // The backend has nothing to open without a port name; catching it here
+    // replaces a failed Connect with the caret on the port list.
+    expect(
+      validateProfile({ id: "console", name: "console", kind: "serial", baudRate: 9600 }),
+    ).toContain("serial port");
+    expect(
+      validateProfile({
+        id: "console",
+        name: "console",
+        kind: "serial",
+        baudRate: 9600,
+        portName: "   ",
+      }),
+    ).toContain("serial port");
+  });
+
+  it("refuses public-key authentication without a key to load", () => {
+    // `authentication.rs` needs the path: without one the handshake fails with
+    // "public-key auth needs a private key path" after the round trip.
+    expect(validateProfile(ssh({ auth: "publicKey" }))).toContain("private key");
+    expect(validateProfile(ssh({ auth: "publicKey", privateKeyPath: "  " }))).toContain(
+      "private key",
+    );
+    expect(validateProfile(ssh({ auth: "publicKey", privateKeyPath: "~/.ssh/id_ed25519" }))).toBe(
+      null,
+    );
+    // The rule belongs to the key method, and to the transports that offer it.
+    expect(validateProfile(ssh({ auth: "password", privateKeyPath: null }))).toBeNull();
+    expect(
+      validateProfile({ id: "telnet-1", name: "telnet-1", kind: "telnet", host: "10.0.0.9" }),
+    ).toBeNull();
   });
 
   it("still checks a locale before anything else", () => {
@@ -51,5 +91,14 @@ describe("invalidField", () => {
     expect(invalidField(ssh({ locale: "not a locale" }))).toBe("locale");
     expect(invalidField({ id: "console", name: "console", kind: "serial" })).toBe("baudRate");
     expect(invalidField({ id: "shell", name: "shell", kind: "local" })).toBeNull();
+  });
+
+  it("points at the serial port list and the private-key field", () => {
+    const serial = { id: "console", name: "console", kind: "serial", baudRate: 9600 } as const;
+    expect(invalidField(serial)).toBe("serialPort");
+    expect(invalidField({ ...serial, portName: "COM3" })).toBeNull();
+    expect(invalidField(ssh({ auth: "publicKey" }))).toBe("privateKey");
+    const withKey = ssh({ auth: "publicKey", privateKeyPath: "/home/me/.ssh/id_ed25519" });
+    expect(invalidField(withKey)).toBeNull();
   });
 });

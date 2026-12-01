@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { MAX_SNIPPETS, SNIPPETS_KEY } from "./snippets";
+import { snippetAddProblem } from "./storeSnippetActions";
 import { useStore } from "./store";
 
 const snippets = () => useStore.getState().snippets;
@@ -97,5 +98,39 @@ describe("snippet store", () => {
     const landed = useStore.getState().importSnippets([{ name: "one more", command: "echo 1" }]);
     expect(landed).toBe(0);
     expect(snippets()).toHaveLength(MAX_SNIPPETS);
+  });
+});
+
+describe("snippetAddProblem", () => {
+  // Saving is an upsert by name, so the dialog has to ask before a button that
+  // says "Add" replaces a command or quietly drops one at the cap.
+  const list = [{ id: "a", name: "Logs", command: "tail app.log" }];
+
+  it("lets a new command through", () => {
+    expect(snippetAddProblem(list, "Deploy", "deploy prod")).toBeNull();
+  });
+
+  it("names a clash and an empty field", () => {
+    expect(snippetAddProblem(list, "Logs", "tail -f app.log")).toBe("nameTaken");
+    expect(snippetAddProblem(list, "   ", "tail -f app.log")).toBe("empty");
+    expect(snippetAddProblem(list, "Deploy", "   ")).toBe("empty");
+  });
+
+  it("names the cap", () => {
+    const full = Array.from({ length: MAX_SNIPPETS }, (_value, index) => ({
+      id: String(index),
+      name: "cmd " + index,
+      command: "echo " + index,
+    }));
+    expect(snippetAddProblem(full, "one more", "echo 1")).toBe("limit");
+    // A clash is the more useful answer even when the list is also full.
+    expect(snippetAddProblem(full, "cmd 0", "echo 1")).toBe("nameTaken");
+    expect(snippetAddProblem(full.slice(0, MAX_SNIPPETS - 1), "one more", "echo 1")).toBeNull();
+  });
+
+  it("compares the name the same way the save does", () => {
+    // Control characters and padding are stripped before the comparison, so a
+    // name that looks free here is the same name saveSnippet would replace.
+    expect(snippetAddProblem(list, "  Logs\u0007 ", "tail -f app.log")).toBe("nameTaken");
   });
 });

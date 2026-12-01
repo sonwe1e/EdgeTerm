@@ -70,6 +70,21 @@ describe("interface localisation", () => {
     expect(translate("en", "menu.panelOnDock", { panel: "Filer" })).toBe("Filer on {dock}");
   });
 
+  it("composes the reconnect hint into one bracketed terminal line", () => {
+    // `actions.ts` writes `[connection failed: … — press Enter to reconnect]`:
+    // the opening bracket lives in `terminal.connectionFailed`, the closing one
+    // is appended by the caller. An entry that closes the bracket itself made
+    // every failed connection read `]]`.
+    for (const language of LANGUAGES) {
+      const line =
+        translate(language, "terminal.connectionFailed", { message: "boom" }) +
+        translate(language, "terminal.pressEnterToReconnect") +
+        "]";
+      expect(line.startsWith("["), language).toBe(true);
+      expect(line.split("]").length - 1, language).toBe(1);
+    }
+  });
+
   it("takes the interface language from the machine's, else English", () => {
     expect(detectLanguage(["zh-CN", "en"])).toBe("zh-CN");
     expect(detectLanguage(["zh-TW"])).toBe("zh-CN");

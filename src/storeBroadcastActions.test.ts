@@ -41,6 +41,28 @@ describe("setBroadcastInput", () => {
     useStore.getState().setBroadcastInput(true);
     expect(useStore.getState().status).toBe("");
   });
+
+  it("drops stale exclusions when re-arming would otherwise have nothing to write to", () => {
+    // Unchecking the last recipient leaves the mode off with that exclusion
+    // still recorded, and the switch that could undo it is hidden with the
+    // mode. Re-arming used to answer "open another session" while both shells
+    // were open and merely excluded.
+    setTabs([tab("a", "ssh"), tab("b", "ssh")], "a");
+    useStore.setState({ broadcastExcluded: ["b"], broadcastExcludedGroups: ["prod"] });
+    useStore.getState().setBroadcastInput(true);
+    expect(useStore.getState().broadcastInput).toBe(true);
+    expect(useStore.getState().broadcastExcluded).toEqual([]);
+    expect(useStore.getState().broadcastExcludedGroups).toEqual([]);
+    expect(useStore.getState().status).toBe(translate("en", "broadcast.on", { count: 1 }));
+  });
+
+  it("keeps its refusals when there really is no other shell", () => {
+    setTabs([tab("a", "ssh")], "a");
+    useStore.setState({ broadcastExcluded: ["gone"] });
+    useStore.getState().setBroadcastInput(true);
+    expect(useStore.getState().broadcastInput).toBe(false);
+    expect(useStore.getState().status).toBe(translate("en", "broadcast.needsSecondSession"));
+  });
 });
 
 describe("setBroadcastGroup", () => {

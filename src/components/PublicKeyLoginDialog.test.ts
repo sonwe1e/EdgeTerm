@@ -7,6 +7,11 @@ const api = vi.hoisted(() => ({
   cancelKeyCheck: vi.fn(),
   inspectPrivateKey: vi.fn(),
   newKeyCheckId: vi.fn(() => "check-1"),
+  acceptHostKey: vi.fn(),
+  generatePrivateKey: vi.fn(),
+  localHome: vi.fn(),
+  localList: vi.fn(),
+  localMkdir: vi.fn(),
 }));
 vi.mock("../api", () => api);
 vi.mock("../nativeDialog", () => ({ open: vi.fn() }));
@@ -59,6 +64,8 @@ function setInput(input: HTMLInputElement, value: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   api.newKeyCheckId.mockReturnValue("check-1");
+  api.localHome.mockResolvedValue("/home/ops");
+  api.acceptHostKey.mockResolvedValue(undefined);
   api.inspectPrivateKey.mockResolvedValue({
     keyType: "ssh-ed25519",
     publicKey: "ssh-ed25519 AAAAC3Nza ops@laptop",
@@ -140,6 +147,73 @@ describe("PublicKeyLoginDialog", () => {
       });
       expect(host.textContent).toContain("The key alone logs in; this session now uses it.");
       expect(host.textContent).toContain(AUTHORIZED_KEYS);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it("accepts the new host key the check was refused by, then checks again", async () => {
+    const change = {
+      host: "host.example",
+      port: 22,
+      keyType: "ssh-ed25519",
+      fingerprint: "SHA256:NewKey",
+      publicKey: "ssh-ed25519 AAAA new",
+      knownHosts: "/home/ops/.ssh/known_hosts",
+      line: 7,
+      message: "the host key changed",
+    };
+    const checked: KeySetup = {
+      install: { path: AUTHORIZED_KEYS, outcome: "present", options: null },
+      check: { outcome: "hostKeyChanged", message: "the host key changed", change },
+      saved: false,
+    };
+    api.configurePublicKeyLogin.mockResolvedValueOnce(checked).mockResolvedValueOnce({
+      install: { path: AUTHORIZED_KEYS, outcome: "present", options: null },
+      check: { outcome: "ready", message: "the key alone logs in", change: null },
+      saved: true,
+    } satisfies KeySetup);
+    const { host, root, mount, onConfigured } = render();
+    try {
+      await mount();
+      await act(async () => setInput(host.querySelector("input")!, "/home/ops/.ssh/id_ed25519"));
+      await act(async () => button(host, "Install and Verify").click());
+      // The backend hands the change back for this decision; the dialog used
+      // to drop it and leave "installed, but not verified" as a dead end.
+      expect(host.textContent).toContain("SHA256:NewKey");
+      await act(async () => button(host, "Accept New Host Key and Verify Again").click());
+
+      expect(api.acceptHostKey).toHaveBeenCalledWith(change);
+      expect(api.configurePublicKeyLogin).toHaveBeenCalledTimes(2);
+      expect(onConfigured).toHaveBeenCalledWith({
+        privateKeyPath: "/home/ops/.ssh/id_ed25519",
+        passphrase: null,
+      });
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it("reads a ~ path as the home directory the backend reported", async () => {
+    api.configurePublicKeyLogin.mockResolvedValue(refused);
+    const { host, root, mount } = render();
+    try {
+      await mount();
+      await act(async () => setInput(host.querySelector("input")!, "~/.ssh/id_ed25519"));
+      await act(async () => button(host, "Install and Verify").click());
+
+      expect(api.localHome).toHaveBeenCalled();
+      expect(api.configurePublicKeyLogin).toHaveBeenCalledWith(
+        "s1",
+        "check-1",
+        "p1",
+        "/home/ops/.ssh/id_ed25519",
+        null,
+      );
+      // The field shows the path that was actually used.
+      expect((host.querySelector("input") as HTMLInputElement).value).toBe(
+        "/home/ops/.ssh/id_ed25519",
+      );
     } finally {
       act(() => root.unmount());
     }

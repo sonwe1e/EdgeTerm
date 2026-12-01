@@ -3,12 +3,17 @@ import { sessionCwd } from "../../api";
 import { insertPrompt } from "../../agents/api";
 import { chooseAgentReference, selectedAgentText } from "../../agents/composer";
 import { editDraft } from "../../agents/draftEdit";
-import { openAgentView, useAgents } from "../../agents/model";
+import { openAgentView, setAgentDirectory, useAgents } from "../../agents/model";
 import { errorText } from "../../errorInfo";
+import { IS_MAC } from "../../platform";
+import { kindLabels } from "../../sessionGroups";
 import { useStore } from "../../store";
 import { getController } from "../../terminalRegistry";
 import { useT } from "../../useT";
 import { Icon } from "../icons";
+
+/** The chord this platform writes for "insert", next to the button it runs. */
+const INSERT_CHORD = IS_MAC ? "⌘↵" : "Ctrl+Enter";
 
 export function AgentComposer({ onCollapse }: { onCollapse?: () => void }) {
   const t = useT();
@@ -19,27 +24,38 @@ export function AgentComposer({ onCollapse }: { onCollapse?: () => void }) {
   const text = useAgents((s) => s.drafts[id] ?? "");
   const request = useAgents((s) => s.composeRequest);
   const tool = useAgents((s) => s.recognized[id]);
-  const [directory, setDirectory] = useState("");
+  /** What the shell reported; the reader's own answer wins over it. */
+  const [reportedDirectory, setReportedDirectory] = useState("");
+  const overrideDirectory = useAgents((s) => s.directories[id]);
+  const directory = overrideDirectory ?? reportedDirectory;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
   const binding = `${id}:${revision}`;
   const latest = useRef(binding);
   latest.current = binding;
-  const live = tab?.state === "connected" && (tab.info.kind === "local" || tab.info.kind === "ssh");
+  // A file browser or a serial device has no shell to type into, so it is not
+  // "local" and it cannot hold a prompt: the panel used to call every non-SSH
+  // tab "Local" and take drafts it could never insert.
+  const shellKind = !tab || tab.info.kind === "local" || tab.info.kind === "ssh";
+  const live = tab?.state === "connected" && shellKind;
   const setText = (value: string) =>
     useAgents.setState((s) => ({ drafts: { ...s.drafts, [id]: value } }));
+  const setDirectory = (value: string) => {
+    if (!id) return;
+    setAgentDirectory(id, value);
+  };
   useEffect(() => {
     setBusy(false);
     setError("");
     const expectedBinding = `${id}:${revision}`;
     const reported = getController(id)?.reportedCwd?.path;
-    setDirectory(reported ?? "");
+    setReportedDirectory(reported ?? "");
     let cancelled = false;
     if (!reported && live)
       void sessionCwd(id)
         .then((path) => {
-          if (!cancelled && latest.current === expectedBinding) setDirectory(path);
+          if (!cancelled && latest.current === expectedBinding) setReportedDirectory(path);
         })
         .catch(() => undefined);
     return () => {
@@ -83,6 +99,13 @@ export function AgentComposer({ onCollapse }: { onCollapse?: () => void }) {
       if (current()) setBusy(false);
     }
   };
+  const targetName = tab
+    ? tab.info.kind === "ssh"
+      ? tab.info.address
+      : tab.info.kind === "local"
+        ? t("agent.local")
+        : kindLabels(t)[tab.info.kind]
+    : "";
   return (
     <div className="agent-inline">
       <div className="panel-header sender-header">
@@ -114,19 +137,32 @@ export function AgentComposer({ onCollapse }: { onCollapse?: () => void }) {
       <div className="agent-inline-body">
         <div className="agent-inline-target">
           <strong>{tool || "Agent"}</strong>
-          <span>
-            {tab
-              ? `${tab.info.name} · ${tab.info.kind === "ssh" ? tab.info.address : t("agent.local")}`
-              : t("agent.connectFirst")}
-          </span>
-          <code title={directory}>{directory}</code>
+          <span>{tab ? `${tab.info.name} · ${targetName}` : t("agent.connectFirst")}</span>
+          {/* The shell's own report stays what it was: a line to read. A shell
+              that reported nothing gets somewhere to type the project instead,
+              which is the state "add file" used to dead-end in ("choose a
+              directory first" with no field to choose it in). */}
+          {reportedDirectory ? (
+            <code title={directory}>{directory}</code>
+          ) : (
+            <input
+              className="input"
+              aria-label={t("agent.directory")}
+              value={overrideDirectory ?? ""}
+              disabled={!shellKind}
+              placeholder={t("agent.directoryHint")}
+              onChange={(event) => setDirectory(event.target.value)}
+            />
+          )}
         </div>
+        {tab && !shellKind && <small className="agent-hint">{t("agent.shellOnly")}</small>}
         <textarea
           key={id}
           ref={input}
           className="input agent-inline-input"
           aria-label={t("agent.prompt")}
           value={text}
+          disabled={!shellKind}
           onChange={(e) => setText(e.target.value)}
           placeholder={t("agent.inlineHint")}
           spellCheck={false}
@@ -175,7 +211,7 @@ export function AgentComposer({ onCollapse }: { onCollapse?: () => void }) {
           disabled={!live || !text || busy}
           onClick={insert}
         >
-          {t("agent.insert")} <kbd>Ctrl+Enter</kbd>
+          {t("agent.insert")} <kbd>{INSERT_CHORD}</kbd>
         </button>
         <button type="button" className="btn" onClick={() => openAgentView("diagnostics")}>
           {t("agent.diagnostics")}
