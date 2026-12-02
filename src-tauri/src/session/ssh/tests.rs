@@ -535,6 +535,7 @@ async fn closing_a_pending_remote_forward_cancels_its_late_allocation() {
             "fixture".into(),
             transport.clone(),
             crate::port_forward::Spec {
+                name: None,
                 direction: crate::port_forward::Direction::Remote,
                 listen_host: "127.0.0.1".into(),
                 listen_port: 0,

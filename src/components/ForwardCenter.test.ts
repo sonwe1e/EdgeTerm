@@ -8,14 +8,30 @@ const api = vi.hoisted(() => ({
   removePortForward: vi.fn(),
   discoverListeningPorts: vi.fn(),
   cancelPortDiscovery: vi.fn(),
+  checkPortForwardTarget: vi.fn(),
+  savePortForward: vi.fn(),
+  writeClipboardText: vi.fn(),
+  openUrl: vi.fn(),
 }));
 vi.mock("../api", () => api);
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: api.openUrl }));
 vi.mock("../platform", () => ({ HAS_TRAY: true, IS_MAC: false, IS_WINDOWS: true }));
 import { ForwardCenter } from "./ForwardCenter";
 import { useStore, type Tab } from "../store";
-import type { PortDiscovery, PortForward } from "../api";
+import type { PortDiscovery, PortForward, PortForwardSpec } from "../api";
+import type { SessionProfile } from "../types";
+const savedProfile: SessionProfile = { id: "profile-ssh", name: "Training A", kind: "ssh" };
 const tab = (id: string, kind = "ssh"): Tab =>
-  ({ info: { id, address: id, kind }, state: "connected" }) as Tab;
+  ({
+    info: {
+      id,
+      address: `${id}.test:22`,
+      name: id === "ssh" ? "Training A" : id,
+      kind,
+      profileId: `profile-${id}`,
+    },
+    state: "connected",
+  }) as Tab;
 const ports: PortDiscovery = {
   status: "ok",
   ports: [{ host: "::", port: 8080, process: null }],
@@ -32,18 +48,27 @@ const row: PortForward = {
     targetHost: "127.0.0.1",
     targetPort: 8080,
   },
+  requestedListenPort: 0,
   status: "listening",
   error: null,
+  localPortInUse: false,
+  targetConnection: null,
   connections: 1,
   sentBytes: 100,
   receivedBytes: 200,
 };
-const choosePort = async (host: HTMLElement) =>
+const click = (host: ParentNode, label: string) =>
   act(async () =>
     [...host.querySelectorAll("button")]
-      .find((b) => b.textContent === "Choose a remote port")!
+      .find((button) => (button.getAttribute("aria-label") ?? button.textContent) === label)!
       .click(),
   );
+const fill = (input: HTMLInputElement, value: string) =>
+  act(async () => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    set.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.clearAllMocks();
@@ -53,7 +78,10 @@ beforeEach(() => {
   api.startPortForward.mockResolvedValue(row);
   api.stopPortForward.mockResolvedValue(undefined);
   api.removePortForward.mockResolvedValue(undefined);
-  useStore.setState({ tabs: [tab("ssh")], activeId: "ssh" });
+  api.checkPortForwardTarget.mockResolvedValue(undefined);
+  api.writeClipboardText.mockResolvedValue(undefined);
+  api.openUrl.mockResolvedValue(undefined);
+  useStore.setState({ tabs: [tab("ssh")], activeId: "ssh", profiles: [savedProfile] });
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -68,7 +96,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-it("opens with a scannable form and a collapsed remote-port picker", async () => {
+it("lists the active connection's services above a collapsed custom tunnel form", async () => {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -76,18 +104,17 @@ it("opens with a scannable form and a collapsed remote-port picker", async () =>
     await act(async () => root.render(h(ForwardCenter)));
     await act(async () => host.querySelector("button")!.click());
     expect(host.querySelector(".status-popover .status-popover-head")).not.toBeNull();
-    const form = host.querySelector("form")!;
+    expect(host.querySelector(".forward-services")?.textContent).toContain("Training A");
+    expect(host.querySelector(".forward-services")?.textContent).toContain("[::1]:8080");
+    expect(api.discoverListeningPorts).toHaveBeenCalledWith("ssh", expect.any(String));
+    const toggle = host.querySelector(".forward-custom-toggle")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const form = host.querySelector(".forward-form")!;
     expect(form.textContent).toContain("Host");
     expect(form.textContent).toContain("Port");
     expect(form.textContent).toContain("Listen");
     expect(form.textContent).toContain("Target");
     expect(form.querySelectorAll("p")).toHaveLength(0);
-    expect(
-      host
-        .querySelector<HTMLButtonElement>(".forward-discovery-toggle")!
-        .getAttribute("aria-expanded"),
-    ).toBe("false");
-    expect(api.discoverListeningPorts).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -101,8 +128,6 @@ it("discovers listeners on demand and only creates a tab-owned tunnel after expl
     await act(async () => root.render(h(ForwardCenter)));
     expect(api.discoverListeningPorts).not.toHaveBeenCalled();
     await act(async () => host.querySelector("button")!.click());
-    expect(api.discoverListeningPorts).not.toHaveBeenCalled();
-    await choosePort(host);
     expect(api.discoverListeningPorts).toHaveBeenCalledWith("ssh", expect.any(String));
     expect(api.startPortForward).not.toHaveBeenCalled();
     await act(async () =>
@@ -113,7 +138,7 @@ it("discovers listeners on demand and only creates a tab-owned tunnel after expl
     );
     await act(async () =>
       host
-        .querySelector("form")!
+        .querySelector(".forward-form")!
         .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
     );
     expect(api.startPortForward).toHaveBeenCalledWith("ssh", {
@@ -143,12 +168,7 @@ it("uses a discovered port without rewriting the tunnel the reader was building"
         .click(),
     );
     const listen = host.querySelector<HTMLInputElement>('[aria-label="Tunnel listener port"]')!;
-    await act(async () => {
-      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-      set.call(listen, "9000");
-      listen.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await choosePort(host);
+    await fill(listen, "9000");
     await act(async () =>
       host.querySelector<HTMLButtonElement>('button[aria-label="Use port 8080"]')!.click(),
     );
@@ -157,7 +177,7 @@ it("uses a discovered port without rewriting the tunnel the reader was building"
     );
     await act(async () =>
       host
-        .querySelector("form")!
+        .querySelector(".forward-form")!
         .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
     );
     expect(api.startPortForward).toHaveBeenCalledWith(
@@ -176,7 +196,6 @@ it("creates a dynamic SOCKS5 tunnel without naming a target", async () => {
   try {
     await act(async () => root.render(h(ForwardCenter)));
     await act(async () => host.querySelector("button")!.click());
-    await choosePort(host);
     await act(async () =>
       host.querySelector<HTMLButtonElement>('button[aria-label="Use port 8080"]')!.click(),
     );
@@ -189,7 +208,7 @@ it("creates a dynamic SOCKS5 tunnel without naming a target", async () => {
     expect(host.querySelector(".forward-note")).not.toBeNull();
     await act(async () =>
       host
-        .querySelector("form")!
+        .querySelector(".forward-form")!
         .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
     );
     expect(api.startPortForward).toHaveBeenCalledWith("ssh", {
@@ -216,7 +235,6 @@ it("turns a Dynamic SOCKS5 form back into a Local one when a remote port is chos
     );
     // Dynamic hides the target row: the tunnel has no fixed far end.
     expect(host.querySelector('[aria-label="Tunnel target host"]')).toBeNull();
-    await choosePort(host);
     await act(async () =>
       host.querySelector<HTMLButtonElement>('button[aria-label="Use port 8080"]')!.click(),
     );
@@ -251,7 +269,6 @@ it("scans periodically with one in-flight request, cancels owner switches and hi
   try {
     await act(async () => root.render(h(ForwardCenter)));
     await act(async () => host.querySelector("button")!.click());
-    await choosePort(host);
     const requestId = api.discoverListeningPorts.mock.calls[0][1];
     await act(async () => vi.advanceTimersByTimeAsync(15000));
     expect(api.discoverListeningPorts).toHaveBeenCalledTimes(1);
@@ -274,6 +291,149 @@ it("scans periodically with one in-flight request, cancels owner switches and hi
     act(() => root.unmount());
   }
 });
+
+it("opens a discovered IPv6 service directly using the active tab's tunnel", async () => {
+  api.startPortForward.mockImplementation(async (owner: string, spec: PortForwardSpec) => ({
+    ...row,
+    owner,
+    spec: { ...spec, listenPort: 41010 },
+  }));
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(h(ForwardCenter)));
+    await click(host, "Tunnels");
+    await click(host, "Open [::1]:8080 in browser (HTTP)");
+    expect(api.startPortForward).toHaveBeenCalledExactlyOnceWith("ssh", {
+      direction: "local",
+      listenHost: "127.0.0.1",
+      listenPort: 0,
+      targetHost: "::1",
+      targetPort: 8080,
+    });
+    expect(api.checkPortForwardTarget).toHaveBeenCalledWith("job");
+    expect(api.openUrl).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:41010/");
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("copies a manually entered service's assigned address when discovery is unsupported", async () => {
+  api.discoverListeningPorts.mockResolvedValue({ ...ports, status: "unsupported", ports: [] });
+  api.startPortForward.mockImplementation(async (_owner: string, spec: PortForwardSpec) => ({
+    ...row,
+    spec: { ...spec, listenPort: 41011 },
+  }));
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(h(ForwardCenter)));
+    await click(host, "Tunnels");
+    const manual = host.querySelector(".forward-manual")!;
+    await fill(manual.querySelector("input")!, "6006");
+    await click(manual, "Copy local address");
+    expect(api.startPortForward).toHaveBeenCalledWith(
+      "ssh",
+      expect.objectContaining({
+        listenPort: 0,
+        targetHost: "127.0.0.1",
+        targetPort: 6006,
+      }),
+    );
+    expect(api.writeClipboardText).toHaveBeenCalledExactlyOnceWith("127.0.0.1:41011");
+    expect(api.openUrl).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Copied 127.0.0.1:41011");
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("shows the remote failure beside a listening port and refreshes it on retry", async () => {
+  const failure: PortForward = {
+    ...row,
+    targetConnection: { status: "failed", error: "connection refused" },
+  };
+  api.listPortForwards.mockResolvedValue([failure]);
+  api.checkPortForwardTarget.mockImplementation(async () => {
+    api.listPortForwards.mockResolvedValue([{ ...row, targetConnection: { status: "connected" } }]);
+  });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(h(ForwardCenter)));
+    await click(host, "Tunnels (1)");
+    expect(host.textContent).toContain("Local port listening");
+    expect(host.textContent).toContain(
+      "Cannot connect to remote target 127.0.0.1:8080: connection refused",
+    );
+    await click(host, "Retry target");
+    expect(api.checkPortForwardTarget).toHaveBeenCalledExactlyOnceWith("job");
+    expect(host.textContent).toContain("Remote target connected");
+    expect(host.textContent).not.toContain("connection refused");
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("saves a named rule to the connection and offers an explicit temporary alternative for a busy fixed port", async () => {
+  api.listPortForwards.mockResolvedValue([row]);
+  api.savePortForward.mockImplementation(async (_id, _profile, name, listenPort) => ({
+    ...savedProfile,
+    forwards: [{ ...row.spec, name, listenPort }],
+  }));
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(h(ForwardCenter)));
+    await click(host, "Tunnels (1)");
+    await click(host, "Save to this connection");
+    const [name, port] = host.querySelectorAll<HTMLInputElement>(".forward-save input");
+    expect(port.value).toBe("");
+    await fill(name, "Experiment A · TensorBoard");
+    await fill(port, "6006");
+    await click(host.querySelector(".forward-save")!, "Save");
+    expect(api.savePortForward).toHaveBeenCalledExactlyOnceWith(
+      "job",
+      "profile-ssh",
+      "Experiment A · TensorBoard",
+      6006,
+    );
+    expect(host.querySelector(".forward-services")?.textContent).toContain(
+      "Experiment A · TensorBoard",
+    );
+
+    const conflict: PortForward = {
+      ...row,
+      status: "error",
+      localPortInUse: true,
+      spec: { ...row.spec, listenPort: 6006 },
+      requestedListenPort: 6006,
+    };
+    api.listPortForwards.mockResolvedValue([conflict]);
+    await click(host, "Close tunnels");
+    await click(host, "Tunnels (1 failed)");
+    await click(host, "Open 127.0.0.1:8080 in browser (HTTP)");
+    expect(api.openUrl).not.toHaveBeenCalled();
+    expect(api.startPortForward).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Local port 6006 is already in use.");
+    await click(host, "Use another port this time");
+    expect(api.startPortForward).toHaveBeenCalledExactlyOnceWith(
+      "ssh",
+      expect.objectContaining({
+        listenPort: 0,
+        targetPort: 8080,
+      }),
+    );
+    expect(host.textContent).toContain("Listening on 127.0.0.1:1234 for this connection");
+    expect(useStore.getState().profiles[0].forwards?.[0].listenPort).toBe(6006);
+    expect(api.savePortForward).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
 it("controls existing tunnels even on local tabs and removes only finished records", async () => {
   api.listPortForwards.mockResolvedValue([row]);
   useStore.setState({ tabs: [tab("local", "local")], activeId: "local" });
@@ -284,7 +444,7 @@ it("controls existing tunnels even on local tabs and removes only finished recor
     await act(async () => host.querySelector("button")!.click());
     expect(api.discoverListeningPorts).not.toHaveBeenCalled();
     expect(host.querySelector("form")).toBeNull();
-    expect(host.querySelector(".forward-discovery-toggle")).toBeNull();
+    expect(host.querySelector(".forward-services")).toBeNull();
     await act(async () =>
       [...host.querySelectorAll("button")].find((b) => b.textContent === "Stop tunnel")!.click(),
     );

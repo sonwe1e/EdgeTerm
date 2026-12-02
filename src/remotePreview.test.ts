@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   openUrl: vi.fn(),
   startPortForward: vi.fn(),
   listPortForwards: vi.fn(),
+  checkPortForwardTarget: vi.fn(),
   stopPortForward: vi.fn(),
   removePortForward: vi.fn(),
 }));
@@ -16,6 +17,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: mocks.openUrl }));
 vi.mock("./api", () => ({
   startPortForward: mocks.startPortForward,
   listPortForwards: mocks.listPortForwards,
+  checkPortForwardTarget: mocks.checkPortForwardTarget,
   stopPortForward: mocks.stopPortForward,
   removePortForward: mocks.removePortForward,
 }));
@@ -35,8 +37,11 @@ const row = (overrides: Partial<PortForward> = {}): PortForward => ({
   owner: "session",
   address: "ssh://example.test",
   spec: spec(41000),
+  requestedListenPort: 0,
   status: "listening",
   error: null,
+  localPortInUse: false,
+  targetConnection: null,
   connections: 0,
   sentBytes: 0,
   receivedBytes: 0,
@@ -50,6 +55,7 @@ function makeDeps() {
         row({ status: "starting", spec: spec(0) }),
     ),
     listForwards: vi.fn(async (): Promise<PortForward[]> => []),
+    checkTarget: vi.fn(async (_id: string): Promise<void> => {}),
     stopForward: vi.fn(async (_id: string): Promise<void> => {}),
     removeForward: vi.fn(async (_id: string): Promise<void> => {}),
     openUrl: vi.fn(async (_url: string): Promise<void> => {}),
@@ -220,6 +226,7 @@ describe("openSessionUrl", () => {
       targetPort: 6006,
     });
     expect(deps.openUrl).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:41000/app?tab=1#readme");
+    expect(deps.checkTarget).toHaveBeenCalledExactlyOnceWith("tunnel");
     expect(notify).toHaveBeenLastCalledWith(
       "Opened http://127.0.0.1:41000/app?tab=1#readme in the browser",
     );
@@ -445,12 +452,50 @@ describe("openSessionUrl", () => {
     expect(deps.stopForward).not.toHaveBeenCalled();
     expect(deps.removeForward).not.toHaveBeenCalled();
   });
+
+  it("leaves the listening tunnel available when the remote target refuses the connection", async () => {
+    const deps = makeDeps();
+    const tunnel = row();
+    deps.listForwards.mockResolvedValue([tunnel]);
+    deps.checkTarget.mockRejectedValueOnce(new Error("connection refused"));
+    const preview = previewOf(deps);
+    const notify = vi.fn();
+
+    await preview.openSessionUrl(tunnel.owner, "ssh", "http://localhost:6006/", notify);
+    expect(notify).toHaveBeenCalledExactlyOnceWith(
+      "Cannot connect to remote target 127.0.0.1:6006: connection refused",
+      true,
+    );
+    expect(deps.openUrl).not.toHaveBeenCalled();
+    expect(deps.stopForward).not.toHaveBeenCalled();
+    expect(deps.removeForward).not.toHaveBeenCalled();
+
+    await preview.openSessionUrl(tunnel.owner, "ssh", "http://localhost:6006/", notify);
+    expect(deps.openUrl).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:41000/");
+  });
+
+  it("shares one pending tunnel between a panel action and a terminal link", async () => {
+    const deps = makeDeps();
+    const tunnel = row();
+    deps.startForward.mockResolvedValue(tunnel);
+    const preview = previewOf(deps);
+    const panel = preview
+      .ensureTunnel(tunnel.owner, { targetHost: "127.0.0.1", targetPort: 6006 })
+      .then((row) => preview.openTunnel(row));
+    const terminal = preview.openSessionUrl(tunnel.owner, "ssh", "http://localhost:6006/");
+
+    await Promise.all([panel, terminal]);
+    expect(deps.startForward).toHaveBeenCalledTimes(1);
+    expect(deps.checkTarget).toHaveBeenCalledTimes(1);
+    expect(deps.openUrl).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:41000/");
+  });
 });
 
 describe("openTerminalWebLink", () => {
   beforeEach(() => {
     for (const mock of Object.values(mocks)) mock.mockReset();
     mocks.openUrl.mockResolvedValue(undefined);
+    mocks.checkPortForwardTarget.mockResolvedValue(undefined);
     mocks.listPortForwards.mockResolvedValue([]);
     mocks.startPortForward.mockResolvedValue(
       row({ id: "job-link", owner: "session-link", status: "starting", spec: spec(0) }),
@@ -511,13 +556,16 @@ describe("openTerminalWebLink", () => {
     );
   });
 
-  it("opens a loopback link as written when the SSH session is not connected", async () => {
+  it("asks to reconnect before opening a loopback link from disconnected SSH scrollback", async () => {
+    const status = vi.fn();
     openTerminalWebLink(click({ ctrlKey: true }), "http://localhost:6006/", {
       session: { id: "session-off", kind: "ssh", connected: false },
+      onStatus: status,
     });
     await vi.waitFor(() =>
-      expect(mocks.openUrl).toHaveBeenCalledExactlyOnceWith("http://localhost:6006/"),
+      expect(status).toHaveBeenCalledWith("Reconnect SSH to open this remote link.", true),
     );
+    expect(mocks.openUrl).not.toHaveBeenCalled();
     expect(mocks.startPortForward).not.toHaveBeenCalled();
   });
 

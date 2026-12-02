@@ -3476,6 +3476,56 @@ Host two
 }
 
 #[test]
+fn saving_a_running_forward_updates_only_the_connection_rule() {
+    let dir = temp_dir("save-local-forward");
+    let path = dir.join("sessions.json");
+    let store = Store::load_from_test(path.clone());
+    let mut login = profile(SessionKind::Ssh);
+    login.host = Some("training.test".into());
+    login.password = Some("fixture-password".into());
+    let login = store.save(login).unwrap();
+    let original = crate::port_forward::Spec {
+        name: None,
+        direction: Direction::Local,
+        listen_host: "127.0.0.1".into(),
+        listen_port: 0,
+        target_host: Some("127.0.0.1".into()),
+        target_port: Some(6006),
+    };
+    let mut rule = original.clone();
+    rule.name = Some("Experiment A · TensorBoard".into());
+    for port in [0, 16006, 16006, 16007] {
+        rule.listen_port = port;
+        assert_eq!(
+            store
+                .save_local_forward(&login.id, &login, &original, rule.clone())
+                .unwrap()
+                .forwards,
+            [rule.clone()]
+        );
+    }
+    let reopened = Store::load_from_test(path.clone());
+    assert_eq!(reopened.list()[0].forwards, [rule.clone()]);
+    assert_eq!(
+        store.get(&login.id).unwrap().unwrap().password.as_deref(),
+        Some("fixture-password")
+    );
+
+    let mut other = login.clone();
+    other.host = Some("another.test".into());
+    assert!(store
+        .save_local_forward(&login.id, &other, &original, original.clone())
+        .is_err());
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(store
+        .save_local_forward(&login.id, &login, &original, original.clone())
+        .is_err());
+    assert_eq!(store.list()[0].forwards, [rule]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn ssh_config_import_leaves_an_unticked_jump_host_session_alone() {
     // The reader keeps a "bastion" session configured by hand: another port,
     // another account, a tunnel. Importing "web", whose file only names bastion
@@ -3493,6 +3543,7 @@ fn ssh_config_import_leaves_an_unticked_jump_host_session_alone() {
     by_hand.forwards = vec![];
     let mut saved = store.save(by_hand).expect("save bastion by hand");
     saved.forwards.push(crate::port_forward::Spec {
+        name: None,
         direction: crate::port_forward::Direction::Local,
         listen_host: "127.0.0.1".into(),
         listen_port: 8888,

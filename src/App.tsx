@@ -621,10 +621,13 @@ export default function App() {
   );
   // Saves an open tab's own settings, which may have been changed after it was
   // opened, as a profile without dialling another connection.
-  const saveSession = useCallback((id: string) => {
+  const saveSession = useCallback((id: string, forward?: api.PortForwardSpec) => {
     const tab = useStore.getState().tabs.find((item) => item.info.id === id);
     if (!tab) return;
-    setDialog({ profile: tab.profile, saveSessionId: id });
+    const profile = forward
+      ? { ...tab.profile, forwards: [...(tab.profile.forwards ?? []), forward] }
+      : tab.profile;
+    setDialog({ profile, saveSessionId: id });
   }, []);
 
   // Opening the box focuses it via its mount effect; when it is already
@@ -1249,7 +1252,7 @@ export default function App() {
         <PanelDropOverlay />
       </div>
 
-      <StatusBar />
+      <StatusBar onSaveSession={saveSession} />
 
       <CommandPalette
         open={paletteOpen}

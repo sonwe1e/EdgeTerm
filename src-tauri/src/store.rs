@@ -301,6 +301,66 @@ impl Store {
         Ok(profile)
     }
 
+    /// Saves just the forward, keeping the current profile and its credentials.
+    /// The disk write and in-memory update share the lock with other profile
+    /// writes so a failed save can be retried without adding a duplicate rule.
+    pub fn save_local_forward(
+        &self,
+        id: &str,
+        live: &SessionProfile,
+        original: &crate::port_forward::Spec,
+        spec: crate::port_forward::Spec,
+    ) -> Result<SessionProfile> {
+        self.require_readable_profiles()?;
+        crate::port_forward::validate(&spec)?;
+        let mut profiles = self.profiles.lock();
+        let mut candidate = profiles.clone();
+        let profile = candidate
+            .iter_mut()
+            .find(|profile| profile.id == id)
+            .ok_or_else(|| AppError::new("the saved connection no longer exists"))?;
+        if !profile.is_ssh_transport()
+            || profile.kind != live.kind
+            || !profile
+                .host
+                .as_deref()
+                .unwrap_or_default()
+                .eq_ignore_ascii_case(live.host.as_deref().unwrap_or_default())
+            || profile.port.unwrap_or(22) != live.port.unwrap_or(22)
+            || profile.username != live.username
+            || profile.jump_ids() != live.jump_ids()
+        {
+            return Err(AppError::new(
+                "the saved connection has changed; reconnect before saving its tunnel",
+            ));
+        }
+        let forwards = &mut profile.forwards;
+        let index = forwards
+            .iter()
+            .position(|rule| rule.same_route(&spec))
+            .or_else(|| forwards.iter().position(|rule| rule.same_route(original)))
+            .or_else(|| {
+                // A running tunnel can be saved with a different listen port.
+                // On a second save, its original route no longer identifies
+                // that rule, but a single matching destination still does.
+                let mut matching = forwards
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, rule)| rule.same_target(original));
+                let (index, _) = matching.next()?;
+                matching.next().is_none().then_some(index)
+            });
+        if let Some(index) = index {
+            forwards[index] = spec;
+        } else {
+            forwards.push(spec);
+        }
+        let updated = profile.clone();
+        write_owner_only(&self.path, &serde_json::to_string_pretty(&candidate)?)?;
+        *profiles = candidate;
+        Ok(updated)
+    }
+
     /// Drops jump-host references that no longer resolve and refuses a chain
     /// that loops back on itself. Called after a merge (an import) so a file
     /// cannot leave the configuration in a state the editor would never save.
@@ -889,8 +949,8 @@ impl Store {
         // the profiles write. A failing vault write then leaves every other
         // file untouched too.
         self.credentials.persist()?;
-        let profiles = serde_json::to_string_pretty(&*self.profiles.lock())?;
-        write_owner_only(&self.path, &profiles)
+        let profiles = self.profiles.lock();
+        write_owner_only(&self.path, &serde_json::to_string_pretty(&*profiles)?)
     }
 
     fn persist_groups(&self) -> Result<()> {

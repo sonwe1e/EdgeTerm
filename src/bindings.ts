@@ -218,6 +218,8 @@ export const commands = {
 	 */
 	discardRecoverableTransfer: (transfer: string) => __TAURI_INVOKE<null>("discard_recoverable_transfer", { transfer }),
 	startPortForward: (id: string, spec: PortForwardSpec) => __TAURI_INVOKE<PortForward>("start_port_forward", { id, spec }),
+	checkPortForwardTarget: (id: string) => __TAURI_INVOKE<null>("check_port_forward_target", { id }),
+	savePortForward: (id: string, profileId: string, name: string, listenPort: number) => __TAURI_INVOKE<SessionProfile_Serialize>("save_port_forward", { id, profileId, name, listenPort }),
 	listPortForwards: () => __TAURI_INVOKE<PortForward[]>("list_port_forwards"),
 	stopPortForward: (id: string) => __TAURI_INVOKE<null>("stop_port_forward", { id }),
 	removePortForward: (id: string) => __TAURI_INVOKE<null>("remove_port_forward", { id }),
@@ -1265,14 +1267,18 @@ export type PortForward = {
 	owner: string,
 	address: string,
 	spec: PortForwardSpec,
+	requestedListenPort: number,
 	status: string,
 	error: string | null,
+	localPortInUse: boolean,
+	targetConnection: TargetConnection | null,
 	connections: number,
 	sentBytes: number,
 	receivedBytes: number,
 };
 
 export type PortForwardSpec = {
+	name?: string | null,
 	direction: Direction,
 	listenHost: string,
 	listenPort: number,
@@ -1729,6 +1735,8 @@ export type StateEvent = {
 	state: string,
 	message: string | null,
 };
+
+export type TargetConnection = { status: "connected" } | { status: "failed"; error: string };
 
 export type TextFile = {
 	path: string,

@@ -9,6 +9,8 @@ use russh::{client::Msg, Channel};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
+    io::ErrorKind,
+    net::SocketAddr,
     pin::Pin,
     sync::{
         atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -53,6 +55,8 @@ fn cleanup_pending_message(direction: &Direction) -> &'static str {
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "bindings", serde(rename = "PortForwardSpec"))]
 pub struct Spec {
+    #[serde(default)]
+    pub name: Option<String>,
     pub direction: Direction,
     pub listen_host: String,
     pub listen_port: u16,
@@ -67,6 +71,28 @@ pub struct Spec {
     #[serde(default)]
     pub target_port: Option<u16>,
 }
+
+impl Spec {
+    pub(crate) fn same_route(&self, other: &Self) -> bool {
+        self.listen_port == other.listen_port && self.same_target(other)
+    }
+
+    pub(crate) fn same_target(&self, other: &Self) -> bool {
+        self.direction == other.direction
+            && self.listen_host == other.listen_host
+            && self.target_host == other.target_host
+            && self.target_port == other.target_port
+    }
+}
+
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum TargetConnection {
+    Connected,
+    Failed { error: String },
+}
+
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,14 +102,18 @@ pub struct Snapshot {
     pub owner: String,
     pub address: String,
     pub spec: Spec,
+    pub requested_listen_port: u16,
     pub status: String,
     pub error: Option<String>,
+    pub local_port_in_use: bool,
+    pub target_connection: Option<TargetConnection>,
     pub connections: usize,
     pub sent_bytes: u64,
     pub received_bytes: u64,
 }
 struct Job {
     snapshot: Mutex<Snapshot>,
+    transport: Weak<SharedTransport>,
     control: Control,
     done: watch::Sender<bool>,
     connections: AtomicUsize,
@@ -230,13 +260,17 @@ impl Forwards {
                 id: uuid::Uuid::new_v4().to_string(),
                 owner: owner.into(),
                 address,
+                requested_listen_port: spec.listen_port,
                 spec,
                 status: "starting".into(),
                 error: None,
+                local_port_in_use: false,
+                target_connection: None,
                 connections: 0,
                 sent_bytes: 0,
                 received_bytes: 0,
             }),
+            transport: Arc::downgrade(&transport),
             control: Control::default(),
             done: watch::channel(false).0,
             connections: AtomicUsize::new(0),
@@ -302,6 +336,41 @@ impl Forwards {
         rows.sort_by(|a, b| a.id.cmp(&b.id));
         rows
     }
+
+    fn listening_local(&self, id: &str) -> Result<(Arc<Job>, Snapshot)> {
+        let job = self
+            .jobs
+            .lock()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| AppError::new("tunnel not found"))?;
+        let row = job.snapshot();
+        if row.spec.direction != Direction::Local
+            || row.status != "listening"
+            || job.control.value() != 0
+        {
+            return Err(AppError::new("the local tunnel is no longer listening"));
+        }
+        Ok((job, row))
+    }
+
+    pub fn listening_local_snapshot(&self, id: &str) -> Result<Snapshot> {
+        self.listening_local(id).map(|(_, row)| row)
+    }
+
+    pub async fn check_target(&self, id: &str) -> Result<()> {
+        let (job, row) = self.listening_local(id)?;
+        let transport = job
+            .transport
+            .upgrade()
+            .ok_or_else(|| AppError::new("SSH connection closed"))?;
+        let origin = SocketAddr::from(([127, 0, 0, 1], 0));
+        // The channel closes on drop. This checks the TCP destination without
+        // sending an HTTP request or relying on traffic from the browser.
+        connect_target(&job, &transport, &row.spec, origin).await?;
+        Ok(())
+    }
+
     pub async fn stop(&self, id: &str) -> Result<()> {
         let job = self
             .jobs
@@ -403,7 +472,18 @@ async fn run(
         // A Dynamic forward listens locally like a Local one; only what an
         // accepted connection is bridged to differs.
         Direction::Local | Direction::Dynamic => {
-            let listener = tokio::select! {_=job.control.stopped()=>return Ok(()),result=tokio::time::timeout(Duration::from_secs(5),TcpListener::bind((spec.listen_host.as_str(),spec.listen_port)))=>result.map_err(|_|AppError::new("local listener binding timed out"))??};
+            let bound = tokio::select! {
+                _ = job.control.stopped() => return Ok(()),
+                result = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    TcpListener::bind((spec.listen_host.as_str(), spec.listen_port)),
+                ) => result.map_err(|_| AppError::new("local listener binding timed out"))?,
+            };
+            let listener = bound.inspect_err(|error| {
+                if error.kind() == ErrorKind::AddrInUse && spec.listen_port != 0 {
+                    job.snapshot.lock().local_port_in_use = true;
+                }
+            })?;
             spec.listen_port = listener.local_addr()?.port();
             Some(listener)
         }
@@ -448,16 +528,8 @@ async fn run(
                         serve_socks5(job,transport,socket).await;
                         return;
                     }
-                    let (target_host,target_port)=match (&spec.target_host,spec.target_port) {(Some(host),Some(port))=>(host.as_str(),port),_=>{job.snapshot.lock().error=Some("forward target is missing".into());return;}};
-                    let origin_host=origin.ip().to_string();
-                    let channel=tokio::select!{_ =job.control.stopped()=>return, result=tokio::time::timeout(Duration::from_secs(5),transport.direct_tcpip(target_host,target_port,&origin_host,origin.port()))=>result};
-                    match channel {
-                        Ok(Ok(channel))=>bridge(job,channel,socket,&transport).await,
-                        // One client's failure is not the tunnel's: the forward
-                        // is still listening and may be serving others, and an
-                        // error written here is never cleared.
-                        Ok(Err(e))=>note_client_failure(&job,transport.is_closed(),&e),
-                        Err(_)=>note_client_failure(&job,transport.is_closed(),&AppError::new("target connection timed out")),
+                    if let Ok(channel) = connect_target(&job, &transport, &spec, origin).await {
+                        bridge(job, channel, socket, &transport).await;
                     }
                 });},Err(error)=>{result=Err(error.into());break;}}
             },
@@ -491,6 +563,40 @@ async fn run(
     while let Ok(channel) = incoming.try_recv() {
         drop(channel.into_stream());
     }
+    result
+}
+
+async fn connect_target(
+    job: &Job,
+    transport: &SharedTransport,
+    spec: &Spec,
+    origin: SocketAddr,
+) -> Result<russh::ChannelStream<Msg>> {
+    let (Some(host), Some(port)) = (&spec.target_host, spec.target_port) else {
+        return Err(AppError::new("forward target is missing"));
+    };
+    let origin_host = origin.ip().to_string();
+    let result = tokio::select! {
+        biased;
+        _ = job.control.stopped() => return Err(AppError::new("the local tunnel stopped")),
+        result = tokio::time::timeout(
+            Duration::from_secs(5),
+            transport.direct_tcpip(host, port, &origin_host, origin.port()),
+        ) => result.unwrap_or_else(|_| Err(AppError::new("target connection timed out"))),
+    };
+    if transport.is_closed() {
+        return Err(AppError::new("SSH connection closed"));
+    }
+    let mut row = job.snapshot.lock();
+    if row.status != "listening" || job.control.value() != 0 {
+        return Err(AppError::new("the local tunnel stopped"));
+    }
+    row.target_connection = Some(match &result {
+        Ok(_) => TargetConnection::Connected,
+        Err(error) => TargetConnection::Failed {
+            error: error.to_string(),
+        },
+    });
     result
 }
 struct CountedStream<S> {
@@ -878,18 +984,23 @@ mod tests {
                 owner: "s-1".into(),
                 address: "127.0.0.1:8080".into(),
                 spec: Spec {
+                    name: None,
                     direction: Direction::Local,
                     listen_host: "127.0.0.1".into(),
                     listen_port: 8080,
                     target_host: Some("example.test".into()),
                     target_port: Some(80),
                 },
+                requested_listen_port: 8080,
                 status: "starting".into(),
                 error: None,
+                local_port_in_use: false,
+                target_connection: None,
                 connections: 0,
                 sent_bytes: 0,
                 received_bytes: 0,
             }),
+            transport: Weak::new(),
             control: Control::default(),
             done: watch::channel(false).0,
             connections: AtomicUsize::new(0),
@@ -1048,6 +1159,7 @@ mod tests {
         .await;
         let manager = Forwards::default();
         let spec = Spec {
+            name: None,
             direction: Direction::Remote,
             listen_host: "127.0.0.1".into(),
             listen_port: 0,
@@ -1173,6 +1285,7 @@ mod tests {
                 address.clone(),
                 transport.clone(),
                 Spec {
+                    name: None,
                     direction: Direction::Remote,
                     listen_host: "127.0.0.1".into(),
                     listen_port: 0,
@@ -1201,6 +1314,7 @@ mod tests {
                 address.clone(),
                 transport.clone(),
                 Spec {
+                    name: None,
                     direction: Direction::Local,
                     listen_host: "127.0.0.1".into(),
                     listen_port: 0,
@@ -1211,6 +1325,7 @@ mod tests {
             .unwrap();
         let local = settled(&manager, &local.id).await;
         assert_eq!(local.status, "listening", "{:?}", local.error);
+        assert!(local.target_connection.is_none());
         let mut socket = TcpStream::connect(("127.0.0.1", local.spec.listen_port))
             .await
             .unwrap();
@@ -1223,6 +1338,13 @@ mod tests {
             .unwrap();
         assert_eq!(returned, payload);
         let rows = manager.list();
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.id == local.id)
+                .unwrap()
+                .target_connection,
+            Some(TargetConnection::Connected),
+        );
         for id in [&local.id, &remote.id] {
             let row = rows.iter().find(|r| &r.id == id).unwrap();
             assert_eq!(row.sent_bytes, payload.len() as u64);
@@ -1242,6 +1364,8 @@ mod tests {
             .unwrap();
         let conflict = settled(&manager, &conflict.id).await;
         assert_eq!(conflict.status, "error");
+        assert!(conflict.local_port_in_use);
+        assert_eq!(conflict.requested_listen_port, local.spec.listen_port);
         assert!(conflict.error.is_some());
         let denied = manager
             .start(
@@ -1249,6 +1373,7 @@ mod tests {
                 address.clone(),
                 transport.clone(),
                 Spec {
+                    name: None,
                     direction: Direction::Remote,
                     listen_host: "127.0.0.1".into(),
                     listen_port: port.parse().unwrap(),
@@ -1292,6 +1417,44 @@ mod tests {
             .direct_tcpip("127.0.0.1", remote.spec.listen_port, "127.0.0.1", 0)
             .await
             .is_err());
+        let diagnostic = manager
+            .start(
+                "local-owner",
+                address,
+                transport.clone(),
+                Spec {
+                    listen_port: 0,
+                    ..local.spec.clone()
+                },
+            )
+            .unwrap();
+        assert_eq!(settled(&manager, &diagnostic.id).await.status, "listening");
+        assert!(manager.check_target(&diagnostic.id).await.is_err());
+        let unavailable = settled(&manager, &diagnostic.id).await;
+        assert_eq!(unavailable.status, "listening");
+        assert!(unavailable.error.is_none());
+        assert!(matches!(
+            unavailable.target_connection,
+            Some(TargetConnection::Failed { .. })
+        ));
+        let restarted = manager
+            .start(
+                "remote-owner",
+                remote.address.clone(),
+                transport.clone(),
+                remote.spec.clone(),
+            )
+            .unwrap();
+        assert_eq!(settled(&manager, &restarted.id).await.status, "listening");
+        manager.check_target(&diagnostic.id).await.unwrap();
+        assert_eq!(
+            settled(&manager, &diagnostic.id).await.target_connection,
+            Some(TargetConnection::Connected)
+        );
+        for id in [&diagnostic.id, &restarted.id] {
+            manager.stop(id).await.unwrap();
+            manager.remove(id).unwrap();
+        }
         let alive = crate::session::exec::run(
             transport.clone(),
             "printf alive",
@@ -1345,6 +1508,7 @@ mod tests {
                 address.clone(),
                 transport.clone(),
                 Spec {
+                    name: None,
                     direction: Direction::Dynamic,
                     listen_host: "127.0.0.1".into(),
                     listen_port: 0,
@@ -1445,6 +1609,7 @@ mod tests {
     #[test]
     fn hosts_and_zero_target_are_validated() {
         let mut spec = Spec {
+            name: None,
             direction: Direction::Local,
             listen_host: "127.0.0.1".into(),
             listen_port: 0,
@@ -1459,6 +1624,7 @@ mod tests {
         assert!(validate(&spec).is_err());
         // A Dynamic forward names no target at all.
         let mut dynamic = Spec {
+            name: None,
             direction: Direction::Dynamic,
             listen_host: "127.0.0.1".into(),
             listen_port: 1080,
@@ -1541,6 +1707,7 @@ mod tests {
                     address.clone(),
                     transport.clone(),
                     Spec {
+                        name: None,
                         direction: Direction::Remote,
                         listen_host: requested.into(),
                         listen_port: 0,

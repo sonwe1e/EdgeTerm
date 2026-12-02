@@ -1,5 +1,8 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
+import * as api from "./api";
 import type { PortForward, PortForwardSpec } from "./api";
 import { errorText } from "./errorInfo";
+import { endpoint } from "./forwardRoute";
 import { t } from "./i18n";
 import type { SessionKind } from "./types";
 
@@ -56,10 +59,11 @@ function bareHostname(hostname: string): string {
   return bare.replace(/\.$/, "").toLowerCase();
 }
 
-/** The address the SSH server dials for a link to its own listener. */
-function remoteTarget(hostname: string): string {
+/** The address the SSH server dials for a wildcard or loopback listener. */
+export function remoteTarget(hostname: string): string {
   switch (hostname) {
     // A wildcard listener accepts the loopback of the same address family.
+    case "*":
     case "0.0.0.0":
       return "127.0.0.1";
     case "::":
@@ -112,7 +116,7 @@ export function classifyTerminalUrl(
   const parsed = parseWebUrl(rawUrl);
   if (!parsed) return direct;
   const hostname = bareHostname(parsed.hostname);
-  if (!LOOPBACK_HOSTS.has(hostname)) return direct;
+  if (!LOOPBACK_HOSTS.has(hostname) && !/^127(?:\.\d{1,3}){3}$/.test(hostname)) return direct;
   return {
     kind: "forward",
     targetHost: remoteTarget(hostname),
@@ -121,11 +125,9 @@ export function classifyTerminalUrl(
   };
 }
 
-/** A local listener exposed by one tunnel. */
-interface LocalRoute {
-  /** Host for the browser URL; an IPv6 literal keeps its brackets. */
-  host: string;
-  port: number;
+export interface RemoteService {
+  targetHost: string;
+  targetPort: number;
 }
 
 export interface RemotePreviewDeps {
@@ -133,6 +135,7 @@ export interface RemotePreviewDeps {
   listForwards: () => Promise<PortForward[]>;
   stopForward: (id: string) => Promise<void>;
   removeForward: (id: string) => Promise<void>;
+  checkTarget: (id: string) => Promise<void>;
   /** Opens a URL in the system browser; rejects when it cannot. */
   openUrl: (url: string) => Promise<void>;
   /** Test seam for the poll interval; defaults to a real timer. */
@@ -142,107 +145,79 @@ export interface RemotePreviewDeps {
 /** Reports a message on the terminal's status line; `error` paints it as one. */
 type StatusNotify = (message: string, error?: boolean) => void;
 
-export interface RemotePreview {
-  /**
-   * Opens `uri` for a session. A link to the server's own loopback reuses or
-   * starts a tunnel owned by `sessionId`, waits until it listens, then opens
-   * the assigned local port with the link's path, query and fragment intact.
-   */
-  openSessionUrl(
-    sessionId: string,
-    sessionKind: SessionKind | null | undefined,
-    uri: string,
-    notify?: StatusNotify,
-  ): Promise<void>;
-}
-
-interface PendingTunnel {
-  route: Promise<LocalRoute | null>;
-  /** URLs this batch already opened, so a double click still opens one tab. */
-  opened: Set<string>;
-}
-
 const READY_ATTEMPTS = Math.ceil(TUNNEL_READY_TIMEOUT_MS / TUNNEL_READY_POLL_MS);
 
-/** The host a browser on this machine can use for a tunnel's listener. */
-function browserHost(listenHost: string): string {
-  const host = bareHostname(listenHost.trim());
-  if (!host || host === "0.0.0.0") return "127.0.0.1";
-  if (host === "::") return "[::1]";
-  return host.includes(":") ? `[${host}]` : host;
-}
-
-function routeOf(row: PortForward): LocalRoute {
-  return { host: browserHost(row.spec.listenHost), port: row.spec.listenPort };
+/** Address usable by a client on this machine once the listener is ready. */
+export function localTunnelAddress(row: PortForward): string {
+  const host = bareHostname(row.spec.listenHost.trim());
+  const connectHost = host === "::" ? "::1" : host === "0.0.0.0" ? "127.0.0.1" : host;
+  return endpoint(connectHost, row.spec.listenPort, "");
 }
 
 /** Whether `row` is the tunnel this session would reuse for that endpoint. */
-function ownsEndpoint(
-  row: PortForward,
-  owner: string,
-  targetHost: string,
-  targetPort: number,
-): boolean {
+function ownsEndpoint(row: PortForward, owner: string, target: RemoteService): boolean {
   return (
     row.owner === owner &&
     row.spec.direction === "local" &&
-    (row.spec.targetHost ?? "").trim() === targetHost &&
-    (row.spec.targetPort ?? 0) === targetPort &&
-    (row.status === "starting" || row.status === "listening")
+    bareHostname((row.spec.targetHost ?? "").trim()) === bareHostname(target.targetHost) &&
+    row.spec.targetPort === target.targetPort
   );
 }
 
+function share<T>(
+  pending: Map<string, Promise<T>>,
+  key: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  const existing = pending.get(key);
+  if (existing) return existing;
+  const work = run();
+  pending.set(key, work);
+  const clear = () => pending.delete(key);
+  void work.then(clear, clear);
+  return work;
+}
+
 /**
- * A per-window preview factory. The returned instance remembers the tunnel it
- * is bringing up per (session, remote host, remote port), so a second click on
- * the same endpoint joins that work instead of starting another forward.
- * Nothing stops a working tunnel: it lives until the user stops it in the
- * Tunnels list or the session itself closes.
+ * Terminal links and the service list share the same pending tunnel per owner
+ * and target. A listening tunnel belongs to the session after a request ends.
  */
-export function createRemotePreview(deps: RemotePreviewDeps): RemotePreview {
+export function createRemotePreview(deps: RemotePreviewDeps) {
   const sleep = deps.sleep ?? defaultSleep;
-  const pending = new Map<string, PendingTunnel>();
+  const pending = new Map<string, Promise<PortForward>>();
+  const opening = new Map<string, Promise<string>>();
 
-  function fail(notify: StatusNotify | undefined, uri: string, error: string): null {
-    notify?.(t("status.linkOpenFailed", { path: uri, error }), true);
-    return null;
-  }
-
-  async function openInBrowser(uri: string, notify: StatusNotify | undefined): Promise<boolean> {
+  async function openInBrowser(uri: string): Promise<void> {
     try {
       await deps.openUrl(uri);
-      return true;
     } catch (error) {
-      notify?.(t("status.linkOpenError", { error: errorText(error) }), true);
-      return false;
+      throw new Error(t("status.linkOpenError", { error: errorText(error) }));
     }
   }
 
-  async function readRow(id: string): Promise<PortForward | null> {
-    const rows = await deps.listForwards();
-    return rows.find((row) => row.id === id) ?? null;
+  function startError(row: PortForward): Error {
+    return new Error(
+      row.localPortInUse
+        ? t("forward.localPortInUse", { port: row.requestedListenPort })
+        : (row.error ?? t("forward.tunnelStartFailed")),
+    );
   }
 
-  async function waitUntilReady(
-    initial: PortForward,
-    uri: string,
-    notify: StatusNotify | undefined,
-  ): Promise<LocalRoute | null> {
+  async function waitUntilReady(initial: PortForward): Promise<PortForward> {
     let row = initial;
-    for (let attempt = 0; attempt < READY_ATTEMPTS; attempt++) {
-      if (row.status === "listening") return routeOf(row);
-      if (row.status === "error") {
-        return fail(notify, uri, row.error ?? "the tunnel failed before it was ready");
-      }
+    for (let attempt = 0; attempt <= READY_ATTEMPTS; attempt++) {
+      if (row.status === "listening") return row;
+      if (row.status === "error") throw startError(row);
       if (row.status === "stopped" || row.status === "stopping") {
-        return fail(notify, uri, "the tunnel stopped before it was ready");
+        throw new Error(t("forward.tunnelStoppedBeforeReady"));
       }
+      if (attempt === READY_ATTEMPTS) break;
       await sleep(TUNNEL_READY_POLL_MS);
-      const next = await readRow(row.id);
-      if (!next) return fail(notify, uri, "the tunnel disappeared before it was ready");
+      const next = (await deps.listForwards()).find((entry) => entry.id === row.id);
+      if (!next) throw new Error(t("forward.tunnelStoppedBeforeReady"));
       row = next;
     }
-    return fail(notify, uri, "the tunnel did not start listening in time");
+    throw new Error(t("forward.tunnelStartTimeout"));
   }
 
   /** Stops and forgets a tunnel this click created but could not use. */
@@ -261,45 +236,75 @@ export function createRemotePreview(deps: RemotePreviewDeps): RemotePreview {
   }
 
   async function startOrReuse(
-    sessionId: string,
-    targetHost: string,
-    targetPort: number,
-    uri: string,
-    notify: StatusNotify | undefined,
-  ): Promise<LocalRoute | null> {
-    let created: string | null = null;
+    owner: string,
+    target: RemoteService,
+    automatic: boolean,
+    onStarting?: () => void,
+  ): Promise<PortForward> {
+    const rows = await deps.listForwards().catch(() => []);
+    const matching = rows.filter(
+      (row) => ownsEndpoint(row, owner, target) && (!automatic || row.requestedListenPort === 0),
+    );
+    const existing =
+      matching.find((row) => row.status === "listening") ??
+      matching.find((row) => row.status === "starting");
+    if (existing) return waitUntilReady(existing);
+    const conflict = matching.find((row) => row.status === "error" && row.localPortInUse);
+    if (conflict) throw startError(conflict);
+
+    onStarting?.();
+    const started = await deps.startForward(owner, {
+      direction: "local",
+      listenHost: "127.0.0.1",
+      listenPort: 0,
+      targetHost: target.targetHost,
+      targetPort: target.targetPort,
+    });
     try {
-      let existing: PortForward | null = null;
-      try {
-        const rows = await deps.listForwards();
-        existing = rows.find((row) => ownsEndpoint(row, sessionId, targetHost, targetPort)) ?? null;
-      } catch {
-        // Without the list, starting a fresh tunnel is still the best effort:
-        // a duplicate is better than a click that does nothing.
-      }
-      if (existing) return await waitUntilReady(existing, uri, notify);
-      notify?.(t("status.linkForwarding", { url: uri }));
-      const started = await deps.startForward(sessionId, {
-        direction: "local",
-        listenHost: "127.0.0.1",
-        listenPort: 0,
-        targetHost,
-        targetPort,
-      });
-      created = started.id;
-      const route = await waitUntilReady(started, uri, notify);
-      if (route) {
-        created = null;
-        return route;
-      }
-      return null;
+      return await waitUntilReady(started);
     } catch (error) {
-      return fail(notify, uri, errorText(error));
-    } finally {
       // Only a tunnel this click started is ever torn down: a forward the user
       // made in the Tunnels list belongs to them even when it is unusable.
-      if (created) await discard(created);
+      await discard(started.id);
+      throw error;
     }
+  }
+
+  function ensureTunnel(
+    owner: string,
+    target: RemoteService,
+    options: { automatic?: boolean; onStarting?: () => void } = {},
+  ): Promise<PortForward> {
+    const { automatic = false, onStarting } = options;
+    const key = JSON.stringify([
+      owner,
+      bareHostname(target.targetHost),
+      target.targetPort,
+      automatic,
+    ]);
+    return share(pending, key, () => startOrReuse(owner, target, automatic, onStarting));
+  }
+
+  async function checkTarget(row: PortForward): Promise<void> {
+    try {
+      await deps.checkTarget(row.id);
+    } catch (error) {
+      throw new Error(
+        t("forward.remoteConnectionFailed", {
+          target: endpoint(row.spec.targetHost ?? "", row.spec.targetPort ?? 0, ""),
+          error: errorText(error),
+        }),
+      );
+    }
+  }
+
+  function openTunnel(row: PortForward, scheme: "http" | "https" = "http", suffix = "/") {
+    const url = `${scheme}://${localTunnelAddress(row)}${suffix}`;
+    return share(opening, `${row.id}\u0000${url}`, async () => {
+      await checkTarget(row);
+      await openInBrowser(url);
+      return url;
+    });
   }
 
   async function openSessionUrl(
@@ -309,34 +314,46 @@ export function createRemotePreview(deps: RemotePreviewDeps): RemotePreview {
     notify?: StatusNotify,
   ): Promise<void> {
     const decision = classifyTerminalUrl(sessionKind, uri);
-    if (decision.kind === "direct" || !sessionId) {
-      await openInBrowser(uri, notify);
+    if (decision.kind === "direct") {
+      try {
+        await openInBrowser(uri);
+      } catch (error) {
+        notify?.(errorText(error), true);
+      }
       return;
     }
-    const key = `${sessionId}\u0000${decision.targetHost}\u0000${decision.targetPort}`;
-    let entry = pending.get(key);
-    if (!entry) {
-      const created: PendingTunnel = {
-        route: startOrReuse(sessionId, decision.targetHost, decision.targetPort, uri, notify),
-        opened: new Set(),
-      };
-      pending.set(key, created);
-      const clear = () => {
-        if (pending.get(key) === created) pending.delete(key);
-      };
-      void created.route.then(clear, clear);
-      entry = created;
+    if (!sessionId) {
+      notify?.(t("status.linkReconnect"), true);
+      return;
     }
-    const route = await entry.route;
-    if (!route) return;
-    const scheme = parseWebUrl(uri)?.scheme ?? "http";
-    const localUrl = `${scheme}://${route.host}:${route.port}${decision.suffixPath}`;
-    if (entry.opened.has(localUrl)) return;
-    entry.opened.add(localUrl);
-    if (await openInBrowser(localUrl, notify)) {
+    let row: PortForward;
+    try {
+      row = await ensureTunnel(sessionId, decision, {
+        onStarting: () => notify?.(t("status.linkForwarding", { url: uri })),
+      });
+    } catch (error) {
+      notify?.(t("status.linkOpenFailed", { path: uri, error: errorText(error) }), true);
+      return;
+    }
+    try {
+      const localUrl = await openTunnel(row, parseWebUrl(uri)?.scheme, decision.suffixPath);
       notify?.(t("status.linkOpened", { url: localUrl }));
+    } catch (error) {
+      notify?.(errorText(error), true);
     }
   }
 
-  return { openSessionUrl };
+  return { ensureTunnel, checkTarget, openTunnel, openSessionUrl };
 }
+
+let previews: ReturnType<typeof createRemotePreview> | undefined;
+
+export const remotePreview = () =>
+  (previews ??= createRemotePreview({
+    startForward: api.startPortForward,
+    listForwards: api.listPortForwards,
+    stopForward: api.stopPortForward,
+    removeForward: api.removePortForward,
+    checkTarget: api.checkPortForwardTarget,
+    openUrl,
+  }));

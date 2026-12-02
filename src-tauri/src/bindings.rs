@@ -81,6 +81,8 @@ fn export_bindings() {
             commands::recover_transfer,
             commands::discard_recoverable_transfer,
             commands::start_port_forward,
+            commands::check_port_forward_target,
+            commands::save_port_forward,
             commands::list_port_forwards,
             commands::stop_port_forward,
             commands::remove_port_forward,

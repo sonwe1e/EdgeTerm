@@ -34,4 +34,13 @@ it("carries listener direction, ownership and cancellable discovery through prod
   expect(invoke).toHaveBeenLastCalledWith("remove_port_forward", { id: "job" });
   await api.listPortForwards();
   expect(invoke).toHaveBeenLastCalledWith("list_port_forwards", {});
+  await api.checkPortForwardTarget("job");
+  expect(invoke).toHaveBeenLastCalledWith("check_port_forward_target", { id: "job" });
+  await api.savePortForward("job", "profile", "Experiment A", 0);
+  expect(invoke).toHaveBeenLastCalledWith("save_port_forward", {
+    id: "job",
+    profileId: "profile",
+    name: "Experiment A",
+    listenPort: 0,
+  });
 });

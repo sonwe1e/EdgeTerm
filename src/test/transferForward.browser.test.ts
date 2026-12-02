@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import App from "../App";
+import { pendingSessionInfo } from "../actions";
+import type { PortForward } from "../api";
 import { useFileTransfers } from "../fileTransfers";
 import { useStore } from "../store";
 import {
@@ -22,15 +24,28 @@ import "../styles.css";
  */
 
 let serial = 0;
+let tunnel: PortForward | null = null;
+const opened: string[] = [];
 window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
   metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
   transformCallback: () => ++serial,
   unregisterCallback() {},
-  async invoke(command: string) {
+  async invoke(command: string, args?: { url?: string }) {
     if (command === "plugin:event|listen") return ++serial;
     if (command === "plugin:app|version") return "1.7.7";
     if (command === "portable_mode") return false;
+    if (command === "discover_listening_ports")
+      return {
+        status: "ok",
+        ports: [{ host: "127.0.0.1", port: 6006, process: "tensorboard" }],
+        truncated: false,
+      };
+    if (command === "list_port_forwards") return tunnel ? [tunnel] : [];
+    if (command === "check_port_forward_target" && tunnel) {
+      tunnel = { ...tunnel, targetConnection: { status: "connected" } };
+    }
+    if (command === "plugin:opener|open_url" && args?.url) opened.push(args.url);
     if (command.startsWith("list_")) return [];
     return null;
   },
@@ -120,6 +135,8 @@ describe("status bar surfaces", () => {
 
   afterEach(async () => {
     await browserAfterEach();
+    tunnel = null;
+    opened.length = 0;
     useStore.setState(initial, true);
     useFileTransfers.setState(transfersInitial, true);
   });
@@ -175,5 +192,54 @@ describe("status bar surfaces", () => {
         0,
       );
     }
+  });
+
+  it("opens a service from the active SSH tab and keeps the target and listener states readable", async () => {
+    await page.viewport(900, 560);
+    useStore.setState({ ...initial, gpuRenderer: false });
+    useStore.getState().setLanguage("en");
+    useStore.getState().setTheme("dark");
+    const profile = {
+      id: "training-a",
+      name: "Training A",
+      kind: "ssh",
+      host: "training-a.test",
+    } as const;
+    useStore.getState().addTab(pendingSessionInfo("s-1", profile), profile, "connected");
+    tunnel = {
+      id: "tensorboard-tunnel",
+      owner: "s-1",
+      address: "training-a.test:22",
+      spec: {
+        direction: "local",
+        listenHost: "127.0.0.1",
+        listenPort: 41606,
+        targetHost: "127.0.0.1",
+        targetPort: 6006,
+      },
+      requestedListenPort: 0,
+      status: "listening",
+      error: null,
+      localPortInUse: false,
+      targetConnection: { status: "failed", error: "Connection refused" },
+      connections: 0,
+      sentBytes: 0,
+      receivedBytes: 0,
+    };
+    mount(h(StrictMode, null, h(App)));
+    await twoFrames();
+    await page.getByRole("button", { name: "Tunnels (1)", exact: true }).click();
+    await until(() => document.querySelector(".forward-popover .forward-listener") !== null);
+    const panel = document.querySelector<HTMLElement>(".forward-popover");
+    expect(panel).not.toBeNull();
+    if (!panel) return;
+    expect(panel.querySelector(".forward-service-context")?.textContent).toContain("Training A");
+    expect(panel.textContent).toContain("Local port listening");
+    expect(panel.textContent).toContain("Connection refused");
+    await audit(panel, "tunnel centre with active SSH and a failed remote target");
+    await page.getByRole("button", { name: "Open 127.0.0.1:6006 in browser (HTTP)" }).click();
+    await until(() => panel.textContent?.includes("Remote target connected") ?? false);
+    expect(opened).toEqual(["http://127.0.0.1:41606/"]);
+    expect(panel.textContent).toContain("Remote target connected");
   });
 });

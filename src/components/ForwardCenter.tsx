@@ -1,15 +1,17 @@
-import { memo, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { memo, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { errorText } from "../errorInfo";
 import * as api from "../api";
 import { endpoint } from "../forwardRoute";
 import { transferBytes } from "../fileTransfers";
-import { useActiveTab, useStore } from "../store";
-import { VirtualFileRows } from "./VirtualFileRows";
+import { tabTitle, useActiveTab, useStore } from "../store";
 import { ask } from "../nativeDialog";
 import { StatusPopover } from "./StatusPopover";
 import { focusPopoverTrigger, usePopoverDismiss } from "./usePopoverDismiss";
 import { useT } from "../useT";
 import type { MessageKey } from "../i18n";
+import { localTunnelAddress, remotePreview, type RemoteService } from "../remotePreview";
+import { writeSystemClipboard } from "../systemClipboard";
+import { ForwardServices, type ServiceAction } from "./ForwardServices";
 
 const defaults: api.PortForwardSpec = {
   direction: "local",
@@ -36,12 +38,14 @@ const STATUS_LABEL: Record<string, MessageKey> = {
   stopped: "forward.statusStopped",
   error: "forward.statusError",
 };
-const DISCOVERY_ID = "forward-discovery";
-
 const active = (row: api.PortForward) => ["starting", "listening", "stopping"].includes(row.status);
 const loopback = (host: string) => ["127.0.0.1", "::1", "localhost"].includes(host.toLowerCase());
 
-export const ForwardCenter = memo(function ForwardCenter() {
+interface Props {
+  onSaveSession?: (id: string, forward: api.PortForwardSpec) => void;
+}
+
+export const ForwardCenter = memo(function ForwardCenter({ onSaveSession }: Props) {
   const t = useT();
   const statusLabel = (status: string) => {
     const key = STATUS_LABEL[status];
@@ -51,21 +55,30 @@ export const ForwardCenter = memo(function ForwardCenter() {
   const owner = tab?.info.id;
   const eligible =
     tab?.state === "connected" && (tab.info.kind === "ssh" || tab.info.kind === "sftp");
+  const profile = useStore((state) =>
+    state.profiles.find((item) => item.id === tab?.info.profileId),
+  );
   const [open, setOpen] = useState(false);
+  const tabs = useStore((state) => (open ? state.tabs : null));
   const container = useRef<HTMLDivElement>(null);
   usePopoverDismiss(open, () => setOpen(false), container);
   const [visible, setVisible] = useState(() => !document.hidden);
   const [rows, setRows] = useState<api.PortForward[]>([]);
   const [spec, setSpec] = useState(defaults);
-  const [discovery, setDiscovery] = useState<api.PortDiscovery | null>(null);
-  const [discoveryOpen, setDiscoveryOpen] = useState(false);
-  const [scanning, setScanning] = useState(false);
+  const [customOpen, setCustomOpen] = useState(false);
+  const customId = useId();
+  const targetPortInput = useRef<HTMLInputElement>(null);
+  const [saveDraft, setSaveDraft] = useState<{
+    id: string;
+    name: string;
+    listenPort: string;
+  } | null>(null);
+  const saveNameInput = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
-  const [scanError, setScanError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true);
-  const scan = useRef<string | null>(null);
   const mutation = useRef(0);
   useEffect(() => {
     mounted.current = true;
@@ -80,10 +93,17 @@ export const ForwardCenter = memo(function ForwardCenter() {
   }, []);
   useEffect(() => {
     setSpec(defaults);
+    setCustomOpen(false);
+    setSaveDraft(null);
     setError(null);
+    setNotice(null);
     setBusy(false);
     ++mutation.current;
-  }, [owner]);
+  }, [owner, eligible]);
+  const saveId = saveDraft?.id;
+  useEffect(() => {
+    if (saveId) saveNameInput.current?.focus();
+  }, [saveId]);
   useEffect(() => {
     if (!visible) return;
     let disposed = false;
@@ -104,57 +124,24 @@ export const ForwardCenter = memo(function ForwardCenter() {
       clearTimeout(timer);
     };
   }, [open, visible, refresh]);
-  useEffect(() => {
-    setDiscovery(null);
-    setScanError(null);
-    setScanning(false);
-    // Scanning only runs while the picker is expanded: a collapsed section
-    // must not keep asking the server for listeners.
-    if (!open || !discoveryOpen || !visible || !eligible || !owner) return;
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      const requestId = crypto.randomUUID();
-      scan.current = requestId;
-      setScanning(true);
-      let unsupported = false;
-      try {
-        const found = await api.discoverListeningPorts(owner, requestId);
-        if (!disposed && scan.current === requestId) {
-          setDiscovery(found);
-          setScanError(null);
-          unsupported = found.status === "unsupported";
-        }
-      } catch (e) {
-        if (!disposed && scan.current === requestId) setScanError(errorText(e));
-      } finally {
-        if (!disposed && scan.current === requestId) {
-          scan.current = null;
-          setScanning(false);
-        }
-        if (!disposed && !unsupported) timer = setTimeout(poll, 5000);
-      }
-    };
-    void poll();
-    return () => {
-      disposed = true;
-      clearTimeout(timer);
-      const requestId = scan.current;
-      scan.current = null;
-      if (requestId) void api.cancelPortDiscovery(requestId).catch(() => {});
-    };
-  }, [open, discoveryOpen, visible, eligible, owner, refresh]);
-  const perform = async (operation: () => Promise<unknown>) => {
+  const perform = async (operation: () => Promise<unknown>, onSuccess?: () => void) => {
     const version = ++mutation.current;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
-      await operation();
-      if (mounted.current && mutation.current === version) setRefresh((value) => value + 1);
+      const message = await operation();
+      if (mounted.current && mutation.current === version) {
+        if (typeof message === "string") setNotice(message);
+        onSuccess?.();
+      }
     } catch (e) {
       if (mounted.current && mutation.current === version) setError(errorText(e));
     } finally {
-      if (mounted.current && mutation.current === version) setBusy(false);
+      if (mounted.current && mutation.current === version) {
+        setRefresh((value) => value + 1);
+        setBusy(false);
+      }
     }
   };
   const count = rows.filter(active).length;
@@ -180,13 +167,92 @@ export const ForwardCenter = memo(function ForwardCenter() {
         (spec.targetPort ?? 0) >= 1 &&
         (spec.targetPort ?? 0) <= 65535));
   const auto = t("forward.autoPort");
-  // The card is three short lines, so its height follows the panel font the
-  // same way the Filer's rows do; the virtual row pitch has to match the box.
-  const panelFontSize = useStore((state) => state.panelFontSize);
-  const jobRowHeight = Math.max(78, Math.round((panelFontSize - 1) * 3.6) + 36);
+  const savedForwards = (profile ?? tab?.profile)?.forwards ?? [];
+  const orderedRows = [
+    ...rows.filter((row) => row.owner === owner),
+    ...rows.filter((row) => row.owner !== owner),
+  ];
+  const saveRow = saveDraft && rows.find((row) => row.id === saveDraft.id && row.owner === owner);
+  const listenPort = Number(saveDraft?.listenPort ?? 0);
+  const validSavedPort = Number.isInteger(listenPort) && listenPort >= 0 && listenPort <= 65535;
+
+  const accessService = (service: RemoteService, action: ServiceAction) => {
+    if (!eligible || !owner || busy) return;
+    void perform(async () => {
+      const tunnel = await remotePreview().ensureTunnel(owner, service);
+      if (action === "open") {
+        const url = await remotePreview().openTunnel(tunnel);
+        return t("status.linkOpened", { url });
+      }
+      const address = localTunnelAddress(tunnel);
+      await writeSystemClipboard(address);
+      return t("forward.localAddressCopied", { address });
+    });
+  };
+
+  const configureService = (service: RemoteService) => {
+    setSpec({
+      ...spec,
+      direction: dynamic ? "local" : spec.direction,
+      targetHost: service.targetHost,
+      targetPort: service.targetPort,
+    });
+    setCustomOpen(true);
+    requestAnimationFrame(() => {
+      if (useStore.getState().activeId === owner) targetPortInput.current?.focus();
+    });
+  };
+
+  const editSavedTunnel = (row: api.PortForward) => {
+    const rules = savedForwards.filter(
+      (rule) =>
+        rule.direction === "local" &&
+        rule.listenHost === row.spec.listenHost &&
+        rule.targetHost === row.spec.targetHost &&
+        rule.targetPort === row.spec.targetPort,
+    );
+    const rule =
+      rules.find((item) => item.listenPort === row.requestedListenPort) ??
+      (rules.length === 1 ? rules[0] : undefined);
+    setSaveDraft({
+      id: row.id,
+      name: rule?.name ?? row.spec.name ?? "",
+      listenPort: String((rule?.listenPort ?? row.requestedListenPort) || ""),
+    });
+  };
+
+  const saveTunnel = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (
+      !owner ||
+      !saveDraft ||
+      !saveRow ||
+      saveRow.status !== "listening" ||
+      !validSavedPort ||
+      busy
+    )
+      return;
+    if (!profile) {
+      if (!onSaveSession) return;
+      onSaveSession(owner, { ...saveRow.spec, name: saveDraft.name.trim() || null, listenPort });
+      setSaveDraft(null);
+      setOpen(false);
+      return;
+    }
+    void perform(
+      async () => {
+        const saved = await api.savePortForward(saveRow.id, profile.id, saveDraft.name, listenPort);
+        useStore.setState((state) => ({
+          profiles: state.profiles.map((item) => (item.id === saved.id ? saved : item)),
+        }));
+        return t("forward.savedToConnection");
+      },
+      () => setSaveDraft(null),
+    );
+  };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!owner || !valid || busy) return;
+    if (!eligible || !owner || !valid || busy) return;
     void perform(() =>
       api.startPortForward(
         owner,
@@ -231,207 +297,91 @@ export const ForwardCenter = memo(function ForwardCenter() {
               {error}
             </div>
           )}
-          {eligible && owner ? (
-            <form className="forward-form" onSubmit={submit}>
-              <fieldset className="forward-directions">
-                <legend className="sr-only">{t("forward.directionAria")}</legend>
-                {DIRECTIONS.map((direction) => (
-                  <label key={direction} className="forward-direction">
-                    <input
-                      type="radio"
-                      name="forward-direction"
-                      value={direction}
-                      checked={spec.direction === direction}
-                      onChange={() => setSpec({ ...spec, direction })}
-                    />
-                    <span>{t(DIRECTION_LABEL[direction])}</span>
-                  </label>
-                ))}
-              </fieldset>
-              <div className="forward-endpoints">
-                <div className="forward-endpoint" aria-hidden="true">
-                  <span />
-                  <span className="forward-column">{t("forward.hostColumn")}</span>
-                  <span className="forward-column">{t("forward.portColumn")}</span>
-                </div>
-                <div className="forward-endpoint">
-                  <span className="forward-endpoint-label">{t("forward.listenRow")}</span>
-                  <input
-                    aria-label={t("forward.listenerHostAria")}
-                    value={spec.listenHost}
-                    onChange={(event) => setSpec({ ...spec, listenHost: event.target.value })}
-                  />
-                  <input
-                    aria-label={t("forward.listenerPortAria")}
-                    type="number"
-                    min={0}
-                    max={65535}
-                    placeholder={auto}
-                    value={spec.listenPort || ""}
-                    onChange={(event) =>
-                      setSpec({
-                        ...spec,
-                        listenPort: event.target.value === "" ? 0 : Number(event.target.value),
-                      })
-                    }
-                  />
-                </div>
-                {!dynamic && (
-                  <div className="forward-endpoint">
-                    <span className="forward-endpoint-label">{t("forward.targetRow")}</span>
-                    <input
-                      aria-label={t("forward.targetHostAria")}
-                      value={spec.targetHost ?? ""}
-                      onChange={(event) => setSpec({ ...spec, targetHost: event.target.value })}
-                    />
-                    <input
-                      aria-label={t("forward.targetPortAria")}
-                      type="number"
-                      min={1}
-                      max={65535}
-                      value={spec.targetPort || ""}
-                      onChange={(event) =>
-                        setSpec({
-                          ...spec,
-                          targetPort: event.target.value === "" ? 0 : Number(event.target.value),
-                        })
-                      }
-                    />
-                  </div>
-                )}
-              </div>
-              {(!loopback(spec.listenHost) || dynamic || spec.direction === "remote") && (
-                <div className="forward-notes">
-                  {!loopback(spec.listenHost) && (
-                    <p className="forward-note is-warning">{t("forward.listenerWarning")}</p>
-                  )}
-                  {spec.direction === "remote" && (
-                    <p className="forward-note">{t("forward.gatewayNote")}</p>
-                  )}
-                  {dynamic && <p className="forward-note">{t("forward.dynamicNote")}</p>}
-                </div>
-              )}
-              <button type="submit" className="forward-submit" disabled={!valid || busy}>
-                {t("forward.createTunnel")}
-              </button>
-            </form>
+          {notice && (
+            <p role="status" className="status-popover-note forward-feedback">
+              {notice}
+            </p>
+          )}
+          {eligible && owner && tab ? (
+            <ForwardServices
+              key={owner}
+              owner={owner}
+              title={tabTitle(tab) || tab.info.address}
+              address={tab.info.address}
+              visible={visible}
+              busy={busy}
+              saved={savedForwards}
+              onAccess={accessService}
+              onConfigure={configureService}
+            />
           ) : (
             <p className="status-popover-note">{t("forward.connectHint")}</p>
           )}
-          {eligible && owner && (
-            <div className="forward-discovery-section" id={DISCOVERY_ID}>
-              <button
-                type="button"
-                className="forward-discovery-toggle"
-                aria-expanded={discoveryOpen}
-                aria-controls={DISCOVERY_ID}
-                onClick={() => setDiscoveryOpen(!discoveryOpen)}
-              >
-                {t("forward.remotePortsToggle")}
-              </button>
-              {discoveryOpen && (
-                <div className="forward-discovery">
-                  <div className="forward-discovery-tools">
-                    {scanning && (
-                      <span className="forward-discovery-state">
-                        {t("forward.readingListeners")}
-                      </span>
-                    )}
-                    {!scanning && discovery?.status === "ok" && discovery.truncated && (
-                      <span className="forward-discovery-state">{t("forward.truncated")}</span>
-                    )}
-                    {discovery?.status !== "unsupported" && (
-                      <button
-                        type="button"
-                        disabled={scanning}
-                        onClick={() => setRefresh((value) => value + 1)}
-                      >
-                        {t("forward.refreshPorts")}
-                      </button>
-                    )}
-                  </div>
-                  {scanError && (
-                    <div role="alert" className="status-popover-error">
-                      {scanError}
-                    </div>
-                  )}
-                  {discovery?.status === "unsupported" && (
-                    <p className="status-popover-note">{t("forward.discoveryUnsupported")}</p>
-                  )}
-                  {discovery?.status === "ok" &&
-                    (discovery.ports.length === 0 ? (
-                      <p className="status-popover-note">{t("forward.noListeners")}</p>
-                    ) : (
-                      <div className="forward-list forward-listeners">
-                        <VirtualFileRows
-                          entries={discovery.ports.map((port) => ({
-                            ...port,
-                            path: `${port.host}:${port.port}`,
-                          }))}
-                          rowHeight={34}
-                          resetKey={owner ?? ""}
-                        >
-                          {(port) => (
-                            <div className="forward-listener" key={port.path}>
-                              <span
-                                className="forward-listener-address"
-                                title={port.process ?? t("forward.processUnavailable")}
-                              >
-                                <span>{endpoint(port.host, port.port, auto)}</span>
-                                {port.process && (
-                                  <span className="forward-listener-process">{port.process}</span>
-                                )}
-                              </span>
-                              <button
-                                type="button"
-                                title={t("forward.usePortTitle", { port: port.port })}
-                                aria-label={t("forward.usePortTitle", { port: port.port })}
-                                onClick={() =>
-                                  // Only the far end is the reader's choice here:
-                                  // replacing the whole form would turn a Remote
-                                  // tunnel into a Local one and throw away the
-                                  // listen address and port already typed.
-                                  // A Dynamic (SOCKS5) tunnel has no far end, so
-                                  // its target row is hidden; writing the field
-                                  // there would change nothing on screen. Choosing
-                                  // a remote port therefore turns the form back
-                                  // into a Local tunnel, where the choice is
-                                  // visible and can be submitted.
-                                  setSpec({
-                                    ...spec,
-                                    direction: dynamic ? "local" : spec.direction,
-                                    targetHost:
-                                      port.host === "::"
-                                        ? "::1"
-                                        : ["*", "0.0.0.0"].includes(port.host)
-                                          ? "127.0.0.1"
-                                          : port.host,
-                                    targetPort: port.port,
-                                  })
-                                }
-                              >
-                                {t("forward.use")}
-                              </button>
-                            </div>
-                          )}
-                        </VirtualFileRows>
-                      </div>
-                    ))}
-                </div>
-              )}
-            </div>
-          )}
-          {rows.length > 0 && (
-            <div
-              className="forward-list forward-jobs"
-              style={{ "--forward-job-h": `${jobRowHeight}px` } as CSSProperties}
+          {saveDraft && saveRow && eligible && (
+            <form
+              className="status-popover-section forward-save"
+              aria-label={t("forward.saveToConnection")}
+              onSubmit={saveTunnel}
             >
-              <VirtualFileRows
-                entries={rows.map((row) => ({ ...row, path: row.id }))}
-                rowHeight={jobRowHeight}
-                resetKey="tunnels"
-              >
-                {(row) => (
+              <strong>{t("forward.saveToConnection")}</strong>
+              <div className="forward-save-fields">
+                <label>
+                  <span>{t("forward.saveName")}</span>
+                  <input
+                    ref={saveNameInput}
+                    value={saveDraft.name}
+                    onChange={(event) => setSaveDraft({ ...saveDraft, name: event.target.value })}
+                  />
+                </label>
+                <label>
+                  <span>{t("forward.listenerPortAria")}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={saveDraft.listenPort}
+                    placeholder={auto}
+                    onChange={(event) =>
+                      setSaveDraft({ ...saveDraft, listenPort: event.target.value })
+                    }
+                  />
+                </label>
+              </div>
+              <p className="status-popover-note">{t("forward.saveOnReconnect")}</p>
+              <div className="forward-service-actions">
+                <button
+                  type="submit"
+                  disabled={busy || !validSavedPort || saveRow.status !== "listening"}
+                >
+                  {t("common.save")}
+                </button>
+                <button type="button" onClick={() => setSaveDraft(null)}>
+                  {t("common.cancel")}
+                </button>
+              </div>
+            </form>
+          )}
+          {orderedRows.length > 0 && (
+            <div className="forward-list forward-jobs" key={`jobs-${owner}`}>
+              {orderedRows.map((row) => {
+                const local = row.spec.direction === "local";
+                const listening = row.status === "listening";
+                const current = eligible && row.owner === owner;
+                const { targetHost, targetPort } = row.spec;
+                const target = endpoint(row.spec.targetHost ?? "", row.spec.targetPort ?? 0, auto);
+                const tabOwner = tabs?.find((item) => item.info.id === row.owner);
+                const connection = row.targetConnection;
+                const conflict = local && row.status === "error" && row.localPortInUse;
+                const listenerError = conflict
+                  ? t("forward.localPortInUse", { port: row.requestedListenPort })
+                  : row.error;
+                const remoteStatus =
+                  connection?.status === "failed"
+                    ? t("forward.remoteConnectionFailed", { target, error: connection.error })
+                    : connection
+                      ? t("forward.remoteConnected")
+                      : t("forward.remoteNotChecked");
+                return (
                   <article className="forward-job" key={row.id}>
                     <div className="forward-job-head">
                       <span className="forward-job-badge">
@@ -439,7 +389,7 @@ export const ForwardCenter = memo(function ForwardCenter() {
                       </span>
                       <span className={`forward-job-status is-${row.status}`}>
                         <span className="forward-job-dot" aria-hidden="true" />
-                        {statusLabel(row.status)}
+                        {local && listening ? t("forward.localListening") : statusLabel(row.status)}
                       </span>
                       <button
                         type="button"
@@ -448,8 +398,6 @@ export const ForwardCenter = memo(function ForwardCenter() {
                         onClick={() =>
                           void perform(async () => {
                             if (active(row)) return api.stopPortForward(row.id);
-                            // A failed tunnel's row is the only place its reason
-                            // is written down; removing it is worth a question.
                             if (
                               row.status === "error" &&
                               !(await ask(t("forward.removeFailedConfirm", { name: row.address }), {
@@ -472,39 +420,196 @@ export const ForwardCenter = memo(function ForwardCenter() {
                       <span>{endpoint(row.spec.listenHost, row.spec.listenPort, auto)}</span>
                       <span aria-hidden="true">→</span>
                       <span>
-                        {row.spec.direction === "dynamic"
-                          ? t("forward.socksProxy")
-                          : endpoint(row.spec.targetHost ?? "", row.spec.targetPort ?? 0, auto)}
+                        {row.spec.direction === "dynamic" ? t("forward.socksProxy") : target}
                       </span>
                     </div>
                     <div className="forward-job-footer">
-                      <span className="forward-job-address" title={row.owner}>
-                        {row.address}
+                      <span className="forward-job-address" title={row.address}>
+                        {[tabOwner && tabTitle(tabOwner), row.address].filter(Boolean).join(" · ")}
                       </span>
-                      {row.error ? (
-                        <span className="forward-error" title={row.error}>
-                          {row.error}
-                        </span>
-                      ) : (
-                        <span className="forward-job-stats">
-                          {row.connections > 0 && (
-                            <span>
-                              {row.connections === 1
-                                ? t("forward.connectionOne")
-                                : t("forward.connections", { count: row.connections })}
-                            </span>
-                          )}
-                          {(row.sentBytes > 0 || row.receivedBytes > 0) && (
-                            <span title={t("forward.trafficTitle")}>
-                              ↑ {transferBytes(row.sentBytes)} ↓ {transferBytes(row.receivedBytes)}
-                            </span>
-                          )}
-                        </span>
-                      )}
+                      <span className="forward-job-stats">
+                        {row.connections > 0 && (
+                          <span>
+                            {row.connections === 1
+                              ? t("forward.connectionOne")
+                              : t("forward.connections", { count: row.connections })}
+                          </span>
+                        )}
+                        {(row.sentBytes > 0 || row.receivedBytes > 0) && (
+                          <span title={t("forward.trafficTitle")}>
+                            ↑ {transferBytes(row.sentBytes)} ↓ {transferBytes(row.receivedBytes)}
+                          </span>
+                        )}
+                      </span>
                     </div>
+                    {row.spec.name && <strong className="forward-job-name">{row.spec.name}</strong>}
+                    {listenerError && (
+                      <p
+                        className="forward-job-result status-popover-error"
+                        title={row.error ?? undefined}
+                      >
+                        {listenerError}
+                      </p>
+                    )}
+                    {local && listening && (
+                      <p
+                        className={`forward-job-result${connection?.status === "failed" ? " status-popover-error" : ""}`}
+                      >
+                        {remoteStatus}
+                      </p>
+                    )}
+                    {current && local && listening && (
+                      <div className="forward-service-actions">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void perform(() => remotePreview().checkTarget(row))}
+                        >
+                          {t(
+                            connection?.status === "failed"
+                              ? "forward.retryTarget"
+                              : "forward.checkTarget",
+                          )}
+                        </button>
+                        {(profile || onSaveSession) && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => editSavedTunnel(row)}
+                          >
+                            {t("forward.saveToConnection")}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {current && conflict && targetHost && targetPort && (
+                      <div className="forward-service-actions">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void perform(async () => {
+                              const alternate = await remotePreview().ensureTunnel(
+                                row.owner,
+                                {
+                                  targetHost,
+                                  targetPort,
+                                },
+                                { automatic: true },
+                              );
+                              return t("forward.localAddressReady", {
+                                address: localTunnelAddress(alternate),
+                              });
+                            })
+                          }
+                        >
+                          {t("forward.temporaryPort")}
+                        </button>
+                      </div>
+                    )}
                   </article>
-                )}
-              </VirtualFileRows>
+                );
+              })}
+            </div>
+          )}
+          {eligible && owner && (
+            <div className="status-popover-section">
+              <button
+                type="button"
+                className="forward-custom-toggle"
+                aria-expanded={customOpen}
+                aria-controls={customId}
+                onClick={() => setCustomOpen(!customOpen)}
+              >
+                {t("forward.customTunnel")}
+              </button>
+              <div id={customId} hidden={!customOpen}>
+                <form className="forward-form" onSubmit={submit}>
+                  <fieldset className="forward-directions">
+                    <legend className="sr-only">{t("forward.directionAria")}</legend>
+                    {DIRECTIONS.map((direction) => (
+                      <label key={direction} className="forward-direction">
+                        <input
+                          type="radio"
+                          name="forward-direction"
+                          value={direction}
+                          checked={spec.direction === direction}
+                          onChange={() => setSpec({ ...spec, direction })}
+                        />
+                        <span>{t(DIRECTION_LABEL[direction])}</span>
+                      </label>
+                    ))}
+                  </fieldset>
+                  <div className="forward-endpoints">
+                    <div className="forward-endpoint" aria-hidden="true">
+                      <span />
+                      <span className="forward-column">{t("forward.hostColumn")}</span>
+                      <span className="forward-column">{t("forward.portColumn")}</span>
+                    </div>
+                    <div className="forward-endpoint">
+                      <span className="forward-endpoint-label">{t("forward.listenRow")}</span>
+                      <input
+                        aria-label={t("forward.listenerHostAria")}
+                        value={spec.listenHost}
+                        onChange={(event) => setSpec({ ...spec, listenHost: event.target.value })}
+                      />
+                      <input
+                        aria-label={t("forward.listenerPortAria")}
+                        type="number"
+                        min={0}
+                        max={65535}
+                        placeholder={auto}
+                        value={spec.listenPort || ""}
+                        onChange={(event) =>
+                          setSpec({
+                            ...spec,
+                            listenPort: event.target.value === "" ? 0 : Number(event.target.value),
+                          })
+                        }
+                      />
+                    </div>
+                    {!dynamic && (
+                      <div className="forward-endpoint">
+                        <span className="forward-endpoint-label">{t("forward.targetRow")}</span>
+                        <input
+                          aria-label={t("forward.targetHostAria")}
+                          value={spec.targetHost ?? ""}
+                          onChange={(event) => setSpec({ ...spec, targetHost: event.target.value })}
+                        />
+                        <input
+                          ref={targetPortInput}
+                          aria-label={t("forward.targetPortAria")}
+                          type="number"
+                          min={1}
+                          max={65535}
+                          value={spec.targetPort || ""}
+                          onChange={(event) =>
+                            setSpec({
+                              ...spec,
+                              targetPort:
+                                event.target.value === "" ? 0 : Number(event.target.value),
+                            })
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                  {(!loopback(spec.listenHost) || dynamic || spec.direction === "remote") && (
+                    <div className="forward-notes">
+                      {!loopback(spec.listenHost) && (
+                        <p className="forward-note is-warning">{t("forward.listenerWarning")}</p>
+                      )}
+                      {spec.direction === "remote" && (
+                        <p className="forward-note">{t("forward.gatewayNote")}</p>
+                      )}
+                      {dynamic && <p className="forward-note">{t("forward.dynamicNote")}</p>}
+                    </div>
+                  )}
+                  <button type="submit" className="forward-submit" disabled={!valid || busy}>
+                    {t("forward.createTunnel")}
+                  </button>
+                </form>
+              </div>
             </div>
           )}
         </StatusPopover>

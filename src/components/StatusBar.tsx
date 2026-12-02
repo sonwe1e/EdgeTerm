@@ -16,6 +16,7 @@ import { ForwardCenter } from "./ForwardCenter";
 import { focusPopoverTrigger, usePopoverDismiss } from "./usePopoverDismiss";
 import { openAgentView } from "../agents/model";
 import { latencyLabel, subscribeLatency } from "../inputLatency";
+import type { PortForwardSpec } from "../api";
 
 /** The folder half of a recording's path, for the Reveal click. */
 const parentDir = (path: string): string => path.replace(/[\\/][^\\/]*$/, "") || path;
@@ -27,7 +28,11 @@ const legacyTitle = (servers: LegacyAlgorithms[]): string =>
     ...servers.map(({ address, algorithms }) => `${address}: ${algorithms.join(", ")}`),
   ].join("\n");
 
-function StatusBarBase() {
+function StatusBarBase({
+  onSaveSession,
+}: {
+  onSaveSession?: (id: string, forward: PortForwardSpec) => void;
+}) {
   const t = useT();
   const tab = useActiveTab();
   // The grid lives beside the tabs, not on the tab: see `AppStore.tabSizes`.
@@ -240,7 +245,7 @@ function StatusBarBase() {
         </>
       )}
       <ResourceMonitorBar tab={tab} />
-      <ForwardCenter />
+      <ForwardCenter onSaveSession={onSaveSession} />
       <button
         type="button"
         className="status-item status-agent"

@@ -1,4 +1,4 @@
-/* SSH tunnel centre: status-bar affordance, create form, remote-port picker
+/* SSH tunnel centre: status-bar affordance, create form, remote services
    and tunnel cards. The panel shell (width, header, gutter, scroll body) comes
    from the shared .status-popover frame; this file only adds the tunnel rows. */
 
@@ -151,26 +151,13 @@
   background: var(--accent);
   filter: brightness(1.08);
 }
-/* --- remote port picker -------------------------------------------------- */
+/* --- remote services ---------------------------------------------------- */
 
-.forward-discovery-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-8);
-  min-width: 0;
-}
-
-/* A quiet disclosure: no fill, no border, and the chevron the SSH reuse
-   disclosure uses. The higher specificity keeps the shared popover button
-   chrome off it. */
-.forward-popover .forward-discovery-toggle {
+.forward-popover .forward-custom-toggle {
   display: flex;
   align-items: center;
   gap: var(--sp-6);
   width: 100%;
-  /* a quiet disclosure is still a target: without a height the row was the
-     line box (14px), and clicking the chevron or the label is a real intent.
-     24px is the WCAG 2.2 floor for a control with no spacing to spare. */
   min-height: 24px;
   margin: 0;
   padding: 0;
@@ -180,11 +167,11 @@
   cursor: pointer;
   text-align: left;
 }
-.forward-popover .forward-discovery-toggle:hover:not(:disabled) {
+.forward-popover .forward-custom-toggle:hover:not(:disabled) {
   color: var(--fg);
   background: none;
 }
-.forward-discovery-toggle::before {
+.forward-custom-toggle::before {
   content: "";
   flex: none;
   width: 0;
@@ -194,33 +181,60 @@
   border-left: 4px solid currentColor;
   transition: transform var(--dur-2) ease;
 }
-.forward-discovery-toggle[aria-expanded="true"]::before {
+.forward-custom-toggle[aria-expanded="true"]::before {
   transform: rotate(90deg);
 }
 @media (prefers-reduced-motion: reduce) {
-  .forward-discovery-toggle::before {
+  .forward-custom-toggle::before {
     transition: none;
   }
 }
 
-.forward-discovery {
+.forward-services-head {
   display: flex;
-  flex-direction: column;
-  gap: var(--sp-8);
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--sp-12);
+}
+
+.forward-service-context {
   min-width: 0;
 }
 
-.forward-discovery-tools {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-8);
-  min-width: 0;
+.forward-service-context h3 {
+  margin: 0 0 var(--sp-4);
+  font-size: var(--fs);
+  font-weight: 600;
 }
 
-.forward-discovery-state {
-  flex: 1;
-  min-width: 0;
+.forward-service-context > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2) var(--sp-8);
+  overflow-wrap: anywhere;
+}
+
+.forward-service-context span,
+.forward-listener-address > strong + span {
   color: var(--fg-dim);
+}
+
+.forward-services p,
+.forward-feedback {
+  margin: 0;
+}
+
+.forward-service-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-6);
+}
+
+.forward-popover .forward-service-actions > button,
+.forward-popover .forward-services-head > button {
+  min-height: 24px;
 }
 
 .forward-list {
@@ -230,14 +244,15 @@
 }
 
 .forward-listeners {
-  max-height: calc(34px * 5);
+  max-height: calc(var(--forward-service-h) * 3);
+  border-top: 1px solid var(--border);
 }
 
 .forward-listener {
   display: flex;
   align-items: center;
   gap: var(--sp-8);
-  height: 34px;
+  height: var(--forward-service-h);
   box-sizing: border-box;
   border-bottom: 1px solid var(--border);
 }
@@ -245,34 +260,93 @@
 .forward-listener-address {
   display: flex;
   flex: 1;
-  align-items: baseline;
-  gap: var(--sp-8);
+  flex-direction: column;
+  justify-content: center;
   min-width: 0;
+  font-variant-numeric: tabular-nums;
 }
 
-.forward-listener-address > span {
+.forward-listener-address > * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.forward-listener-process {
-  color: var(--fg-faint);
+.forward-listener .forward-service-actions {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
+.forward-popover .forward-configure-service {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  padding: 0;
+  color: var(--fg-dim);
+}
+
+.forward-manual {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+}
+
+.forward-manual label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-6);
+}
+
+.forward-manual input {
+  width: 6ch;
+  min-width: 64px;
+  min-height: 24px;
+}
+
+.forward-save {
+  padding: var(--sp-10);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel-alt);
+}
+
+.forward-save-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+}
+
+.forward-save-fields label {
+  flex: 1 1 105px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.forward-save-fields label:first-child {
+  flex-grow: 2;
+}
+
+.forward-save p {
+  margin: 0;
 }
 /* --- tunnel cards -------------------------------------------------------- */
 
 .forward-jobs {
-  max-height: calc(var(--forward-job-h, 78px) * 3);
+  max-height: min(330px, 40vh);
+  border-top: 1px solid var(--border);
+  overscroll-behavior: contain;
 }
 
 .forward-job {
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
-  height: var(--forward-job-h, 78px);
   box-sizing: border-box;
-  padding: var(--sp-6) 0;
-  overflow: hidden;
+  padding: var(--sp-8) 2px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -326,6 +400,7 @@
 
 .forward-job-action {
   flex: none;
+  min-height: 24px;
 }
 
 .forward-route {
@@ -377,12 +452,15 @@
   font-variant-numeric: tabular-nums;
 }
 
-.forward-error {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--red);
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.forward-job-result {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.forward-job-result:not(.status-popover-error) {
+  color: var(--fg-dim);
+}
+
+.forward-job-name {
+  overflow-wrap: anywhere;
 }

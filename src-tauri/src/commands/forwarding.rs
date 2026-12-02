@@ -36,6 +36,37 @@ pub fn list_port_forwards(state: State<'_, AppState>) -> Vec<crate::port_forward
 
 #[tauri::command]
 #[cfg_attr(feature = "bindings", specta::specta)]
+pub async fn check_port_forward_target(state: State<'_, AppState>, id: String) -> Result<()> {
+    state.port_forwards.check_target(&id).await
+}
+
+#[tauri::command(async)]
+#[cfg_attr(feature = "bindings", specta::specta)]
+pub fn save_port_forward(
+    state: State<'_, AppState>,
+    id: String,
+    profile_id: String,
+    name: String,
+    listen_port: u16,
+) -> Result<SessionProfile> {
+    let row = state.port_forwards.listening_local_snapshot(&id)?;
+    let live = state
+        .file_transfers
+        .profile_of(&row.owner)
+        .ok_or_else(|| AppError::new("the tunnel's SSH session is no longer connected"))?;
+    let mut original = row.spec;
+    original.listen_port = row.requested_listen_port;
+    let mut saved = original.clone();
+    let name = name.trim();
+    saved.name = (!name.is_empty()).then(|| name.to_owned());
+    saved.listen_port = listen_port;
+    state
+        .store
+        .save_local_forward(&profile_id, &live, &original, saved)
+}
+
+#[tauri::command]
+#[cfg_attr(feature = "bindings", specta::specta)]
 pub async fn stop_port_forward(state: State<'_, AppState>, id: String) -> Result<()> {
     state.port_forwards.stop(&id).await
 }

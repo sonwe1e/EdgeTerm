@@ -186,16 +186,19 @@ const senderCommands = [
 // cards render differently.
 const tunnelRows = [
   { id: "shot-tunnel-local", owner: "shot-ssh", address: "10.0.0.5:22",
-    spec: { direction: "local", listenHost: "127.0.0.1", listenPort: 5432,
-      targetHost: "10.0.0.9", targetPort: 5432 },
-    status: "listening", error: null, connections: 3, sentBytes: 1867000, receivedBytes: 24118000 },
+    spec: { direction: "local", listenHost: "127.0.0.1", listenPort: 41606,
+      targetHost: "127.0.0.1", targetPort: 6006, name: "Experiment A · TensorBoard" },
+    requestedListenPort: 0, localPortInUse: false,
+    targetConnection: { status: "failed", error: "Connection refused" },
+    status: "listening", error: null, connections: 0, sentBytes: 1867000, receivedBytes: 24118000 },
   { id: "shot-tunnel-dynamic", owner: "shot-ssh", address: "10.0.0.5:22",
     spec: { direction: "dynamic", listenHost: "127.0.0.1", listenPort: 1080,
       targetHost: null, targetPort: null },
+    requestedListenPort: 1080, localPortInUse: false, targetConnection: null,
     status: "listening", error: null, connections: 7, sentBytes: 941000, receivedBytes: 6204000 },
 ];
 const discoveredPorts = { status: "ok", truncated: false, ports: [
-  { host: "0.0.0.0", port: 8000, process: "python3" },
+  { host: "0.0.0.0", port: 6006, process: "tensorboard" },
   { host: "127.0.0.1", port: 5432, process: "postgres" },
   { host: "::", port: 6379, process: "redis-server" },
 ] };
@@ -232,8 +235,7 @@ window.__TAURI_INTERNALS__ = {
     if (command === "default_recording_dir") return "/synthetic/recordings";
     if (command === "credential_store_status") return { persistent: true, reason: null };
     // The three status popovers' own sources: host vitals, the transfer
-    // queue, the tunnel list, and the port discovery the tunnel form starts
-    // when it opens.
+    // queue, the tunnel list, and the current connection's remote services.
     if (command === "sample_resources") return resourceSample();
     if (command === "cancel_resource_sample") return;
     if (command === "list_file_transfers") return transferJobs;
@@ -1301,13 +1303,17 @@ try {
   // The tunnel surface is measured three times (dark/light, narrow/wide), so
   // its row and contrast expectations live in one object.
   const tunnelAudit = {
-    rowGroups: [{ selector: ".forward-job", fit: true, pitchVar: "--forward-job-h" }],
-    containers: [".status-popover-body", ".forward-jobs"],
+    rowGroups: [
+      { selector: ".forward-listener", fit: true, pitchVar: "--forward-service-h" },
+      { selector: ".forward-job", fit: true },
+    ],
+    containers: [".status-popover-body", ".forward-listeners", ".forward-jobs"],
     contrast: [
-      ".forward-endpoint-label",
-      ".forward-column",
+      ".forward-service-context",
+      ".forward-listener-address > span",
       ".forward-job-status",
       ".forward-job-address",
+      ".forward-job-result",
     ],
   };
 
@@ -1318,7 +1324,7 @@ try {
         try {
           await call("ssh");
           await clickFirst([".forward-center button[aria-expanded]", ".forward-center button"]);
-          await page.waitForSelector(".status-popover", { timeout: 8000 });
+          await page.waitForSelector(".forward-listener", { timeout: 8000 });
         } catch (error) {
           warnings.push({
             shot: "tunnels",
@@ -1330,7 +1336,8 @@ try {
         statusPopover: ".status-popover.forward-popover",
         head: ".status-popover-head",
         body: ".status-popover-body",
-        createForm: ".status-popover .forward-form",
+        services: ".status-popover .forward-services",
+        manual: ".status-popover .forward-manual",
         tunnelRows: ".status-popover .forward-job",
         route: ".status-popover .forward-route",
         badge: ".status-popover .forward-job-badge",
@@ -1349,7 +1356,7 @@ try {
         try {
           await call("ssh");
           await clickFirst([".forward-center button[aria-expanded]", ".forward-center button"]);
-          await page.waitForSelector(".status-popover", { timeout: 8000 });
+          await page.waitForSelector(".forward-listener", { timeout: 8000 });
         } catch (error) {
           warnings.push({
             shot: "tunnels-wide",
@@ -1378,7 +1385,7 @@ try {
         try {
           await call("ssh");
           await clickFirst([".forward-center button[aria-expanded]", ".forward-center button"]);
-          await page.waitForSelector(".status-popover", { timeout: 8000 });
+          await page.waitForSelector(".forward-listener", { timeout: 8000 });
         } catch (error) {
           warnings.push({
             shot: "tunnels-narrow",

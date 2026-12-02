@@ -732,8 +732,11 @@ export function SessionDialog({
               </span>
               <span
                 className="session-forward-route"
-                title={`${t(FORWARD_LETTER[spec.direction])} ${forwardRoute(spec, t("forward.autoPort"))}`}
+                title={[spec.name, forwardRoute(spec, t("forward.autoPort"))]
+                  .filter(Boolean)
+                  .join(" · ")}
               >
+                {spec.name && <strong>{spec.name} · </strong>}
                 {forwardRoute(spec, t("forward.autoPort"))}
               </span>
               <button

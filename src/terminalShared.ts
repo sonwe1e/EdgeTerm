@@ -1,9 +1,7 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { type IMarker, type ITheme } from "@xterm/xterm";
-import * as api from "./api";
 import type { CommandSuggestion } from "./history";
 import { IS_MAC } from "./platform";
-import { createRemotePreview, type RemotePreview } from "./remotePreview";
+import { remotePreview } from "./remotePreview";
 import type { FindColors } from "./terminalFind";
 import { type SessionKind, type ThemeMode } from "./types";
 
@@ -162,27 +160,6 @@ interface TerminalLinkContext {
 }
 
 /**
- * One preview instance for the whole window: its map of tunnels being set up
- * is what makes two clicks on the same address share one forward. The
- * dependencies are the IPC wrappers, so nothing here reads the store.
- */
-let previews: RemotePreview | null = null;
-
-/**
- * Built on first use, not at import: every terminal that loads this module
- * would otherwise depend on the tunnel commands at load time, which ties
- * unrelated callers (and their stubbed IPC) to a feature they never use.
- */
-const remotePreview = (): RemotePreview =>
-  (previews ??= createRemotePreview({
-    startForward: api.startPortForward,
-    listForwards: api.listPortForwards,
-    stopForward: api.stopPortForward,
-    removeForward: api.removePortForward,
-    openUrl,
-  }));
-
-/**
  * Opens a link printed in the terminal. An unmodified click does nothing:
  * opening output by accident is too easy, and native terminals ask for the
  * same modifier. Ctrl+click (⌘+click on macOS) opens public addresses as
@@ -200,13 +177,11 @@ export function openTerminalWebLink(
 
   event.preventDefault();
   const session = context?.session ?? null;
-  // A disconnected session has no transport to tunnel over. Passing no
-  // reachable session opens the link exactly as written — the behavior before
-  // tunnels existed — instead of failing the click.
-  const reachable = session?.connected ? session : null;
+  // Keep the origin's kind even after disconnect: a loopback link in SSH
+  // scrollback still refers to that server.
   void remotePreview().openSessionUrl(
-    reachable?.id ?? "",
-    reachable?.kind ?? null,
+    session?.connected ? session.id : "",
+    session?.kind,
     uri,
     context?.onStatus,
   );

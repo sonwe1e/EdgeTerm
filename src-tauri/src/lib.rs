@@ -487,6 +487,8 @@ pub fn run() {
             commands::coding_agent_inspect,
             commands::start_port_forward,
             commands::list_port_forwards,
+            commands::check_port_forward_target,
+            commands::save_port_forward,
             commands::stop_port_forward,
             commands::remove_port_forward,
             commands::discover_listening_ports,

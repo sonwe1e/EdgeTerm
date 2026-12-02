@@ -804,25 +804,10 @@ export const showPointer = (): Promise<void> => invoke("show_pointer");
  */
 export const portableMode = (): Promise<boolean> => invoke("portable_mode");
 
-export interface PortForwardSpec {
-  direction: "local" | "remote" | "dynamic";
-  listenHost: string;
-  listenPort: number;
-  /** Absent or null for a dynamic (SOCKS5) forward: each client names its own target. */
-  targetHost?: string | null;
-  targetPort?: number | null;
-}
-export interface PortForward {
-  id: string;
-  owner: string;
-  address: string;
-  spec: PortForwardSpec;
+export type PortForwardSpec = Wire.PortForwardSpec;
+export type PortForward = Omit<Wire.PortForward, "status"> & {
   status: "starting" | "listening" | "stopping" | "stopped" | "error";
-  error: string | null;
-  connections: number;
-  sentBytes: number;
-  receivedBytes: number;
-}
+};
 export interface PortDiscovery {
   status: "ok" | "unsupported";
   ports: { host: string; port: number; process: string | null }[];
@@ -831,6 +816,14 @@ export interface PortDiscovery {
 export const startPortForward = (id: string, spec: PortForwardSpec): Promise<PortForward> =>
   invoke("start_port_forward", { id, spec });
 export const listPortForwards = (): Promise<PortForward[]> => invoke("list_port_forwards");
+export const checkPortForwardTarget = (id: string): Promise<void> =>
+  invoke("check_port_forward_target", { id });
+export const savePortForward = (
+  id: string,
+  profileId: string,
+  name: string,
+  listenPort: number,
+): Promise<SessionProfile> => invoke("save_port_forward", { id, profileId, name, listenPort });
 export const stopPortForward = (id: string): Promise<void> => invoke("stop_port_forward", { id });
 export const removePortForward = (id: string): Promise<void> =>
   invoke("remove_port_forward", { id });

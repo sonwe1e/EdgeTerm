@@ -462,6 +462,7 @@ fn parse_forward(value: &str, direction: Direction) -> Option<Spec> {
     let (listen_host, listen_port) = parse_listen(&args[0])?;
     let (target_host, target_port) = parse_target(&target)?;
     Some(Spec {
+        name: None,
         direction,
         listen_host,
         listen_port,
@@ -479,6 +480,7 @@ fn parse_dynamic_forward(value: &str) -> Option<Spec> {
     }
     let (listen_host, listen_port) = parse_listen(&args[0])?;
     Some(Spec {
+        name: None,
         direction: Direction::Dynamic,
         listen_host,
         listen_port,
