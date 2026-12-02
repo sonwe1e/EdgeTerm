@@ -10,11 +10,12 @@ export function focusPopoverTrigger(root: RefObject<HTMLElement | null>) {
   (trigger ?? root.current?.querySelector<HTMLButtonElement>("button"))?.focus();
 }
 
-/** Status popovers close when focus/pointer moves away or Escape is pressed. */
+/** Popovers close when focus/pointer moves away or Escape is pressed. */
 export function usePopoverDismiss(
   open: boolean,
   close: () => void,
   root: RefObject<HTMLElement | null>,
+  popup?: RefObject<HTMLElement | null>,
 ) {
   const dismiss = useRef(close);
   dismiss.current = close;
@@ -23,7 +24,7 @@ export function usePopoverDismiss(
     const outside = (event: Event) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
-      if (root.current?.contains(target)) return;
+      if (root.current?.contains(target) || popup?.current?.contains(target)) return;
       // A pointerdown on non-interactive content inside the popover (a
       // label's span, a caption, a job name) makes the browser focus the
       // nearest focusable ancestor — the status bar, which is tabIndex=-1 and
@@ -55,5 +56,5 @@ export function usePopoverDismiss(
       document.removeEventListener("focusin", outside);
       document.removeEventListener("keydown", escape);
     };
-  }, [open, root]);
+  }, [open, root, popup]);
 }

@@ -1,7 +1,8 @@
 import type { Dispatch, SetStateAction } from "react";
 import { errorText } from "../../errorInfo";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "../../api";
+import { t } from "../../i18n";
 import { useStore } from "../../store";
 import type { FileEntry } from "../../types";
 import { useStableCallback } from "../../useStableCallback";
@@ -19,11 +20,12 @@ import { NewEntryDraft } from "./filerTypes";
 import { getLocalFilerPath } from "../../workspaceDirectories";
 
 /** Why a directory is being listed; only a manual navigation pauses following. */
-type LoadReason = "manual" | "follow" | "resume";
+type LoadReason = "manual" | "follow" | "resume" | "bookmark";
 
 interface Options {
   offline: boolean;
   remoteId: string | null;
+  remoteConnection: string | null;
   clearSelection: () => void;
   setBusy: Dispatch<SetStateAction<boolean>>;
   setError: Dispatch<SetStateAction<string | null>>;
@@ -37,6 +39,7 @@ interface Options {
 export function useFilerDirectory({
   offline,
   remoteId,
+  remoteConnection,
   clearSelection,
   setBusy,
   setError,
@@ -46,16 +49,25 @@ export function useFilerDirectory({
   setCreating,
   path,
 }: Options) {
-  const source = useRef({ remoteId, offline });
-  if (source.current.remoteId !== remoteId || source.current.offline !== offline) {
-    source.current = { remoteId, offline };
+  const source = useRef({ remoteId, offline, remoteConnection });
+  if (
+    source.current.remoteId !== remoteId ||
+    source.current.offline !== offline ||
+    source.current.remoteConnection !== remoteConnection
+  ) {
+    source.current = { remoteId, offline, remoteConnection };
   }
+  const [confirmedListing, setConfirmedListing] = useState<{
+    source: typeof source.current;
+    path: string;
+  } | null>(null);
   const filerTarget = useStore((s) => s.filerTarget);
   const activeId = useStore((s) => s.activeId);
   /** The last `filerTarget.token` this panel navigated to. */
   const consumedTarget = useRef(0);
   const listRequest = useRef(0);
   const navigationRequest = useRef(0);
+  const manualNavigation = useRef(0);
   const refreshRequest = useRef(0);
   const pathRef = useRef(path);
   pathRef.current = path;
@@ -70,13 +82,14 @@ export function useFilerDirectory({
   /** Background completion updates rows without changing navigation, selection or errors. */
   const refresh = useStableCallback(async (sessionId: string, target: string) => {
     if (offline || remoteId !== sessionId || pathRef.current !== target) return;
+    const origin = source.current;
     const request = listRequest.current;
     const refreshId = ++refreshRequest.current;
     try {
       const listing = await api.sftpList(sessionId, target);
       if (
         !alive.current ||
-        source.current.remoteId !== sessionId ||
+        source.current !== origin ||
         pathRef.current !== target ||
         refreshId !== refreshRequest.current ||
         request !== listRequest.current
@@ -102,19 +115,27 @@ export function useFilerDirectory({
       resume = false,
       reason: LoadReason = "manual",
     ): Promise<boolean> => {
-      if (offline || source.current.remoteId !== remoteId) return false;
+      const origin = source.current;
+      if (offline || origin.remoteId !== remoteId || origin.remoteConnection !== remoteConnection)
+        return false;
       // Browsing by hand takes the wheel from the follow: the next `cd` must
       // not yank the panel back. Reloading the directory already shown
       // (refresh, rename, upload) is not navigation, and neither a follow nor
       // a resume load is the user choosing where to go.
-      if (target !== pathRef.current) {
+      if (target !== pathRef.current || reason === "bookmark") {
         ++navigationRequest.current;
-        if (reason === "manual") {
+        if (reason === "manual" || reason === "bookmark") {
+          ++manualNavigation.current;
           const sessionId = source.current.remoteId ?? useStore.getState().activeId;
           if (sessionId !== null) useStore.getState().pauseFilerFollow(sessionId);
         }
       }
       const request = ++listRequest.current;
+      const current = () =>
+        alive.current &&
+        source.current === origin &&
+        request === listRequest.current &&
+        (!remoteId || useStore.getState().activeId === remoteId);
       clearSelection();
       setBusy(true);
       setError(null);
@@ -134,24 +155,41 @@ export function useFilerDirectory({
           : await api.localList(target);
         // The user switched sessions while this was listing; showing it now
         // would put the previous session's files under the new one.
-        if (source.current.remoteId !== remoteId || request !== listRequest.current) return false;
+        if (!current()) return false;
         setPath(listing.path);
         setDraft(listing.path);
         // Same rows as the cached ones already on screen: keep that array, so
         // nothing re-sorts or re-renders for an unchanged directory.
         setEntries(cached && sameListing(cached, listing.entries) ? cached : listing.entries);
-        if (remoteId) rememberListing(remoteId, target, listing.path, listing.entries);
+        if (remoteId) {
+          setConfirmedListing({ source: origin, path: listing.path });
+          rememberListing(remoteId, target, listing.path, listing.entries);
+        }
         rememberPath(remoteId ?? LOCAL_SOURCE, listing.path);
         return true;
       } catch (e) {
-        if (!quiet && request === listRequest.current && source.current.remoteId === remoteId)
-          setError(errorText(e));
+        if (!quiet && current()) {
+          const error = errorText(e);
+          setError(
+            reason === "bookmark" ? t("filer.bookmarkOpenError", { path: target, error }) : error,
+          );
+        }
         return false;
       } finally {
-        if (request === listRequest.current && source.current.remoteId === remoteId) setBusy(false);
+        if (current()) setBusy(false);
       }
     },
-    [remoteId, offline, clearSelection, setBusy, setError, setPath, setDraft, setEntries],
+    [
+      remoteId,
+      remoteConnection,
+      offline,
+      clearSelection,
+      setBusy,
+      setError,
+      setPath,
+      setDraft,
+      setEntries,
+    ],
   );
 
   /**
@@ -182,6 +220,11 @@ export function useFilerDirectory({
       return;
     }
     let cancelled = false;
+    const origin = source.current;
+    const navigation = manualNavigation.current;
+    // A bookmark can be opened while resolving the initial directory.
+    const current = () =>
+      !cancelled && source.current === origin && manualNavigation.current === navigation;
     (async () => {
       try {
         // Revealing with the panel hidden shows it: start at the requested
@@ -198,9 +241,9 @@ export function useFilerDirectory({
         const shown = useStore.getState().activeId;
         const followed =
           shown === null ? null : await useStore.getState().resolveFilerFollow(shown);
-        if (cancelled) return;
+        if (!current()) return;
         if (followed !== null && (await load(followed, true, true, "follow"))) return;
-        if (cancelled) return;
+        if (!current()) return;
         // Coming back to a session resumes where it was browsed; home only
         // the first time, or when that directory no longer lists.
         const last =
@@ -208,11 +251,14 @@ export function useFilerDirectory({
             ? useStore.getState().tabs.find((tab) => tab.info.id === remoteId)?.directories?.filer
             : getLocalFilerPath()) ?? lastPaths.get(remoteId ?? LOCAL_SOURCE);
         if (last !== undefined && (await load(last, true, true, "resume"))) return;
-        if (cancelled) return;
+        if (!current()) return;
         const home = remoteId ? await api.sftpHome(remoteId) : await api.localHome();
-        if (!cancelled) await load(home, false, false, "resume");
+        if (current()) await load(home, false, false, "resume");
       } catch (e) {
-        if (!cancelled) setError(errorText(e));
+        if (current()) {
+          setBusy(false);
+          setError(errorText(e));
+        }
       }
     })();
     return () => {
@@ -298,5 +344,7 @@ export function useFilerDirectory({
       navigationRequest.current === request;
   });
 
-  return { load, goUp, goHome, refresh, captureNavigationContext };
+  const confirmedPath =
+    confirmedListing?.source === source.current && confirmedListing.path === path ? path : null;
+  return { load, goUp, goHome, refresh, captureNavigationContext, confirmedPath };
 }

@@ -12,6 +12,8 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { errorText } from "../../errorInfo";
+import { connectionIdentity } from "../../connectionIdentity";
+import { FilerBookmarks } from "./FilerBookmarks";
 import {
   FilerEntryIcon,
   FilerRow,
@@ -94,6 +96,8 @@ function FilerPanelBase() {
   // Null for every session without remote files, so switching between local tabs does not
   // count as a source change and reset where the user was browsing.
   const remoteId = remote ? (tab?.info.id ?? null) : null;
+  const remoteConnection =
+    remoteId && tab?.profile.kind === "ssh" ? connectionIdentity(tab.profile) : null;
   const revealKey = useStore((s) => chordLabel(s.shortcuts.revealCwd));
   // Shell and SSH sessions have a working directory to reveal (⌘J); file
   // sessions bring their own pane and serial lines have no shell.
@@ -235,6 +239,7 @@ function FilerPanelBase() {
   const [viewMenu, setViewMenu] = useState<{ x: number; y: number } | null>(null);
   const viewMenuWasOpen = useRef(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  useLayoutEffect(() => setMenu(null), [remoteId, remoteConnection, path]);
   const [pendingDelete, setPendingDelete] = useState<readonly FileEntry[] | null>(null);
   useEffect(() => setPendingDelete(null), [remoteId, path]);
   const [logTarget, setLogTarget] = useState<LogViewerTarget | null>(null);
@@ -289,18 +294,21 @@ function FilerPanelBase() {
     // stop pointing at it.
     setActiveDescendant(null);
   });
-  const { load, goUp, goHome, refresh, captureNavigationContext } = useFilerDirectory({
-    offline,
-    remoteId,
-    clearSelection: resetSelection,
-    setBusy,
-    setError: reportError,
-    setPath,
-    setDraft,
-    setEntries,
-    setCreating,
-    path,
-  });
+  const { load, goUp, goHome, refresh, captureNavigationContext, confirmedPath } =
+    useFilerDirectory({
+      offline,
+      remoteId,
+      remoteConnection,
+      clearSelection: resetSelection,
+      setBusy,
+      setError: reportError,
+      setPath,
+      setDraft,
+      setEntries,
+      setCreating,
+      path,
+    });
+  const bookmarkablePath = !busy && confirmedPath?.startsWith("/") ? confirmedPath : null;
   const { upload, uploadFolder, uploadPaths, copyPaths, choosingUpload } = useFilerUpload({
     remoteId,
     path,
@@ -331,6 +339,7 @@ function FilerPanelBase() {
   } = useFilerActions({
     setPendingDelete,
     remoteId,
+    bookmarkConnection: bookmarkablePath ? remoteConnection : null,
     path,
     busyRef,
     setBusy,
@@ -1145,6 +1154,17 @@ function FilerPanelBase() {
           >
             <Icon name="edit" />
           </button>
+        )}
+        {remoteConnection && (
+          <FilerBookmarks
+            key={JSON.stringify([remoteId, remoteConnection])}
+            connection={remoteConnection}
+            currentPath={bookmarkablePath}
+            onOpen={(target) => {
+              if (useStore.getState().activeId === remoteId)
+                void load(target, false, false, "bookmark");
+            }}
+          />
         )}
       </div>
 

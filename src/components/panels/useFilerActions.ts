@@ -20,6 +20,7 @@ import type { MenuState, NewEntryDraft, RenameDraft, TransferState } from "./fil
 interface Options {
   setPendingDelete: Dispatch<SetStateAction<readonly FileEntry[] | null>>;
   remoteId: string | null;
+  bookmarkConnection: string | null;
   path: string;
   busyRef: RefObject<boolean>;
   setBusy: Dispatch<SetStateAction<boolean>>;
@@ -70,6 +71,7 @@ function foldForLocal(remoteId: string | null): boolean {
 export function useFilerActions({
   setPendingDelete,
   remoteId,
+  bookmarkConnection,
   path,
   busyRef,
   setBusy,
@@ -310,6 +312,28 @@ export function useFilerActions({
     };
   };
 
+  const bookmarkMenuItem = (entry: FileEntry): MenuItem[] => {
+    if (!bookmarkConnection || !entry.path.startsWith("/")) return [];
+    const saved = useStore
+      .getState()
+      .filerBookmarks.some(
+        (bookmark) => bookmark.connection === bookmarkConnection && bookmark.path === entry.path,
+      );
+    const current = captureNavigationContext();
+    return [
+      {
+        label: t(saved ? "filer.bookmarkRemove" : "filer.bookmarkDirectory"),
+        icon: saved ? "star-full" : "star-empty",
+        action: () => {
+          const store = useStore.getState();
+          if (!current() || store.activeId !== remoteId) return;
+          const update = saved ? store.removeFilerBookmark : store.addFilerBookmark;
+          update(bookmarkConnection, entry.path);
+        },
+      },
+    ];
+  };
+
   const entryMenu = (entry: FileEntry, chosen: readonly FileEntry[]): MenuItem[] => [
     ...(chosen.length > 1
       ? []
@@ -334,7 +358,7 @@ export function useFilerActions({
                   action: () => void openEntry(entry),
                 },
           ...(entry.isDir
-            ? []
+            ? bookmarkMenuItem(entry)
             : [
                 ...(imagePreviewMime(entry.name)
                   ? [

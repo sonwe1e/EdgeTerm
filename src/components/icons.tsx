@@ -82,6 +82,8 @@ import sourceControl from "@vscode/codicons/src/icons/source-control.svg?raw";
 import screenFull from "@vscode/codicons/src/icons/screen-full.svg?raw";
 import splitHorizontal from "@vscode/codicons/src/icons/split-horizontal.svg?raw";
 import splitVertical from "@vscode/codicons/src/icons/split-vertical.svg?raw";
+import starEmpty from "@vscode/codicons/src/icons/star-empty.svg?raw";
+import starFull from "@vscode/codicons/src/icons/star-full.svg?raw";
 import symbolColor from "@vscode/codicons/src/icons/symbol-color.svg?raw";
 import tag from "@vscode/codicons/src/icons/tag.svg?raw";
 import target from "@vscode/codicons/src/icons/target.svg?raw";
@@ -171,6 +173,8 @@ const SVGS = {
   "screen-full": screenFull,
   "split-horizontal": splitHorizontal,
   "split-vertical": splitVertical,
+  "star-empty": starEmpty,
+  "star-full": starFull,
   "symbol-color": symbolColor,
   tag,
   target,

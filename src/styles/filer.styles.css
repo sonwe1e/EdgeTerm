@@ -99,6 +99,87 @@
   flex: 0 0 24px;
 }
 
+.menu-dropdown.filer-bookmarks {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  transform-origin: top right;
+}
+
+.filer-bookmarks > .menu-entry {
+  flex: 0 0 auto;
+  height: auto;
+  min-height: 28px;
+  white-space: normal;
+}
+
+.filer-bookmarks-empty {
+  padding: var(--sp-8);
+  color: var(--fg-dim);
+  font-size: var(--fs-sm);
+}
+
+.filer-bookmark-items {
+  min-height: 0;
+  margin: var(--sp-4) 0 0;
+  padding: var(--sp-4) 0 0;
+  border-top: 1px solid var(--border-menu);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.filer-bookmark-row,
+.filer-bookmark-rename {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+}
+
+.filer-bookmark-rename {
+  grid-column: 1 / -1;
+  padding: 0;
+}
+
+.filer-bookmark-row .filer-action {
+  margin: var(--sp-4) 0;
+}
+
+.filer-bookmark-text {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-6) var(--sp-8);
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.filer-bookmark-rename .filer-bookmark-text {
+  padding-block: var(--sp-2);
+}
+
+.filer-bookmark-open {
+  border-radius: var(--radius-md);
+}
+
+.filer-bookmark-open:hover {
+  background: var(--bg-hover);
+}
+
+.filer-bookmark-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.filer-bookmark-path {
+  color: var(--fg-dim);
+  font-size: var(--fs-xs);
+}
+
 /* The trail is the bar's flexible middle: it scrolls sideways when the path is
    deeper than the dock, with the scrollbar hidden (the trail is navigated, not
    scrubbed) and the full target on each crumb's tooltip. */
