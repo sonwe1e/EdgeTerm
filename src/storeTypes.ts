@@ -1,3 +1,4 @@
+import type { FilerBookmark } from "./filerBookmarks";
 import { type FollowMode } from "./filerFollow";
 import { type FileSort } from "./fileSort";
 import { type Language } from "./i18n";
@@ -227,6 +228,7 @@ export interface AppStore {
    * three lists follow one choice (see `setFilerSort`).
    */
   filerSort: FileSort;
+  filerBookmarks: readonly FilerBookmark[];
   /**
    * Hosts connected from the palette's field or from an `ssh://` link, newest
    * first. Labels only: no password, no profile (see quickConnectRecents.ts).
@@ -503,6 +505,9 @@ export interface AppStore {
   setGutterMode: (mode: GutterMode) => void;
   /** One column order shared by the Filer and both dual-pane browsers. */
   setFilerSort: (sort: FileSort) => void;
+  addFilerBookmark: (connection: string, path: string) => void;
+  renameFilerBookmark: (connection: string, path: string, name: string) => void;
+  removeFilerBookmark: (connection: string, path: string) => void;
   setTheme: (theme: ThemeMode) => void;
   setLanguage: (language: Language) => void;
   setPanelFontSize: (size: number) => void;

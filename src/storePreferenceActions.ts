@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { parseFilerBookmarks, saveFilerBookmarks } from "./filerBookmarks";
 import { DEFAULT_FILE_SORT, parseFileSort, saveFileSort } from "./fileSort";
 import { commandHistory } from "./history";
 import {
@@ -15,7 +16,7 @@ import {
   movePanel as placePanel,
   samePanelDocks,
 } from "./panelDock";
-import { PANEL_PREFERENCE_KEYS, SORT_STORAGE_KEY } from "./persistKeys";
+import { FILER_BOOKMARKS_KEY, PANEL_PREFERENCE_KEYS, SORT_STORAGE_KEY } from "./persistKeys";
 import { loadRecentTargets } from "./quickConnectRecents";
 import { loadRecentProfiles } from "./recentProfiles";
 import { loadSnippets } from "./snippets";
@@ -393,6 +394,7 @@ export const createPreferenceActions: StateCreator<
       // defaults has already removed it; the copy in memory must go as well.
       quickConnectRecents: [],
       recentProfiles: [],
+      filerBookmarks: [],
       panelPreferencesRevision: get().panelPreferencesRevision + 1,
     });
   },
@@ -411,6 +413,11 @@ export const createPreferenceActions: StateCreator<
       preferences: Object.fromEntries(
         PANEL_PREFERENCE_KEYS.flatMap((key) => {
           const raw = localStorage.getItem(key);
+          if (key === FILER_BOOKMARKS_KEY) {
+            return raw !== null || state.filerBookmarks.length > 0
+              ? [[key, state.filerBookmarks]]
+              : [];
+          }
           if (raw === null) return [];
           // Most preferences are JSON; a few (the save level) are plain
           // text. An unparseable value is carried as the string it is, and
@@ -470,10 +477,18 @@ export const createPreferenceActions: StateCreator<
     if (filerSort) state.setFilerSort(filerSort);
     const preferences = values.preferences;
     if (preferences && typeof preferences === "object" && !Array.isArray(preferences)) {
-      // Only registered keys are written, verbatim: every owning module
-      // validates and clamps its value when it loads it back.
+      // Only registered keys are written. Bookmarks are also state shared by
+      // open panels, so validate and publish them as part of the import.
       for (const [key, value] of Object.entries(preferences as Record<string, unknown>)) {
         if (!PANEL_PREFERENCE_KEYS.includes(key) || value === undefined) continue;
+        if (key === FILER_BOOKMARKS_KEY) {
+          const filerBookmarks = parseFilerBookmarks(value);
+          if (filerBookmarks !== null) {
+            saveFilerBookmarks(filerBookmarks);
+            set({ filerBookmarks });
+          }
+          continue;
+        }
         try {
           localStorage.setItem(key, typeof value === "string" ? value : JSON.stringify(value));
         } catch {

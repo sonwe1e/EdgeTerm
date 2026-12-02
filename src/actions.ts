@@ -1,5 +1,6 @@
 import * as api from "./api";
 import { useAgents } from "./agents/model";
+import { sameConnectionIdentity } from "./connectionIdentity";
 import { errorInfo, errorText } from "./errorInfo";
 import { beginFileEditorOpen, isFileEditorOpenCurrent, openFileEditor } from "./fileEditor";
 import { beginGitOpen, isGitOpenCurrent, openGitWorkspace, pickGitFolder } from "./gitWorkspace";
@@ -104,18 +105,6 @@ export function pendingSessionInfo(id: string, profile: SessionProfile): Session
 export function shouldApplySessionState(id: string): boolean {
   if (!useStore.getState().tabs.some((tab) => tab.info.id === id)) return false;
   return isBackendAttemptCurrent(id);
-}
-
-function sameConnectionIdentity(left: SessionProfile, right: SessionProfile): boolean {
-  const port = (profile: SessionProfile) =>
-    profile.port ?? (profile.kind === "ftp" ? 21 : profile.kind === "telnet" ? 23 : 22);
-  return (
-    left.kind === right.kind &&
-    (left.host ?? "").trim().toLowerCase() === (right.host ?? "").trim().toLowerCase() &&
-    port(left) === port(right) &&
-    (left.username ?? "") === (right.username ?? "") &&
-    (left.jumpProfileIds ?? []).join("\n") === (right.jumpProfileIds ?? []).join("\n")
-  );
 }
 
 /**

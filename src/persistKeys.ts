@@ -26,6 +26,9 @@ export const SENDER_SAVE_LEVEL_KEY = "edgeterm.senderSaveLevel";
 /** Applications files were last opened with; see the Filer panel. */
 export const FILER_OPEN_WITH_KEY = "edgeterm.filerOpenWith";
 
+/** Saved SSH directories; see filerBookmarks.ts. */
+export const FILER_BOOKMARKS_KEY = "edgeterm.filerBookmarks";
+
 /**
  * Dragged widths of the docked Filer's old table columns. The dock is a list
  * now, so nothing reads or writes this; the key stays registered so an older
@@ -78,6 +81,7 @@ export const PANEL_PREFERENCE_KEYS: readonly string[] = [
   SENDER_REPEAT_KEY,
   SENDER_SAVE_LEVEL_KEY,
   FILER_OPEN_WITH_KEY,
+  FILER_BOOKMARKS_KEY,
   FILER_COLUMNS_KEY,
   FILER_SIZE_VISIBLE_KEY,
   DOCK_SPLITS_KEY,

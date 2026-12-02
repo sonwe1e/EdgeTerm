@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { createFilerBookmarkActions } from "./filerBookmarks";
 import { loadWorkspaceSnapshot } from "./workspaceSnapshot";
 import { ROOT_PANE_ID } from "./storeLayout";
 import { createBroadcastActions } from "./storeBroadcastActions";
@@ -124,6 +125,7 @@ export const useStore = create<AppStore>((set, get, store) => ({
   ...createTabActions(set, get, store),
 
   ...createPreferenceActions(set, get, store),
+  ...createFilerBookmarkActions(set, get, store),
 
   ...createBroadcastActions(set, get, store),
 

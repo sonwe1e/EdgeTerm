@@ -400,7 +400,7 @@ export const zhCN: Catalog = {
   "confirm.clearCommandHistoryTitle": "清除命令历史",
   "confirm.clear": "清除",
   "confirm.restoreDefaults":
-    "要将面板显示、布局与宽度，时间戳与行号显示，主题、字体、回滚行数、命令建议、快捷键、鼠标与剪贴板偏好、传输与监控设置以及界面语言恢复为默认值，并清空已保存的常用命令（Snippets）和每个会话的启动命令吗？已保存的会话与发送器命令库会保留。",
+    "要将面板显示、布局与宽度，时间戳与行号显示，主题、字体、回滚行数、命令建议、快捷键、鼠标与剪贴板偏好、传输与监控设置以及界面语言恢复为默认值，并清空 SSH 目录收藏、已保存的常用命令（Snippets）和每个会话的启动命令吗？已保存的会话与发送器命令库会保留。",
   "confirm.restoreDefaultsTitle": "恢复默认设置",
   "confirm.restore": "恢复",
   "common.quit": "退出",

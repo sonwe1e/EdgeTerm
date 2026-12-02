@@ -417,7 +417,7 @@ export const en = {
   "confirm.clearCommandHistoryTitle": "Clear Command History",
   "confirm.clear": "Clear",
   "confirm.restoreDefaults":
-    "Restore panel visibility, layout and widths, timestamp and line display, theme, fonts, scrollback, command suggestions, keyboard shortcuts, mouse and clipboard preferences, transfer and monitoring settings and interface language to their defaults, and erase the saved commands (Snippets) and every session's startup command? Saved sessions and the Sender command library are kept.",
+    "Restore panel visibility, layout and widths, timestamp and line display, theme, fonts, scrollback, command suggestions, keyboard shortcuts, mouse and clipboard preferences, transfer and monitoring settings and interface language to their defaults, and clear SSH directory bookmarks, saved commands (Snippets), and each session's startup command? Saved sessions and the Sender command library are kept.",
   "confirm.restoreDefaultsTitle": "Restore Default Settings",
   "confirm.restore": "Restore",
   "common.quit": "Quit",
