@@ -47,3 +47,28 @@
 | `EdgeTerm_1.8.1_x64_en-US.msi` | 5,550,080 B（5.29 MiB） | `FED50E7790A6DEC83DF0E44D08F86FA7C1C2D010E13B8684E5D7C408998F2839` |
 
 重建后的 `edgeterm.exe`（PE `SizeOfStackReserve=8 MB`、`SizeOfStackCommit=64 KB`）直接运行与静默安装后运行均正常启动（窗口标题 `shell (1) - EdgeTerm`）。上表（2026-12-01）两份产物作废。
+
+## 2026-12-02 完整门禁后的最终重建（替代上面全部产物）
+
+首次运行仓库完整门禁 `npm run verify` 时浏览器套件发现 4 个失败用例，均已修复：
+
+- `d83012d`：列表的 Escape 分支 `stopPropagation` 挡住了窗口级的“取消拖拽”，按 Escape 后拖拽仍附着在指针上（`responsiveLayout` 用例）。
+- `2a93d4e`：TransferCenter 任务错误行成为可点目标后只有 14px 高，低于 16px 可用性下限（`statusPopovers`、`transferForward` 用例）。
+- `312cde7`：Filer 列表新增 Space 行切换后，浏览器无障碍契约仍期待旧的 `aria-keyshortcuts` 字符串。
+
+在这些提交（`312cde7`）上重新跑完整门禁，全部通过：
+
+| 门禁 | 结果 |
+| --- | --- |
+| `npm run verify` | 退出 0（367.7s）：format:check、typecheck、lint、单测 241 文件 / 2145 用例、浏览器 76 文件 / 358 用例 |
+| `npm run test:rust` | 566 通过 / 0 失败 / 32 忽略 |
+| `npm run check:commits -- c1310bd..HEAD --typecheck` | 5 commits，0 errors，0 warnings |
+
+最终产物（同路径覆盖，2026-12-01 与 2026-12-02 02:03 两次构建均作废）：
+
+| 产物 | 大小 | SHA-256 |
+| --- | --- | --- |
+| `EdgeTerm_1.8.1_x64-setup.exe` | 4,278,348 B（4.08 MiB） | `26D1B98A352707939BBDD4125BF892BC2525AD777C1ADCA6F739E8F6145C983D` |
+| `EdgeTerm_1.8.1_x64_en-US.msi` | 5,554,176 B（5.30 MiB） | `913E4C21FF3C018679D0016F1B7418D7B16F573E4E5190B32982E51EAC729557` |
+
+安装后的 `edgeterm.exe`（10,462,208 B，SHA `DB84F5D874DBBE6D4CC479BE4930E9E78723F7812C960362D9707FDC0CE841D5`，PE 栈保留 8 MB）启动正常。仍未覆盖：真实 SSH/FTP/串口端到端、手动交互走查、安装/升级/卸载自动化与代码签名。
