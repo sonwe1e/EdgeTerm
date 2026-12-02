@@ -1,9 +1,50 @@
 import { describe, expect, it, vi } from "vitest";
 const ipc = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: ipc.invoke, Channel: class {} }));
-import { previewImageFile, writeSessionBytes, zmodemReadBytes, zmodemWriteBytes } from "./api";
+import {
+  closeSession,
+  openSession,
+  previewImageFile,
+  writeSessionBytes,
+  zmodemReadBytes,
+  zmodemWriteBytes,
+} from "./api";
 
 describe("binary transfer IPC", () => {
+  it("acknowledges raw terminal bytes after a postMessage fallback", async () => {
+    const id = "shell-output";
+    const onOutput = vi.fn<(bytes: Uint8Array, consumed: () => void) => void>();
+    ipc.invoke.mockResolvedValueOnce({ status: "connected" });
+    await openSession({ id: "", name: "Shell", kind: "local" }, id, onOutput);
+    const { onOutput: channel, outputToken: token } = ipc.invoke.mock.lastCall![1];
+
+    try {
+      const raw = Uint8Array.of(0, 128, 255);
+      channel.onmessage(raw.buffer);
+      const [first, consumeFirst] = onOutput.mock.calls[0];
+      expect(first.buffer).toBe(raw.buffer);
+      consumeFirst();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(ipc.invoke).toHaveBeenLastCalledWith("acknowledge_session_output", {
+        token,
+        consumed: 3,
+      });
+
+      channel.onmessage([17, 255, 0, 128]);
+      const [second, consumeSecond] = onOutput.mock.calls[1];
+      expect(second).toEqual(Uint8Array.of(17, 255, 0, 128));
+      consumeSecond();
+      await Promise.resolve();
+      expect(ipc.invoke).toHaveBeenLastCalledWith("acknowledge_session_output", {
+        token,
+        consumed: 7,
+      });
+    } finally {
+      ipc.invoke.mockResolvedValueOnce(undefined);
+      await closeSession(id);
+    }
+  });
+
   it("sends typed subviews unchanged with Unicode metadata separately encoded", async () => {
     const view = Uint8Array.of(99, 0, 128, 255, 99).subarray(1, 4);
     const path = "C:\\测试\\é #%.bin";

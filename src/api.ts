@@ -299,10 +299,10 @@ export const clearCommandHistory = () => invoke<void>("clear_command_history");
  * replaced according to the automatic reuse preference. Without an explicit
  * source, matching authenticated connections are reused when autoReuse is on.
  *
- * Terminal output streams back on the raw IPC channel created here: the
- * webview receives ArrayBuffers — one per coalesced batch of bytes, no
- * base64 detour — ready to feed straight into xterm.js. File sessions
- * (FTP, SFTP) never produce any.
+ * Terminal output streams back on the raw IPC channel created here.
+ * Tauri sends ArrayBuffers normally and can send number arrays when its
+ * custom protocol falls back to postMessage. Each batch goes to xterm.js
+ * as bytes. File sessions (FTP, SFTP) produce no terminal output.
  */
 const outputConnections = new Map<string, { token: string; consumption: OutputConsumption }>();
 
@@ -313,7 +313,7 @@ export const openSession = (
   reuseSessionId?: string,
   autoReuse = true,
 ) => {
-  const output = new Channel<ArrayBuffer>();
+  const output = new Channel<ArrayBuffer | number[]>();
   const outputToken = crypto.randomUUID();
   outputConnections.get(sessionId)?.consumption.dispose();
   const consumption = new OutputConsumption((consumed) =>
@@ -322,7 +322,8 @@ export const openSession = (
   outputConnections.set(sessionId, { token: outputToken, consumption });
   output.onmessage = (data) => {
     if (outputConnections.get(sessionId)?.token !== outputToken) return;
-    onOutput(new Uint8Array(data), consumption.receive(data.byteLength));
+    const bytes = new Uint8Array(data);
+    onOutput(bytes, consumption.receive(bytes.byteLength));
   };
   return invoke<OpenSessionOutcome>("open_session", {
     profile,
