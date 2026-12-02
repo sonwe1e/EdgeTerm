@@ -221,13 +221,14 @@ export function useFileListKeyboard({
     }
     if (entries.length === 0) return;
     const ctrl = event.ctrlKey || event.metaKey;
-    // Esc is the list's own way out of a selection, before any dialog or
-    // window-level handler sees it; Backspace goes up a folder, Ctrl/Cmd+A
-    // selects the listing — the keys every file manager binds.
+    // Esc is the list's own way out of a selection. It must not stop the event:
+    // the window-level listener that cancels an in-progress file drag is the
+    // same Escape, and the list keeps the keyboard while a row is pressed.
+    // Backspace goes up a folder, Ctrl/Cmd+A selects the listing — the keys
+    // every file manager binds.
     if (event.key === "Escape") {
       if (!onClearSelection) return;
       event.preventDefault();
-      event.stopPropagation();
       onClearSelection();
       return;
     }
