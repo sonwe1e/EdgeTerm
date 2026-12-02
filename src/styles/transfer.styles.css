@@ -278,9 +278,12 @@
 }
 
 /* The task-level error opens a copyable detail, so the line has to look
-   pressable: pointer cursor and the usual hover underline. */
+   pressable: pointer cursor and the usual hover underline. The vertical
+   padding keeps the click target above the 16px WCAG floor without changing
+   the row's line box. */
 .transfer-job-meta-text[role="button"] {
   cursor: pointer;
+  padding-block: 1px;
 }
 
 .transfer-job-meta-text[role="button"]:hover,
