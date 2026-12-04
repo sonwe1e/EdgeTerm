@@ -59,6 +59,28 @@ it("keeps account, address, port, protocol and the order of SSH hops in the iden
   }
 });
 
+it("renames and removes using the same serialized identities accepted by add", () => {
+  const alias = JSON.stringify(["ssh", " NPU-01 ", 22, "root", []], null, 2);
+  expect(alias).not.toBe(connection);
+  const sibling = connectionIdentity({ ...saved, username: "guest" });
+  const { addFilerBookmark, renameFilerBookmark, removeFilerBookmark } = useStore.getState();
+  addFilerBookmark(connection, "/runs ");
+  addFilerBookmark(sibling, "/runs ");
+  addFilerBookmark(connection, "/runs");
+
+  renameFilerBookmark(alias, "/runs ", "trial");
+  expect(loadFilerBookmarks()).toEqual([
+    { connection, path: "/runs", name: "runs" },
+    { connection: sibling, path: "/runs ", name: "runs " },
+    { connection, path: "/runs ", name: "trial" },
+  ]);
+  removeFilerBookmark(alias, "/runs ");
+  expect(loadFilerBookmarks()).toEqual([
+    { connection, path: "/runs", name: "runs" },
+    { connection: sibling, path: "/runs ", name: "runs " },
+  ]);
+});
+
 it("stores exact paths once, names the root, and keeps positions when renamed", () => {
   const { addFilerBookmark, renameFilerBookmark } = useStore.getState();
   const first = "/data/实验 Base";

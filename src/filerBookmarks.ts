@@ -108,12 +108,11 @@ export const createFilerBookmarkActions: StateCreator<
     },
 
     renameFilerBookmark(connection, path, name) {
+      const target = parseBookmarkConnection(connection);
       const nextName = name.trim();
-      if (!nextName || nextName.includes("\0")) return;
+      if (!target || !nextName || nextName.includes("\0")) return;
       const bookmarks = get().filerBookmarks;
-      const index = bookmarks.findIndex(
-        (item) => item.connection === connection && item.path === path,
-      );
+      const index = bookmarks.findIndex((item) => item.connection === target && item.path === path);
       if (index < 0 || bookmarks[index].name === nextName) return;
       const next = [...bookmarks];
       next[index] = { ...next[index], name: nextName };
@@ -121,8 +120,10 @@ export const createFilerBookmarkActions: StateCreator<
     },
 
     removeFilerBookmark(connection, path) {
+      const target = parseBookmarkConnection(connection);
+      if (!target) return;
       const bookmarks = get().filerBookmarks;
-      const next = bookmarks.filter((item) => item.connection !== connection || item.path !== path);
+      const next = bookmarks.filter((item) => item.connection !== target || item.path !== path);
       if (next.length !== bookmarks.length) update(next);
     },
   };
