@@ -30,4 +30,15 @@
 
 普通拖选引用的是可见屏幕文字。拖选时跨屏滚动、窗口尺寸或选中行文字发生变化，需要重新选择。文件引用不等同于图片二进制附件；远端上传文件会留在项目目录。
 
-“需关注”仍根据终端活动推断，输出暂停不能证明 Agent 已完成任务。Agent 之间自动通信未在本版实现。构建、完整测试结果与附件校验记录见[发布索引](releases.zh-CN.md)。
+“需关注”仍根据终端活动推断，输出暂停不能证明 Agent 已完成任务。Agent 之间自动通信未在本版实现。
+
+## Windows x64 发行附件
+
+[当次构建与验收记录](https://github.com/sonwe1e/EdgeTerm/blob/99b0adb4bb1eaf79663408929e284c3eebab62c5/docs/releases.zh-CN.md#170-构建与验证记录)
+
+| 附件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `EdgeTerm_1.7.0_x64-setup.exe` | 4111456 | `fc3db99164b6e85dab17920168d0c9d94ee967c98581c62f4aec5c61ca18bbf8` |
+| `EdgeTerm_1.7.0_x64-portable.zip` | 5111722 | `04afb31849c3041279be72eefd66b692c962dd9d7fe35d9e6e67367bd8a8f98a` |
+| `EdgeTerm_1.7.0_windows-diagnostics.zip` | 5471 | `6da5046003a51b0971b8a65e48df04c9506c9e76447ba70e8aa78980f49e6d5b` |
+| `SHA256SUMS.txt` | 298 | `5bb7e35a42a743684eacfc3220294adeb7e1cf94722681cd95a06ce826ee4efb` |

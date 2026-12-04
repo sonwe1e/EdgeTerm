@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>EdgeTerm Tutorial — How to use every feature</title>
-<meta name="description" content="A hands-on guide to every EdgeTerm feature: local shell, SSH, FTP and serial sessions, the Filer, the Sender, ZMODEM transfers, display settings, shortcuts and more.">
+<title>EdgeTerm Tutorial — Sessions, files and transfers</title>
+<meta name="description" content="Connect with EdgeTerm, browse and transfer files, send commands and configure your terminal.">
 <link rel="icon" type="image/png" href="icon.png?v=2">
 <link rel="stylesheet" href="style.css">
 <style>
@@ -77,13 +77,13 @@
 
 <header>
   <div class="container nav">
-    <a class="brand" href="./">
+    <a class="brand" href="index.html">
       <img src="icon.png" alt="EdgeTerm logo">
       EdgeTerm
     </a>
     <nav class="nav-links">
       <a class="nav-item is-active" href="tutorial.html"><span data-i18n="en">Tutorial</span><span data-i18n="zh">使用教程</span></a>
-      <a class="nav-item" href="./#download"><span data-i18n="en">Download</span><span data-i18n="zh">下载</span></a>
+      <a class="nav-item" href="index.html#download"><span data-i18n="en">Download</span><span data-i18n="zh">下载</span></a>
       <a class="nav-item" href="https://github.com/sonwe1e/EdgeTerm">GitHub</a>
       <button class="lang-btn" id="langBtn" type="button">中文</button>
     </nav>
@@ -113,46 +113,40 @@
   <main class="doc">
     <h1><span data-i18n="en">EdgeTerm Tutorial</span><span data-i18n="zh">EdgeTerm 使用教程</span></h1>
     <p class="lede">
-      <span data-i18n="en">A hands-on guide to every feature — from your first connection to ZMODEM file transfers.</span>
-      <span data-i18n="zh">逐个功能的实操指南 —— 从第一次连接到 ZMODEM 文件传输。</span>
+      <span data-i18n="en">Connect to a host, transfer files and send commands to one or more sessions.</span>
+      <span data-i18n="zh">连接主机、传输文件，或同时向多个会话发送命令。</span>
     </p>
     <p class="dim">
-      <span data-i18n="en">Shortcuts are written with <kbd>⌘</kbd> (macOS); Windows and Linux use <kbd>Ctrl+Shift</kbd> or <kbd>Alt</kbd> instead — see <a href="#shortcuts">Keyboard Shortcuts</a> for the full table.</span>
-      <span data-i18n="zh">本文快捷键以 macOS 的 <kbd>⌘</kbd> 表示；Windows / Linux 下对应 <kbd>Ctrl+Shift</kbd> 或 <kbd>Alt</kbd> 组合，完整对照见<a href="#shortcuts">快捷键一览</a>。</span>
+      <span data-i18n="en">The examples use Windows defaults. See <a href="#shortcuts">Keyboard Shortcuts</a> for macOS equivalents, or open <strong>View → Keyboard Shortcuts…</strong> to check your own bindings.</span>
+      <span data-i18n="zh">正文使用 Windows 默认快捷键，macOS 对应按键见<a href="#shortcuts">快捷键一览</a>。要查看自己的绑定，打开<strong>视图 → 快捷键…</strong>。</span>
     </p>
 
     <section id="getting-started">
       <h2><span class="sec-icon">🚀</span><span data-i18n="en">Getting Started</span><span data-i18n="zh">快速上手</span></h2>
       <p>
-        <span data-i18n="en">This fork publishes Windows x64 packages. Download from <a href="https://github.com/sonwe1e/EdgeTerm/releases/latest">GitHub Releases</a>:</span>
-        <span data-i18n="zh">本分支提供 Windows x64 包，从 <a href="https://github.com/sonwe1e/EdgeTerm/releases/latest">本仓库 Releases</a> 下载。下方 macOS/Linux 操作仅适用于另行选择的上游发行版：</span>
+        <span data-i18n="en">Download the Windows x64 installer or portable ZIP from <a href="https://github.com/sonwe1e/EdgeTerm/releases/latest">this fork’s releases</a>. Compare <code>Get-FileHash &lt;file&gt; -Algorithm SHA256</code> with <code>SHA256SUMS.txt</code> on the same release. The installer is unsigned and Windows may show a SmartScreen prompt.</span>
+        <span data-i18n="zh">从<a href="https://github.com/sonwe1e/EdgeTerm/releases/latest">本分支发布页</a>下载 Windows x64 安装程序或便携包。在 PowerShell 运行 <code>Get-FileHash &lt;文件名&gt; -Algorithm SHA256</code>，与同页的 <code>SHA256SUMS.txt</code> 核对。安装包未签名，Windows 可能显示 SmartScreen 提示。</span>
       </p>
-      <ul>
-        <li><strong>Windows</strong> — <span data-i18n="en">run the NSIS <code>.exe</code> installer (x64), or unzip the portable build. EdgeTerm renders with Microsoft's WebView2 runtime, which ships with Windows 11 and with a current Microsoft Edge on Windows 10.</span><span data-i18n="zh">运行 NSIS <code>.exe</code> 安装程序（x64），或解压便携版使用。EdgeTerm 使用 Microsoft WebView2 运行时渲染；Windows 11 自带，Windows 10 随较新的 Microsoft Edge 提供。</span></li>
-        <li><strong>macOS (upstream / 上游)</strong> — <span data-i18n="en">open the <code>.dmg</code> and drag EdgeTerm into Applications (Apple Silicon).</span><span data-i18n="zh">打开 <code>.dmg</code>，把 EdgeTerm 拖入「应用程序」（Apple Silicon）。</span></li>
-        <li><strong>Linux (upstream / 上游)</strong> — <span data-i18n="en">install the <code>.deb</code> (Debian, Ubuntu) or the <code>.rpm</code> (Fedora, RHEL), or <code>chmod +x</code> the <code>.AppImage</code> and run it directly (x64 / ARM64).</span><span data-i18n="zh">安装 <code>.deb</code>（Debian、Ubuntu）或 <code>.rpm</code>（Fedora、RHEL），或给 <code>.AppImage</code> 加执行权限（<code>chmod +x</code>）后直接运行（x64 / ARM64）。</span></li>
-      </ul>
-      <div class="callout warn">
-        <span class="callout-tag"><span data-i18n="en">Note</span><span data-i18n="zh">注意</span></span>
-        <span data-i18n="en">Releases are not yet notarized on macOS or Authenticode-signed on Windows, so the OS may warn on first launch. On macOS, right-click the app and choose <em>Open</em>; on Windows, click <em>More info → Run anyway</em>. This fork uses manual downloads; it does not provide signed in-app updates.</span>
-        <span data-i18n="zh">当前版本尚未做 macOS 公证 / Windows 代码签名，首次启动系统可能弹出安全提示。macOS 下右键应用选择「打开」；Windows 下点击「更多信息 → 仍要运行」。本分支手动下载升级，不提供签名应用内更新。</span>
-      </div>
+      <p>
+        <span data-i18n="en">Run the installer or unzip the portable archive. For a first local terminal, double-click <strong>Local Shell</strong> in the Session panel.</span>
+        <span data-i18n="zh">运行安装程序，或解压便携包。在会话面板双击<strong>本地 Shell</strong> 即可打开第一个终端。</span>
+      </p>
     </section>
 
     <section id="layout">
       <h2><span class="sec-icon">🗺️</span><span data-i18n="en">Main Window</span><span data-i18n="zh">主窗口布局</span></h2>
       <p>
-        <span data-i18n="en">The window is organized around the terminal, with three dockable panels:</span>
-        <span data-i18n="zh">窗口以终端为中心，外围有三个可显示 / 隐藏的面板：</span>
+        <span data-i18n="en">The Session panel is visible on first launch. Open Filer or Sender from <strong>View</strong> when you need them.</span>
+        <span data-i18n="zh">首次启动时会显示会话面板。需要文件面板或发送器时，从<strong>视图</strong>菜单打开。</span>
       </p>
       <div class="table-wrap"><table>
         <tr><th><span data-i18n="en">Area</span><span data-i18n="zh">区域</span></th><th><span data-i18n="en">What it does</span><span data-i18n="zh">作用</span></th><th><span data-i18n="en">Toggle</span><span data-i18n="zh">开关</span></th></tr>
-        <tr><td><strong>Session</strong> <span data-i18n="en">(left)</span><span data-i18n="zh">（左侧）</span></td><td><span data-i18n="en">Saved connection profiles, double-click to connect</span><span data-i18n="zh">已保存的连接配置，双击连接</span></td><td><kbd>⌘⌥←</kbd></td></tr>
-        <tr><td><strong>Filer</strong> <span data-i18n="en">(right)</span><span data-i18n="zh">（右侧）</span></td><td><span data-i18n="en">File browser — local files, or SFTP for SSH sessions</span><span data-i18n="zh">文件浏览器 —— 本地文件；SSH 会话下自动切换为 SFTP</span></td><td><kbd>⌘⌥→</kbd></td></tr>
-        <tr><td><strong>Sender</strong> <span data-i18n="en">(bottom)</span><span data-i18n="zh">（底部）</span></td><td><span data-i18n="en">Send commands to one or all sessions</span><span data-i18n="zh">向当前或全部会话发送命令</span></td><td><kbd>⌘⌥↓</kbd></td></tr>
+        <tr><td><strong>Session</strong> <span data-i18n="en">(left)</span><span data-i18n="zh">（左侧）</span></td><td><span data-i18n="en">Saved connection profiles, double-click to connect</span><span data-i18n="zh">已保存的连接配置，双击连接</span></td><td><kbd>Ctrl+Alt+←</kbd></td></tr>
+        <tr><td><strong>Filer</strong> <span data-i18n="en">(right)</span><span data-i18n="zh">（右侧）</span></td><td><span data-i18n="en">File browser — local files, or SFTP for SSH sessions</span><span data-i18n="zh">文件浏览器 —— 本地文件；SSH 会话下自动切换为 SFTP</span></td><td><kbd>Ctrl+Alt+→</kbd></td></tr>
+        <tr><td><strong>Sender</strong> <span data-i18n="en">(bottom)</span><span data-i18n="zh">（底部）</span></td><td><span data-i18n="en">Send commands to one or all sessions</span><span data-i18n="zh">向当前或全部会话发送命令</span></td><td><kbd>Ctrl+Alt+↓</kbd></td></tr>
       </table></div>
       <ul>
-        <li><span data-i18n="en"><strong>Tabs</strong> — each open session is a tab. Switch with <kbd>⌘[</kbd> / <kbd>⌘]</kbd> or jump directly with <kbd>⌘1</kbd>–<kbd>⌘9</kbd>.</span><span data-i18n="zh"><strong>标签页</strong> —— 每个打开的会话是一个标签。用 <kbd>⌘[</kbd> / <kbd>⌘]</kbd> 切换，或用 <kbd>⌘1</kbd>–<kbd>⌘9</kbd> 直接跳转。</span></li>
+        <li><span data-i18n="en"><strong>Tabs</strong> — each open session is a tab. Switch with <kbd>Ctrl+Shift+Tab</kbd> / <kbd>Ctrl+Tab</kbd> or jump directly with <kbd>Alt+1</kbd>–<kbd>Alt+9</kbd>.</span><span data-i18n="zh"><strong>标签页</strong> —— 每个打开的会话是一个标签。用 <kbd>Ctrl+Shift+Tab</kbd> / <kbd>Ctrl+Tab</kbd> 切换，或用 <kbd>Alt+1</kbd>–<kbd>Alt+9</kbd> 直接跳转。</span></li>
         <li><span data-i18n="en"><strong>Address bar</strong> — shows the active session as <code>ssh › host:port</code>.</span><span data-i18n="zh"><strong>地址栏</strong> —— 以 <code>ssh › host:port</code> 形式显示当前会话。</span></li>
         <li><span data-i18n="en"><strong>Status bar</strong> — terminal size (columns × rows), cursor position (Ln/Ch), and the session protocol.</span><span data-i18n="zh"><strong>状态栏</strong> —— 终端尺寸（列 × 行）、光标位置（Ln/Ch）和会话协议。</span></li>
       </ul>
@@ -161,13 +155,9 @@
     <section id="sessions">
       <h2><span class="sec-icon">🔗</span><span data-i18n="en">Creating Sessions</span><span data-i18n="zh">创建会话</span></h2>
       <p>
-        <span data-i18n="en">Press <kbd>⌘N</kbd> or use <span class="menu-path">Session → New Session…</span> to open the new-session dialog. Pick a <strong>Protocol</strong> at the top, give the session a <strong>Name</strong> and an optional <strong>Color</strong> (shown on the tab and in the Session panel), fill in the connection details, then either:</span>
-        <span data-i18n="zh">按 <kbd>⌘N</kbd> 或点击菜单 <span class="menu-path">Session → New Session…</span> 打开新建会话对话框。先在顶部选择 <strong>Protocol</strong>（协议），再填写 <strong>Name</strong>（名称）和可选的 <strong>Color</strong>（颜色，会显示在标签页和 Session 面板中），然后填写连接信息，最后：</span>
+        <span data-i18n="en">Choose <strong>Session → New Session…</strong>. Pick a protocol and enter its connection details. Choose <strong>Save</strong> to keep the profile for later. To start immediately, choose <strong>Connect</strong> for a new local shell or <strong>Save &amp; connect</strong> for SSH.</span>
+        <span data-i18n="zh">在<strong>会话 → 新建会话…</strong>中选择协议并填写连接信息。选<strong>保存</strong>可稍后从会话面板连接。要立即打开，新建本地 Shell 时点<strong>连接</strong>，SSH 则点<strong>保存并连接</strong>。</span>
       </p>
-      <ul>
-        <li><span data-i18n="en"><strong>Connect</strong> — saves the profile and opens the session immediately;</span><span data-i18n="zh"><strong>Connect</strong> —— 保存配置并立刻连接；</span></li>
-        <li><span data-i18n="en"><strong>Save</strong> — saves it to the Session panel for later.</span><span data-i18n="zh"><strong>Save</strong> —— 仅保存到 Session 面板，稍后使用。</span></li>
-      </ul>
 
       <h3><span data-i18n="en">Local Shell</span><span data-i18n="zh">本地 Shell</span></h3>
       <p>
@@ -191,8 +181,8 @@
       </p>
       <div class="callout">
         <span class="callout-tag"><span data-i18n="en">Security</span><span data-i18n="zh">安全</span></span>
-        <span data-i18n="en">Passwords and passphrases are stored in <code>credentials.json</code> inside the app's config directory, readable only by your system user. They are never sent to the frontend or written into <code>sessions.json</code>, and saved sessions reconnect after a restart without triggering the macOS Keychain password dialog. The file is sealed with ChaCha20-Poly1305 under a random master key kept in the OS credential store (Windows Credential Manager, macOS Keychain, Secret Service), so the file alone is useless elsewhere. In a portable copy, or when that store cannot be reached, secrets are kept for the current run only and never written to disk. This protects the file at rest, not against programs running under your own account.</span>
-        <span data-i18n="zh">密码和私钥口令保存在应用配置目录下的 <code>credentials.json</code> 中，仅当前系统用户可读；不会返回给前端，也不会写入 <code>sessions.json</code>。重启后已保存会话可直接重连，不会触发 macOS 钥匙串的电脑密码授权框。该文件以 ChaCha20-Poly1305 加密，主密钥随机生成并保存在系统凭据库（Windows 凭据管理器、macOS 钥匙串、Secret Service），因此单独拷走文件无法解密。便携版或系统凭据库不可用时，密码只在本次运行期间保留，不写入磁盘。它保护的是静态文件，不防同一账户下运行的程序。</span>
+        <span data-i18n="en">Installed copies can save credentials in an encrypted vault backed by the OS credential store. In portable mode, or if the OS store is unavailable, enter credentials again after restarting the app.</span>
+        <span data-i18n="zh">安装版可通过系统凭据库加密保存密码和私钥口令。使用便携版或系统凭据库不可用时，重启应用后需重新输入凭据。</span>
       </div>
 
       <h3>FTP</h3>
@@ -222,14 +212,14 @@
     <section id="session-panel">
       <h2><span class="sec-icon">📇</span><span data-i18n="en">Session Panel</span><span data-i18n="zh">Session 面板</span></h2>
       <p>
-        <span data-i18n="en">The Session panel on the left (<kbd>⌘⌥←</kbd>) lists all saved profiles, grouped by type — Local, SSH, FTP and Serial — in collapsible groups. A built-in Local Shell entry is always available.</span>
-        <span data-i18n="zh">左侧的 Session 面板（<kbd>⌘⌥←</kbd>）按类型分组列出所有已保存的配置 —— Local、SSH、FTP、Serial，分组可折叠展开。内置的本地 Shell 项始终可用。</span>
+        <span data-i18n="en">The Session panel on the left (<kbd>Ctrl+Alt+←</kbd>) lists all saved profiles, grouped by type — Local, SSH, FTP and Serial — in collapsible groups. A built-in Local Shell entry is always available.</span>
+        <span data-i18n="zh">左侧的 Session 面板（<kbd>Ctrl+Alt+←</kbd>）按类型分组列出所有已保存的配置 —— Local、SSH、FTP、Serial，分组可折叠展开。内置的本地 Shell 项始终可用。</span>
       </p>
       <ul>
         <li><span data-i18n="en"><strong>Connect</strong> — double-click a profile to open it in a new tab.</span><span data-i18n="zh"><strong>连接</strong> —— 双击配置即可在新标签中打开。</span></li>
         <li><span data-i18n="en"><strong>Filter</strong> — type in the filter box at the top to search profiles by name.</span><span data-i18n="zh"><strong>过滤</strong> —— 在顶部的 Filter 输入框中按名称搜索。</span></li>
         <li><span data-i18n="en"><strong>Edit / Delete</strong> — hover a profile row to reveal its edit and delete buttons. Editing reopens the session dialog with the saved values.</span><span data-i18n="zh"><strong>编辑 / 删除</strong> —— 鼠标悬停在条目上会出现编辑和删除按钮。编辑会带着已保存的配置重新打开会话对话框。</span></li>
-        <li><span data-i18n="en"><strong>New</strong> — the panel's ＋ button opens the new-session dialog, same as <kbd>⌘N</kbd>.</span><span data-i18n="zh"><strong>新建</strong> —— 面板上的 ＋ 按钮与 <kbd>⌘N</kbd> 相同，打开新建会话对话框。</span></li>
+        <li><span data-i18n="en"><strong>New</strong> — the panel's ＋ button opens the new-session dialog, same as <kbd>Alt+N</kbd>.</span><span data-i18n="zh"><strong>新建</strong> —— 面板上的 ＋ 按钮与 <kbd>Alt+N</kbd> 相同，打开新建会话对话框。</span></li>
       </ul>
     </section>
 
@@ -256,52 +246,46 @@
 
       <h3><span data-i18n="en">Search, copy, paste, clear</span><span data-i18n="zh">查找、复制、粘贴、清屏</span></h3>
       <ul>
-        <li><span data-i18n="en"><kbd>⌘F</kbd> opens search over the scrollback buffer; <kbd>⌘G</kbd> jumps to the next match (also under the <span class="menu-path">Search</span> menu).</span><span data-i18n="zh"><kbd>⌘F</kbd> 在回滚缓冲区中查找；<kbd>⌘G</kbd> 跳到下一个匹配（也可用 <span class="menu-path">Search</span> 菜单）。</span></li>
-        <li><span data-i18n="en"><kbd>⌘C</kbd> copies the selection, <kbd>⌘V</kbd> pastes — both work inside the terminal (see the <span class="menu-path">Edit</span> menu).</span><span data-i18n="zh"><kbd>⌘C</kbd> 复制选中内容，<kbd>⌘V</kbd> 粘贴 —— 终端内直接可用（对应 <span class="menu-path">Edit</span> 菜单）。</span></li>
+        <li><span data-i18n="en"><kbd>Ctrl+Shift+F</kbd> opens search over the scrollback buffer; <kbd>Ctrl+Shift+G</kbd> jumps to the next match (also under the <span class="menu-path">Search</span> menu).</span><span data-i18n="zh"><kbd>Ctrl+Shift+F</kbd> 在回滚缓冲区中查找；<kbd>Ctrl+Shift+G</kbd> 跳到下一个匹配（也可用 <span class="menu-path">Search</span> 菜单）。</span></li>
+        <li><span data-i18n="en"><kbd>Ctrl+Shift+C</kbd> copies the selection, <kbd>Ctrl+Shift+V</kbd> pastes — both work inside the terminal (see the <span class="menu-path">Edit</span> menu).</span><span data-i18n="zh"><kbd>Ctrl+Shift+C</kbd> 复制选中内容，<kbd>Ctrl+Shift+V</kbd> 粘贴 —— 终端内直接可用（对应 <span class="menu-path">Edit</span> 菜单）。</span></li>
         <li><span data-i18n="en">A paste holding more than one command is shown first, with its lines, so a clipboard that turns out to be six commands does not run six commands on a production host. <kbd>Enter</kbd> pastes, <kbd>Esc</kbd> cancels, and <span class="menu-path">Edit → Warn Before Multi-line Paste</span> turns the check off.</span><span data-i18n="zh">粘贴的内容不止一条命令时会先列出来确认，避免剪贴板里意外的六行命令直接在生产机上跑掉。<kbd>Enter</kbd> 粘贴、<kbd>Esc</kbd> 取消，<span class="menu-path">Edit → Warn Before Multi-line Paste</span> 可关闭该提醒。</span></li>
-        <li><span data-i18n="en"><kbd>⌘K</kbd> (<span class="menu-path">Edit → Clear Buffer</span>) clears the screen and scrollback.</span><span data-i18n="zh"><kbd>⌘K</kbd>（<span class="menu-path">Edit → Clear Buffer</span>）清空屏幕和回滚缓冲区。</span></li>
+        <li><span data-i18n="en"><kbd>Alt+K</kbd> (<span class="menu-path">Edit → Clear Buffer</span>) clears the screen and scrollback.</span><span data-i18n="zh"><kbd>Alt+K</kbd>（<span class="menu-path">Edit → Clear Buffer</span>）清空屏幕和回滚缓冲区。</span></li>
       </ul>
     </section>
 
     <section id="filer">
       <h2><span class="sec-icon">🗂️</span><span data-i18n="en">Filer &amp; SFTP</span><span data-i18n="zh">Filer 与 SFTP</span></h2>
       <p>
-        <span data-i18n="en">The Filer on the right (<kbd>⌘⌥→</kbd>) is a file browser that follows the active session: for SSH sessions it automatically switches to <strong>SFTP over the same connection</strong> (no separate login); for other sessions it browses the local filesystem.</span>
-        <span data-i18n="zh">右侧的 Filer（<kbd>⌘⌥→</kbd>）是跟随当前会话的文件浏览器：SSH 会话下自动切换为 <strong>SFTP（复用同一条连接，无需再次登录）</strong>；其他会话下浏览本地文件系统。</span>
+        <span data-i18n="en">Filer follows the active tab. With an SSH session it browses the remote host over SFTP on the open connection. Drop local files or folders onto the remote listing to upload, or select remote entries and choose <strong>Download…</strong>. Use <strong>Reveal in Filer</strong> to jump to the working directory reported by the shell.</span>
+        <span data-i18n="zh">文件面板随当前标签切换。SSH 会话通过已打开的连接使用 SFTP 浏览远端主机。将本地文件或文件夹拖入远端列表即可上传，选中远端条目后可下载。Shell 能报告工作目录时，可从「视图」菜单定位该目录。</span>
       </p>
-      <p><span data-i18n="en">Toolbar actions:</span><span data-i18n="zh">工具栏操作：</span></p>
-      <ul>
-        <li><span data-i18n="en"><strong>New folder</strong> — create a directory in the current path;</span><span data-i18n="zh"><strong>New folder</strong> —— 在当前路径新建目录；</span></li>
-        <li><span data-i18n="en"><strong>Upload files</strong> / <strong>Upload folder</strong> — pick local files or whole folders to upload to the current remote directory (SSH sessions); folders are recreated recursively;</span><span data-i18n="zh"><strong>Upload files</strong> / <strong>Upload folder</strong> —— 选择本地文件或整个文件夹上传到当前远程目录（SSH 会话），文件夹会递归重建；</span></li>
-        <li><span data-i18n="en"><strong>Download</strong> — download the selected remote file to a local location, or a remote folder (with everything inside it) into a local directory you choose;</span><span data-i18n="zh"><strong>Download</strong> —— 把选中的远程文件下载到本地，或把远程文件夹（含全部内容）下载到你选择的本地目录中；</span></li>
-        <li><span data-i18n="en"><strong>Delete</strong>, <strong>Refresh</strong>, <strong>Parent folder</strong> — manage and navigate the listing;</span><span data-i18n="zh"><strong>Delete</strong>、<strong>Refresh</strong>、<strong>Parent folder</strong> —— 删除、刷新、返回上级目录；</span></li>
-        <li><span data-i18n="en"><strong>Drag &amp; drop</strong> — drop files or folders from your system file manager onto the Filer to upload them; a progress indicator tracks each transfer.</span><span data-i18n="zh"><strong>拖拽上传</strong> —— 直接把文件或文件夹从系统文件管理器拖进 Filer 即可上传，每个传输都有进度显示。</span></li>
-      </ul>
-      <p class="dim">
-        <span data-i18n="en">Double-click a folder to enter it, or a file to open it in your default application; right-click an entry to open it with another application, download it, copy its path or delete it. A remote file opens as a local copy, and every save is sent back to the server.</span>
-        <span data-i18n="zh">双击目录进入，双击文件用默认应用打开；右击条目可选择其他应用打开、下载、复制路径或删除。远程文件以本地副本打开，每次保存都会回传服务器。</span>
+      <p>
+        <span data-i18n="en">Text files on local and SSH paths can be opened in the built-in editor. If another writer changes the source, review the conflict before saving. From the file panel’s <strong>More actions</strong> menu, choose <strong>Source Control</strong> to review and stage changes in the current Git worktree.</span>
+        <span data-i18n="zh">本地和 SSH 路径下的文本文件可以在内置编辑器中打开。文件在外部被修改时，先核对冲突再保存。从文件面板的「更多操作」打开「源代码管理」，可审阅并暂存当前 Git 工作区的改动。</span>
       </p>
     </section>
 
     <section id="ftp">
       <h2><span class="sec-icon">📁</span><span data-i18n="en">FTP Workspace</span><span data-i18n="zh">FTP 工作区</span></h2>
       <p>
-        <span data-i18n="en">Opening an FTP session shows a dedicated dual-pane file manager instead of a terminal: the <strong>FTP server on the left</strong>, your <strong>local machine on the right</strong>.</span>
-        <span data-i18n="zh">打开 FTP 会话后显示的是专用的双栏文件管理器，而不是终端：<strong>左侧为 FTP 服务器</strong>，<strong>右侧为本机</strong>。</span>
+        <span data-i18n="en">An FTP or SFTP session opens a dual-pane workspace. Select files or folders on one side, choose the destination on the other, then start the upload or download. To compare a local and remote file, select one on each side and choose <strong>Compare</strong>. Byte comparison supports up to 4 MiB per side. The text diff supports up to 50,000 lines and 16 KiB per line.</span>
+        <span data-i18n="zh">FTP 或 SFTP 会话打开双栏工作区。在一侧选中文件或目录，在另一侧选好目标位置，再开始上传或下载。比较本地与远端文件时，在两侧各选一个文件后点「比较」。字节比较每侧上限 4 MiB，文本差异视图上限为 50,000 行、每行 16 KiB。</span>
       </p>
-      <ul>
-        <li><span data-i18n="en"><strong>Two-way transfers</strong> — copy files or whole folders in either direction; transfers stream, so large files don't need to fit in memory. Folders are recreated recursively, and an existing folder with the same name is merged into (files with the same names are replaced).</span><span data-i18n="zh"><strong>双向传输</strong> —— 两个方向都可以复制文件或整个文件夹，全部为流式传输，大文件不占内存；文件夹会递归重建，目标已存在同名文件夹时会合并（同名文件被替换）。</span></li>
-        <li><span data-i18n="en"><strong>File management</strong> — create directories, rename, and delete (delete is non-recursive: empty a directory before deleting it).</span><span data-i18n="zh"><strong>文件管理</strong> —— 支持新建目录、重命名和删除（删除为非递归：目录需先清空再删除）。</span></li>
-        <li><span data-i18n="en"><strong>Encoding</strong> — server file names in UTF-8 or GBK are detected and decoded automatically.</span><span data-i18n="zh"><strong>编码</strong> —— 自动识别并解码服务器上 UTF-8 / GBK 编码的文件名。</span></li>
-        <li><span data-i18n="en"><strong>Passive mode</strong> — browsing uses passive mode, which works through most firewalls and NAT.</span><span data-i18n="zh"><strong>被动模式</strong> —— 浏览使用被动模式，能穿过大多数防火墙和 NAT。</span></li>
-      </ul>
+      <p>
+        <span data-i18n="en">In <strong>Transfers</strong>, pause keeps the partial file, and resume checks the source and transferred prefix. After a restart, reconnect to the same server to resume an interrupted job. Cancel attempts to clean up partial files. Clearing a recovery record removes only the local record.</span>
+        <span data-i18n="zh">传输中心可以暂停任务并保留临时文件，继续时会核对源文件和已传前缀。重启后，连接同一台服务器即可恢复未完成的任务。取消任务会尝试清理临时文件，清除恢复记录只会移除本地记录。</span>
+      </p>
+      <p>
+        <span data-i18n="en">Transfer settings apply to new jobs. All files in a job share its rate limit. Durable uploads require an SFTP server with fsync support. Tar folder uploads start with a new or empty destination. Cancelling leaves extracted files in place. A later attempt of the same job switches to per-file transfer if it finds a partial extraction.</span>
+        <span data-i18n="zh">传输设置对新任务生效。一次任务中的多个文件共享限速。需要远端同步落盘时，SFTP 服务器须支持 fsync。使用可选的 tar 目录上传时，首次需要新建或空的目标目录。取消后已解包的文件会保留，同一任务重试时遇到这种情况会改为逐文件传输。</span>
+      </p>
     </section>
 
     <section id="sender">
       <h2><span class="sec-icon">📤</span><span data-i18n="en">Sender</span><span data-i18n="zh">Sender 发送器</span></h2>
       <p>
-        <span data-i18n="en">The Sender at the bottom (<kbd>⌘⌥↓</kbd>) sends a command to one or many sessions at once — handy for serial devices and for driving several servers in parallel.</span>
-        <span data-i18n="zh">底部的 Sender（<kbd>⌘⌥↓</kbd>）可以把命令一次发送到一个或多个会话 —— 调串口设备、同时操作多台服务器时非常方便。</span>
+        <span data-i18n="en">The Sender at the bottom (<kbd>Ctrl+Alt+↓</kbd>) sends a command to one or many sessions at once — handy for serial devices and for driving several servers in parallel.</span>
+        <span data-i18n="zh">底部的 Sender（<kbd>Ctrl+Alt+↓</kbd>）可以把命令一次发送到一个或多个会话 —— 调串口设备、同时操作多台服务器时非常方便。</span>
       </p>
       <ol>
         <li><span data-i18n="en">Pick the line <strong>Ending</strong> appended after the payload: <code>None</code>, <code>LF (\n)</code> or <code>CRLF (\r\n)</code> — serial devices often require CRLF;</span><span data-i18n="zh">选择 <strong>Ending</strong>（发送后附加的行尾）：<code>None</code>、<code>LF (\n)</code> 或 <code>CRLF (\r\n)</code> —— 串口设备通常需要 CRLF；</span></li>
@@ -349,8 +333,8 @@
         <li><span data-i18n="en"><strong>Scrollback</strong> — how many lines the terminal keeps in history.</span><span data-i18n="zh"><strong>Scrollback</strong> —— 终端保留的历史行数。</span></li>
       </ul>
       <p>
-        <span data-i18n="en">These settings persist across restarts. The <span class="menu-path">View</span> menu also toggles the three panels, and <span class="menu-path">Help → Restore Default Settings…</span> resets everything to defaults.</span>
-        <span data-i18n="zh">这些设置会持久保存。<span class="menu-path">View</span> 菜单还可以显示 / 隐藏三个面板；<span class="menu-path">Help → Restore Default Settings…</span> 可一键恢复默认设置。</span>
+        <span data-i18n="en">Display settings persist across restarts. To reset preferences, open <strong>Help → All Settings… → Data → Restore Default Settings…</strong> and review the list of affected items before confirming.</span>
+        <span data-i18n="zh">显示设置会在重启后保留。需要重置时，打开<strong>帮助 → 所有设置… → 数据 → 恢复默认设置…</strong>，核对确认框列出的清除项后再继续。</span>
       </p>
     </section>
 
@@ -373,12 +357,8 @@
     <section id="updates">
       <h2><span class="sec-icon">🔄</span><span data-i18n="en">Manual updates</span><span data-i18n="zh">手动更新</span></h2>
       <p>
-        <span data-i18n="en">This is the sonwe1e/EdgeTerm distribution. In builds containing the history cleanup, <span class="menu-path">Help → Downloads and Updates…</span> shows the installed version and opens <a href="https://github.com/sonwe1e/EdgeTerm/releases/latest">this fork’s releases</a> on request. The app does not check for updates on startup, install packages or restart automatically.</span>
-        <span data-i18n="zh">这是 sonwe1e/EdgeTerm 发行分支。包含本次历史整理的构建中，<span class="menu-path">帮助 → 下载与更新…</span>显示当前版本，在用户操作后打开<a href="https://github.com/sonwe1e/EdgeTerm/releases/latest">本分支发布页</a>。应用不会在启动时检查更新、自动安装或重启。</span>
-      </p>
-      <p>
-        <span data-i18n="en">Published 1.2.8 and earlier binaries still point at upstream. Download this fork’s packages directly from its releases, verify SHA256SUMS.txt, and preserve the data folder when replacing a portable copy. macOS/Linux packages from <a href="https://github.com/miskin-lee/EdgeTerm/releases">upstream</a> have a different feature set.</span>
-        <span data-i18n="zh">已发布的 1.2.8 及更早二进制仍指向上游。请直接从本分支发布页下载，核对 SHA256SUMS.txt；便携版升级保留 data 文件夹。<a href="https://github.com/miskin-lee/EdgeTerm/releases">上游 macOS/Linux 发行包</a>的功能与本分支不同。</span>
+        <span data-i18n="en">Use <strong>Help → Downloads and Updates…</strong> to see the installed version and open <a href="https://github.com/sonwe1e/EdgeTerm/releases/latest">this fork’s release page</a>. Keep the <code>data</code> folder when replacing a portable build. For versions 1.2.8 and earlier use the release link here, since those binaries point to upstream.</span>
+        <span data-i18n="zh">在<strong>帮助 → 下载与更新…</strong>查看已安装的版本并打开<a href="https://github.com/sonwe1e/EdgeTerm/releases/latest">本分支发布页</a>。更换便携版时保留 <code>data</code> 目录。1.2.8 或更早版本内的入口仍指向上游，请直接使用这里的发布链接。</span>
       </p>
     </section>
 
@@ -390,7 +370,7 @@
         <tr><td><kbd>⌘W</kbd></td><td><kbd>Ctrl+Shift+W</kbd></td><td><span data-i18n="en">Close the current session</span><span data-i18n="zh">关闭当前会话</span></td></tr>
         <tr><td><kbd>⌘F</kbd> / <kbd>⌘G</kbd></td><td><kbd>Ctrl+Shift+F</kbd> / <kbd>Ctrl+Shift+G</kbd></td><td><span data-i18n="en">Search the buffer / find next</span><span data-i18n="zh">缓冲区查找 / 下一个匹配</span></td></tr>
         <tr><td><kbd>⌘K</kbd></td><td><kbd>Alt+K</kbd></td><td><span data-i18n="en">Clear the screen and scrollback</span><span data-i18n="zh">清屏并清空回滚缓冲区</span></td></tr>
-        <tr><td><kbd>⌘[</kbd> / <kbd>⌘]</kbd></td><td><kbd>Alt+[</kbd> / <kbd>Alt+]</kbd></td><td><span data-i18n="en">Previous / next open session</span><span data-i18n="zh">上一个 / 下一个已打开会话</span></td></tr>
+        <tr><td><kbd>⌘[</kbd> / <kbd>⌘]</kbd></td><td><kbd>Ctrl+Shift+Tab</kbd> / <kbd>Ctrl+Tab</kbd></td><td><span data-i18n="en">Previous / next open session</span><span data-i18n="zh">上一个 / 下一个已打开会话</span></td></tr>
         <tr><td><kbd>⌘1</kbd>–<kbd>⌘9</kbd></td><td><kbd>Alt+1</kbd>–<kbd>Alt+9</kbd></td><td><span data-i18n="en">Jump to tab N</span><span data-i18n="zh">跳转到第 N 个标签</span></td></tr>
         <tr><td><kbd>⌘⌥←</kbd> / <kbd>⌘⌥→</kbd> / <kbd>⌘⌥↓</kbd></td><td><kbd>Ctrl+Alt+←</kbd> / <kbd>Ctrl+Alt+→</kbd> / <kbd>Ctrl+Alt+↓</kbd></td><td><span data-i18n="en">Toggle Session / Filer / Sender</span><span data-i18n="zh">显示或隐藏 Session / Filer / Sender</span></td></tr>
         <tr><td><kbd>⌘C</kbd> / <kbd>⌘V</kbd></td><td><kbd>Ctrl+Shift+C</kbd> / <kbd>Ctrl+Shift+V</kbd></td><td><span data-i18n="en">Copy / paste inside the terminal</span><span data-i18n="zh">终端内复制 / 粘贴</span></td></tr>
@@ -415,8 +395,7 @@
       <ul>
         <li><span data-i18n="en"><strong>Session recording is capture-only</strong> — a recorded session writes a plain log of what the terminal received. There is no built-in playback window; the log replays in any terminal with <code>cat</code>.</span><span data-i18n="zh"><strong>会话录制只做记录</strong> —— 录制会写出终端收到的原始日志。应用内没有回放窗口；把日志用 <code>cat</code> 输出到终端即可重放。</span></li>
         <li><span data-i18n="en"><strong>ZMODEM resume</strong> — not supported; restart interrupted transfers from the beginning.</span><span data-i18n="zh"><strong>ZMODEM 断点续传</strong> —— 暂不支持，中断后需从头重传。</span></li>
-        <li><span data-i18n="en"><strong>FTP delete is non-recursive</strong> — empty a directory before deleting it.</span><span data-i18n="zh"><strong>FTP 删除为非递归</strong> —— 删除目录前需先清空其内容。</span></li>
-        <li><span data-i18n="en"><strong>OS warning on first install</strong> — expected while releases are not notarized / Authenticode-signed; see <a href="#getting-started">Getting Started</a>.</span><span data-i18n="zh"><strong>首次安装的系统警告</strong> —— 由于版本暂未做公证 / 代码签名，属预期现象；见<a href="#getting-started">快速上手</a>。</span></li>
+
       </ul>
       <p>
         <span data-i18n="en">Found a bug or want a feature? Open an issue on <a href="https://github.com/sonwe1e/EdgeTerm/issues">GitHub</a>.</span>
@@ -431,7 +410,7 @@
   <div class="container">
     <p>
       EdgeTerm · GPL-3.0 License ·
-      <a href="./"><span data-i18n="en">Home</span><span data-i18n="zh">首页</span></a> ·
+      <a href="index.html"><span data-i18n="en">Home</span><span data-i18n="zh">首页</span></a> ·
       <a href="https://github.com/sonwe1e/EdgeTerm">GitHub</a> ·
       <a href="https://github.com/sonwe1e/EdgeTerm/blob/main/README.md">README</a> ·
       <a href="https://github.com/sonwe1e/EdgeTerm/blob/main/README.zh-CN.md">简体中文文档</a>

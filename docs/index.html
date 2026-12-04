@@ -58,7 +58,7 @@
 
 <header>
   <div class="container nav">
-    <a class="brand" href="./">
+    <a class="brand" href="index.html">
       <img src="icon.png" alt="EdgeTerm logo">
       EdgeTerm
     </a>
@@ -103,30 +103,20 @@
     <span data-i18n="en">Free and open source · GPL-3.0 · No account, no telemetry</span>
     <span data-i18n="zh">免费开源 · GPL-3.0 · 无需账号、无遥测</span>
   </p>
-  <p class="platforms-line">Windows x64 · macOS Apple Silicon · Linux x64 / ARM64</p>
+  <p class="platforms-line">Windows x64</p>
 </section>
 
 <section id="download" class="container">
   <h2><span data-i18n="en">Download</span><span data-i18n="zh">下载</span></h2>
   <p class="section-sub">
-    <span data-i18n="en">This fork currently publishes Windows x64 installers and portable archives, with manual updates. macOS/Linux links below lead to the separate upstream distribution.</span>
-    <span data-i18n="zh">本分支目前发布 Windows x64 安装包和便携包，采用手动升级。下方 macOS/Linux 链接指向功能不同的上游发行版。</span>
+    <span data-i18n="en">Download the Windows x64 installer or portable archive and SHA256SUMS.txt from the same release.</span>
+    <span data-i18n="zh">从同一发布页下载 Windows x64 安装包或便携包，以及 SHA256SUMS.txt。</span>
   </p>
   <div class="dl-grid">
     <a class="dl-card" href="https://github.com/sonwe1e/EdgeTerm/releases/latest">
       <div class="os" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor"><path d="M3 4.6 10.6 3.5v8.1H3zM11.9 3.3 21 2v9.6h-9.1zM3 12.9h7.6v8.1L3 19.9zM11.9 12.9H21V22l-9.1-1.2z"/></svg></div>
       <h3>Windows</h3>
       <p>x64 · installer .exe<br>or portable .zip</p>
-    </a>
-    <a class="dl-card" href="https://github.com/miskin-lee/EdgeTerm/releases/latest">
-      <div class="os">🍎</div>
-      <h3>macOS · Upstream / 上游</h3>
-      <p>Apple Silicon · .dmg</p>
-    </a>
-    <a class="dl-card" href="https://github.com/miskin-lee/EdgeTerm/releases/latest">
-      <div class="os">🐧</div>
-      <h3>Linux · Upstream / 上游</h3>
-      <p>x64 / ARM64 · .AppImage / .deb / .rpm</p>
     </a>
   </div>
 
@@ -135,19 +125,13 @@
       <span data-i18n="en">Which file do I need?</span>
       <span data-i18n="zh">该下载哪个文件？</span>
     </h3>
-    <p>
-      <span data-i18n="en">Windows downloads come from this fork. The macOS/Linux packages listed below belong to upstream and have a different feature set:</span>
-      <span data-i18n="zh">Windows 下载来自本分支。下列 macOS/Linux 包属于上游发行版，功能与本分支不同：</span>
-    </p>
     <ul>
       <li><span data-i18n="en"><code>EdgeTerm_&lt;version&gt;_x64-setup.exe</code> — Windows installer (recommended).</span><span data-i18n="zh"><code>EdgeTerm_&lt;version&gt;_x64-setup.exe</code> —— Windows 安装程序（推荐）。</span></li>
       <li><span data-i18n="en"><code>EdgeTerm_&lt;version&gt;_x64-portable.zip</code> — Windows portable build; unzip anywhere, data stays in its <code>data</code> folder (saved passwords last for the session only).</span><span data-i18n="zh"><code>EdgeTerm_&lt;version&gt;_x64-portable.zip</code> —— Windows 便携版，解压即用，数据保存在旁边的 <code>data</code> 文件夹（保存的密码仅在本次运行有效）。</span></li>
-      <li><span data-i18n="en"><code>EdgeTerm_&lt;version&gt;_aarch64.dmg</code> — macOS on Apple Silicon.</span><span data-i18n="zh"><code>EdgeTerm_&lt;version&gt;_aarch64.dmg</code> —— Apple Silicon 上的 macOS。</span></li>
-      <li><span data-i18n="en"><code>EdgeTerm_&lt;version&gt;_amd64.AppImage</code>, <code>…_amd64.deb</code>, <code>…_x86_64.rpm</code> — Linux, with matching <code>aarch64</code> / <code>arm64</code> builds.</span><span data-i18n="zh"><code>EdgeTerm_&lt;version&gt;_amd64.AppImage</code>、<code>…_amd64.deb</code>、<code>…_x86_64.rpm</code> —— Linux；ARM 平台对应 <code>aarch64</code> / <code>arm64</code> 版本。</span></li>
     </ul>
     <p class="install-warn">
-      <span data-i18n="en"><strong>Before you install:</strong> Windows needs the Microsoft WebView2 runtime, which ships with Windows 11 and with a current Microsoft Edge on Windows 10. Because the installers are not code-signed yet, Windows SmartScreen and macOS Gatekeeper will warn on first launch — the tutorial shows the two clicks to continue.</span>
-      <span data-i18n="zh"><strong>安装前请知悉：</strong>Windows 需要 Microsoft WebView2 运行时（Windows 11 自带；Windows 10 随较新的 Microsoft Edge 提供）。安装包暂未做代码签名，首次启动时 Windows SmartScreen 与 macOS Gatekeeper 会提示风险；教程中写明了继续的两步操作。</span>
+      <span data-i18n="en">In PowerShell, run <code>Get-FileHash &lt;file&gt; -Algorithm SHA256</code> and compare the digest with the release manifest. The app requires Microsoft WebView2. Windows may show a SmartScreen prompt for the unsigned installer.</span>
+      <span data-i18n="zh">在 PowerShell 运行 <code>Get-FileHash &lt;文件名&gt; -Algorithm SHA256</code>，与发布页校验清单比对。应用需要 Microsoft WebView2。安装包未签名，Windows 可能显示 SmartScreen 提示。</span>
     </p>
     <p class="install-first-run">
       <span data-i18n="en"><strong>After it opens:</strong> you get an empty workspace. Press <kbd>Alt</kbd>+<kbd>N</kbd> (or the New Session button), choose <em>Local Shell</em> for a terminal on this machine, or fill in host and user for SSH. The first successful connection is a shell prompt you can type into — nothing needs an account.</span>
@@ -166,8 +150,8 @@
     <div class="trust-card">
       <h4><span data-i18n="en">Your servers stay yours</span><span data-i18n="zh">服务器信息留在本机</span></h4>
       <p>
-        <span data-i18n="en">No telemetry. Saved passwords never enter the page or <code>sessions.json</code>: they are sealed in <code>credentials.json</code>, with the key held by the OS credential store. This fork does not check for updates automatically. Help → Downloads and Updates opens this fork's releases when requested.</span>
-        <span data-i18n="zh">没有遥测。保存的密码不会进入页面或 <code>sessions.json</code>：它们被封存在 <code>credentials.json</code>，密钥由系统凭据库保管。本分支不自动检查更新；“帮助 → 下载与更新”在用户操作后打开本分支发布页。</span>
+        <span data-i18n="en">Installed copies can encrypt saved credentials with a key in the OS credential store. Portable copies keep passwords in memory until exit. Open Help → Downloads and Updates… for manual upgrades.</span>
+        <span data-i18n="zh">安装版可使用系统凭据库中的密钥加密保存凭据。便携版的密码仅在本次运行期间保留。手动升级请打开「帮助 → 下载与更新…」。</span>
       </p>
     </div>
     <div class="trust-card">

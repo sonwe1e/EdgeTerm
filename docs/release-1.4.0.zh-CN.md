@@ -53,4 +53,14 @@
 
 lint 保留生成绑定中的两条既有 `any` 警告；Rust 构建报告 4 条未使用代码警告（`Write`/`Ended`/`Failed` 变体、`require_session`、`posix_candidates`、`ServerRef::key`），均未阻断构建，相关文件不在本版本改动范围内。
 
-浏览器用例使用模拟 IPC，传输引擎用例使用内存协议夹具：它们证明前端行为和请求窗口占用，不能代替真实 WebView2、真实 SSH/SFTP 服务器、真实吞吐或各显卡驱动的组合验收。FTP 内置编辑、程序崩溃恢复以及 macOS/Linux 桌面包都不在本次验证范围。ignored 项需要专用环境，不算通过。最终构建来源、附件校验和及发布核对结果见[发布索引](releases.zh-CN.md)。
+浏览器用例使用模拟 IPC，传输引擎用例使用内存协议夹具：它们证明前端行为和请求窗口占用，不能代替真实 WebView2、真实 SSH/SFTP 服务器、真实吞吐或各显卡驱动的组合验收。FTP 内置编辑、程序崩溃恢复以及 macOS/Linux 桌面包都不在本次验证范围。ignored 项需要专用环境，不算通过。
+
+## Windows x64 发行附件
+
+[当次构建与验收记录](https://github.com/sonwe1e/EdgeTerm/blob/f51938279a72b9c0822b4d24a9768919abbfeb8f/docs/releases.zh-CN.md#140-构建与验证记录)
+
+| 附件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `EdgeTerm_1.4.0_x64-setup.exe` | 4178359 | `346cf54c347001983a38e74dbaf87c9e83497aaef45c340bc145ac817e97ab65` |
+| `EdgeTerm_1.4.0_x64-portable.zip` | 5251225 | `ce7ab6b9379b5b70f20c1d48b7a50c89811f77b62759876a92ffcc5175a348cb` |
+| `EdgeTerm_1.4.0_windows-diagnostics.zip` | 5739 | `c9e17053d14236df6daf34cb2a4698e20c0c3e90cc56c631ae4fe3fff19f6cbf` |

@@ -22,4 +22,14 @@
 
 Windows x64 本地检查：111 个前端单元测试文件 / 1051 项、30 个浏览器测试文件 / 160 项（真实 Edge，含 Alt+点击 5 项、终端输入 5 项、输入行选区编辑 3 项端到端指针用例）、451 项 Rust 测试通过、28 项按配置跳过；TypeScript、Biome 格式与 lint、前端生产构建通过。菜单栏修复的回归用例先在旧实现上运行并失败（Alt+点击后下拉确实弹出），修复后通过。Rust 全量首跑曾有一条远程转发清理用例在并行负载下断言时序状态失败，单独重跑与全量重跑均通过；本版本未改动 Rust 代码。
 
-浏览器回归使用模拟 IPC；不能替代真实 Tauri/WebView2 窗口内的 Alt+点击、选区删除/替换与中文输入法组合态的实际体验，未覆盖 zsh 自动建议、OpenCode/Vim/tmux 等程序的选区场景，也未在已有用户安装上执行安装器升级。具体构建来源、附件校验和与验证结果见[发布索引](releases.zh-CN.md)。
+浏览器回归使用模拟 IPC；不能替代真实 Tauri/WebView2 窗口内的 Alt+点击、选区删除/替换与中文输入法组合态的实际体验，未覆盖 zsh 自动建议、OpenCode/Vim/tmux 等程序的选区场景，也未在已有用户安装上执行安装器升级。
+
+## Windows x64 发行附件
+
+[当次构建与验收记录](https://github.com/sonwe1e/EdgeTerm/blob/30eeda279203013216b9c794dec39fd72ef758c5/docs/releases.zh-CN.md#161-构建与验证记录)
+
+| 附件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `EdgeTerm_1.6.1_x64-setup.exe` | 4098396 | `9f7db9b83f9bd083f23a7521917c99f509b38829050266bdcef4f5c257f3c92e` |
+| `EdgeTerm_1.6.1_x64-portable.zip` | 5092743 | `fdc101d785a62e88ae5e01bf792e0082ecb332e2ca8d6901748080a3c4c10d6b` |
+| `EdgeTerm_1.6.1_windows-diagnostics.zip` | 5471 | `d9ee8815b2282371791bdd84845ad4c97863ecd350955d479f4d06ad299cc55a` |

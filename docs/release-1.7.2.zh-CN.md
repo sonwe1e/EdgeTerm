@@ -23,4 +23,15 @@
 
 ## 验证范围
 
-工作区恢复的浏览器测试使用真实 Edge 与模拟 IPC；Windows ConPTY 和本机 WSL OpenSSH 的目录报告另有实际会话测试。OpenCode 2.2.5 和 Pi 1.5.0 的兼容修复曾使用本机 SSH、Windows WebView2 和隔离测试数据验证；Pi 的鼠标模式缺失由测试人为注入。没有连接用户远端主机或调用真实模型，其他 Agent/Pi 版本及用户环境不据此视为通过。构建结果与完整测试边界见[发布索引](releases.zh-CN.md)。
+工作区恢复的浏览器测试使用真实 Edge 与模拟 IPC；Windows ConPTY 和本机 WSL OpenSSH 的目录报告另有实际会话测试。OpenCode 2.2.5 和 Pi 1.5.0 的兼容修复曾使用本机 SSH、Windows WebView2 和隔离测试数据验证；Pi 的鼠标模式缺失由测试人为注入。没有连接用户远端主机或调用真实模型，其他 Agent/Pi 版本及用户环境不据此视为通过。
+
+## Windows x64 发行附件
+
+[当次构建与验收记录](https://github.com/sonwe1e/EdgeTerm/blob/9dd90c9aaa0f37630cf29656dab740e5945f0e33/docs/releases.zh-CN.md#172-构建与发布记录)
+
+| 附件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `EdgeTerm_1.7.2_x64-setup.exe` | 4115462 | `4189a18fb6cbe06609f713ab12f5bb17176f36112216fad09dedd5e41d98effe` |
+| `EdgeTerm_1.7.2_x64-portable.zip` | 5115660 | `a1ebda89a98e57ff69a930220e914532f8ddf901464a33871e02fec9f9ae5cb2` |
+| `EdgeTerm_1.7.2_windows-diagnostics.zip` | 5471 | `f1db4a676bee77f7b2db22af9232d6d5454520cede978da75a4098283c3e8333` |
+| `SHA256SUMS.txt` | 298 | `a9e9025f23b92c1e6e069fdbb77a240dd31270348d29299fbc1d39c39afb501b` |

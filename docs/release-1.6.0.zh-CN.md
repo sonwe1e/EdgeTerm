@@ -23,4 +23,14 @@
 
 Windows x64 本地检查：110 个前端单元测试文件 / 1026 项、29 个浏览器测试文件 / 156 项（真实 Edge，含 Alt+点击 4 项、Filer 跟随与文件跳转各 1 项端到端）、451 项 Rust 测试通过，另有 28 项 Rust 测试按配置跳过。另有一条针对真实 sshd 的远程预览验收用例（本机 WSL Ubuntu sshd，`127.0.0.1:2222`）通过：相对 JS/CSS/PNG 加载、`data.json` 改写后刷新可见、256 KiB 分块流式、Range 206、HEAD、`../` 与 `%2e%2e` 被拒、符号链接越界被拒、绝对路径被拒、错误令牌被拒、外部 Host 被拒、POST 405、停止后端口释放。TypeScript、Biome 格式与 lint、前端生产构建、Rust 格式、绑定一致性检查（97/102 命令）均通过；提交历史逐提交通过提交规范与类型检查。lint 保留生成绑定中的两条既有 `any` 警告。
 
-浏览器回归使用模拟 IPC；Rust 侧回环用例使用本地目录源。这些检查不能替代真实 Tauri/WebView2 窗口内的鼠标定位、Ctrl+点击、跟随按钮与右键预览菜单，不能替代真实 OpenCode / Vim / tmux 的鼠标行为、中文输入法组合态、系统浏览器实际打开、应用窗口内的隧道端到端、高输出下的链接识别与跟随性能、并发与上限边界，也没有覆盖 macOS/Linux 桌面环境与已有用户数据的安装升级。具体构建来源、附件校验和与验证结果见[发布索引](releases.zh-CN.md)。
+浏览器回归使用模拟 IPC；Rust 侧回环用例使用本地目录源。这些检查不能替代真实 Tauri/WebView2 窗口内的鼠标定位、Ctrl+点击、跟随按钮与右键预览菜单，不能替代真实 OpenCode / Vim / tmux 的鼠标行为、中文输入法组合态、系统浏览器实际打开、应用窗口内的隧道端到端、高输出下的链接识别与跟随性能、并发与上限边界，也没有覆盖 macOS/Linux 桌面环境与已有用户数据的安装升级。
+
+## Windows x64 发行附件
+
+[当次构建与验收记录](https://github.com/sonwe1e/EdgeTerm/blob/b98dffcbf6d75c645e85bd715539092b0f381884/docs/releases.zh-CN.md#160-构建与验证记录)
+
+| 附件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `EdgeTerm_1.6.0_x64-setup.exe` | 4097199 | `fa963c165f1003d771ca95fd712b65ea86d4643705e7547158cc6a3ab79ef6b3` |
+| `EdgeTerm_1.6.0_x64-portable.zip` | 5097433 | `ed361ee31a63e35d11fc30ac24e26c5b0f57d469cc77dfef12f9260c17ae2187` |
+| `EdgeTerm_1.6.0_windows-diagnostics.zip` | 5471 | `e2e841260726ca0705dc400dcdce1303ec5490bd621e8690ae48733e7eaef0bc` |

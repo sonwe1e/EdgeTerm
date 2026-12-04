@@ -26,4 +26,14 @@
 
 Windows x64 本地检查：107 个前端单元测试文件 / 919 项、31 个浏览器测试文件 / 152 项、459 项 Rust 测试通过；另有 27 项 Rust 测试按配置跳过。TypeScript、Biome 格式、lint、Rust 格式和 Rust/前端绑定一致性检查通过；`a9df679..` 之后的 5 个提交逐个通过提交规范与类型检查。lint 保留生成绑定中的两条既有 `any` 警告。
 
-浏览器回归使用模拟 IPC；保存替换策略的回归使用内存 wire 协议夹具，不依赖真实服务器。这些检查不能替代真实 SSH/SFTP 服务器（尤其是拒绝覆盖的实机）、活跃模型流式输出、已有用户数据的安装升级、其他显卡组合或 macOS/Linux 桌面环境的验收。具体构建来源、附件校验和与验证结果见[发布索引](releases.zh-CN.md)。
+浏览器回归使用模拟 IPC；保存替换策略的回归使用内存 wire 协议夹具，不依赖真实服务器。这些检查不能替代真实 SSH/SFTP 服务器（尤其是拒绝覆盖的实机）、活跃模型流式输出、已有用户数据的安装升级、其他显卡组合或 macOS/Linux 桌面环境的验收。
+
+## Windows x64 发行附件
+
+[当次构建与验收记录](https://github.com/sonwe1e/EdgeTerm/blob/95dd04f08cb9fe1156ec9b09d2b6cbbb002903dd/docs/releases.zh-CN.md#151-构建与验证记录)
+
+| 附件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `EdgeTerm_1.5.1_x64-setup.exe` | 4181946 | `b24f26cf7dc8c63dfd224d68de6d3c24d46c5982f6e0d0c323df0cfc5760e00f` |
+| `EdgeTerm_1.5.1_x64-portable.zip` | 5259862 | `3e4e112fc30039f0c048d2d39b84cb0f79b4c35ec9c1b3a33142d0b212a1f01d` |
+| `EdgeTerm_1.5.1_windows-diagnostics.zip` | 5637 | `3d752fb2642eb568da4c73d9b0ff65648ee029087ede1f9471536667f7e1f42e` |

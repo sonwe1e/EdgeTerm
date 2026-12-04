@@ -58,6 +58,6 @@
 
 固定源码为 `c86b9c94f1b0331c9c3e4e2b9710fb0d7429f38e`（标签 `v1.7.6`）。在干净的 Windows x64 工作树以 `./dev.ps1 tauri:build --bundles nsis` 构建，Node 24.19.0、rustc/cargo 1.99.1、MSVC 与 Windows SDK；程序与安装器文件版本均为 1.7.6。便携包中的程序与 NSIS 构建输入一致。
 
-`release:package --check` 校验三附件与 `SHA256SUMS.txt` 一致；发布后重新下载附件复核哈希。前端完整单元套件 139 文件 / 1397 项、`typecheck`、`format:check`、`lint` 通过；浏览器门禁用例（`findBox`、`tabActivity`）通过；Rust 测试 489 项通过、31 项按环境条件忽略、0 失败。`check:commits` 对 `d280b92..c86b9c9` 共 9 个提交 0 错误 0 警告。
+`release:package --check` 校验三附件与 `SHA256SUMS.txt` 一致；发布前从 GitHub 草稿重新下载四个附件并逐一复核哈希。前端完整单元套件 139 文件 / 1397 项、`typecheck`、`format:check`、`lint` 通过；浏览器门禁用例（`findBox`、`tabActivity`）通过；Rust 测试 489 项通过、31 项按环境条件忽略、0 失败。`check:commits` 对 `d280b92..c86b9c9` 共 9 个提交 0 错误 0 警告。
 
 未执行：Windows 代码签名、macOS/Linux 安装包、自动更新清单，以及真实桌面与真实 SSH/SFTP 主机的交互验收；浏览器用例使用模拟 IPC。

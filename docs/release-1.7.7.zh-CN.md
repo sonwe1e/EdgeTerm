@@ -49,3 +49,14 @@
 - 未做安装后的桌面端冒烟测试；自动测试跑在 Chromium 上，不是 WebView2。
 - 只发布 Windows x64；没有自动更新，也不检查上游更新源。
 - 上述性能条目中，除尺寸协商那一项，其余都没有桌面端测量数据。
+
+## Windows x64 发行附件
+
+Windows 上通过 1,501 项单元、196 项浏览器和 535 项 Rust 测试，另有 31 项条件跳过。已核对附件清单、版本及 126 个提交的信息。逐提交类型检查未跑完，发布前完成了整体类型检查。[当次构建与验收记录](https://github.com/sonwe1e/EdgeTerm/blob/f782ad3c19795c8f26429b752d08c5d6bf21a4fe/docs/releases.zh-CN.md#177-构建与发布记录)
+
+| 附件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `EdgeTerm_1.7.7_x64-setup.exe` | 4174881 | `7f0909940403f9193097646d729d2fc7c5c0748d910a0958fd030a70c967e7ce` |
+| `EdgeTerm_1.7.7_x64-portable.zip` | 5188544 | `7bc06475c822b179d85bb13f91338c205074172294b794eb2681dd4551e2ee80` |
+| `EdgeTerm_1.7.7_windows-diagnostics.zip` | 5470 | `d980c63570c318e7d0f4ed2dccb1a6b3ba4f63d7df8d849d8f9c42b5a2d23aeb` |
+| `SHA256SUMS.txt` | 298 | `b17a7306f48f95c2bfc8851aaba79bee163a1b6cf4333b4fa30b6f26e9e73c27` |

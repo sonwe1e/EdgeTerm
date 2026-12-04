@@ -39,4 +39,14 @@ Windows 11 系统显示缩放与侧栏拖动问题的报告者，在安装本轮
 
 发布准备检查在 Windows 上运行：前端单元测试 104 个文件 / 889 项通过；系统 Edge 浏览器回归 23 个文件 / 123 项通过；Rust 测试 439 项通过、27 项专用环境或基准测试保持跳过。TypeScript、Biome 格式检查、Rust 格式检查和 lint 通过；lint 保留生成绑定中的两条既有 `any` 警告，Rust 保留两条既有未使用代码警告。
 
-浏览器夹具证明前端行为，不能代替真实 WebView2、系统 DPI 消息和各显卡驱动的组合验收。既有用户资料上的完整卸载/重装流程未作为自动化测试运行。最终构建来源、附件校验和及发布核对结果见[发布索引](releases.zh-CN.md)。未发布 macOS/Linux 安装包，也未启用签名自动更新。
+浏览器夹具证明前端行为，不能代替真实 WebView2、系统 DPI 消息和各显卡驱动的组合验收。既有用户资料上的完整卸载/重装流程未作为自动化测试运行。未发布 macOS/Linux 安装包，也未启用签名自动更新。
+
+## Windows x64 发行附件
+
+[当次构建与验收记录](https://github.com/sonwe1e/EdgeTerm/blob/d7d9eafe943b4c4625fa53a5ded45d509a2a7c3e/docs/releases.zh-CN.md#130-构建与验证记录)
+
+| 附件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `EdgeTerm_1.3.0_x64-setup.exe` | 4163203 | `dc728c15656414ae4ef10060766dfa21500373942621b4f92f995fece3b20974` |
+| `EdgeTerm_1.3.0_x64-portable.zip` | 5231405 | `57c477c0427ab57e4d51bdbc17ee2456284da6123307226706959b7212288519` |
+| `EdgeTerm_1.3.0_windows-diagnostics.zip` | 18505 | `2ed9779665d544da50bb2663c20760baadc5cbb8607b471d9fd4a5d34c8fe14f` |

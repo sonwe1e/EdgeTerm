@@ -6,8 +6,8 @@
       zh: 'EdgeTerm — 终端、SSH、FTP 与串口客户端'
     },
     tutorial: {
-      en: 'EdgeTerm Tutorial — a hands-on guide to every feature',
-      zh: 'EdgeTerm 使用教程 — 每个功能的实操指南'
+      en: 'EdgeTerm Tutorial — Sessions, files and transfers',
+      zh: 'EdgeTerm 使用教程 — 会话、文件与传输'
     }
   };
   function apply(lang) {

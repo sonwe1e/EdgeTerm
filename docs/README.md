@@ -1,79 +1,27 @@
-# EdgeTerm 文档索引
+# EdgeTerm 文档
 
-本目录同时存放**现行规范**和**按日期的历史记录**。两者维护方式不同：
+安装、首次连接、文件传输和 Git 操作见[中文使用说明](../README.zh-CN.md)或 [English README](../README.md)。
 
-- **现行规范**随代码一起维护，行为改变时必须同步更新，并出现在本索引的「现行规范」表里。
-- **带日期的记录**是当时基线上的快照（审计、评审、方案、诊断），保留原始结论与失败证据，不随代码回改；发现它们与现状不符时，写新的记录并在本索引标注「历史」。
-- 主题相同的新文档继续用旧记录时，以最新日期的那份为准，并在这里注明取代关系。
+## 开发与验收
 
-## 命名与归档约定
-
-| 类型 | 位置与命名 | 例子 |
-| --- | --- | --- |
-| 现行规范 | `docs/<主题>.zh-CN.md` | `engineering-standards.zh-CN.md` |
-| 带日期的记录 | `docs/<主题>-YYYY-MM-DD.zh-CN.md` | `audit-2026-10-14.zh-CN.md` |
-| 发布说明 | `docs/release-<版本>.zh-CN.md` | `release-1.5.1.zh-CN.md` |
-| 团队记录 | `docs/team/` | `team/STATE.md` |
-| 专题设计 | `docs/ui-refinement/` 等子目录 | `ui-refinement/visual-spec.md` |
-| 站点资源 | `docs/*.html`、`docs/*.css`、`docs/*.png`、`docs/*.webp` | `index.html` |
-
-新增文档后在本索引登记。新文档的链接使用**相对本文件的路径**。带日期的旧记录里有用仓库根目录书写的路径（如 `src/terminal.ts`）和当时行号锚点，按历史原样保留：阅读时把它们当作“相对仓库根目录的路径”即可，行号以当前代码为准。
-
-## 现行规范
-
-| 文档 | 用途 |
+| 要做的事 | 从哪里开始 |
 | --- | --- |
-| [engineering-standards.zh-CN.md](engineering-standards.zh-CN.md) | 开发与验收规则（提交拆分、每提交类型检查、`fix:`/`perf:` 的必填证据） |
-| [test-plan.zh-CN.md](test-plan.zh-CN.md) | 测试与验收方案：状态只能是通过/失败/未运行，缺环境不算通过 |
-| [code-style.zh-CN.md](code-style.zh-CN.md) | 代码风格、编辑器与调试约定 |
-| [build-environment.zh-CN.md](build-environment.zh-CN.md) | 构建入口、资源预算、受限主机上的降级行为、工具来源 |
-| [ipc-contracts.zh-CN.md](ipc-contracts.zh-CN.md) | specta/tauri-specta 生成的 IPC 契约与手写绑定的边界 |
-| [history-and-branches.zh-CN.md](history-and-branches.zh-CN.md) | 分支与已发布历史的维护规则和归档做法 |
-| [releases.zh-CN.md](releases.zh-CN.md) | 历史发布索引与各版本构建、校验记录 |
-| [upstream-ports.zh-CN.md](upstream-ports.zh-CN.md) | 上游提交的处置记录（直接移植/改造/已有能力/不采纳） |
+| 配置环境，启动或构建桌面端 | [Windows 构建环境与资源限制](build-environment.zh-CN.md) |
+| 修改前端或 Rust 代码 | [代码风格与调试](code-style.zh-CN.md) · [前后端 IPC 契约](ipc-contracts.zh-CN.md) |
+| 复现缺陷、选择测试、准备提交 | [工程规范](engineering-standards.zh-CN.md) · [测试与验收方案](test-plan.zh-CN.md) · [诊断脚本与运行条件](../scripts/README.md) |
+| 接手维护 | [当前状态与待验证项](team/STATE.md) · [设计决策](team/DECISIONS.md) · [排障经验](team/LEARNINGS.md) |
 
-## 团队记录
+## 专题排查
 
-| 文档 | 用途 |
+| 遇到的问题 | 相关文档 |
 | --- | --- |
-| [team/STATE.md](team/STATE.md) | 当前阶段完成项、验证结果、未验证边界与下一步 |
-| [team/DECISIONS.md](team/DECISIONS.md) | 关键决策、替代方案与重新评估条件 |
-| [team/LEARNINGS.md](team/LEARNINGS.md) | 已复现的缺陷经验、方法边界、不算缺陷的疑点 |
+| Windows 窗口卡住、拖动侧栏无响应 | [现场采集与复现](sidebar-freeze-diagnostics.zh-CN.md) |
+| 多标签终端输出或滚动变慢 | [终端性能](terminal-performance.zh-CN.md) · [长历史和批量传输的测量与后续工作](roadmap-scrollback-and-bulk-transfer.zh-CN.md) |
+| Pi、OpenCode 等终端程序的按键、滚轮或选区异常 | [终端输入](terminal-input-fixes.zh-CN.md) · [Coding Agent 交互](coding-agents.zh-CN.md) |
+| 评估 React Compiler | [实验开关与对照方法](compiler-experiment.zh-CN.md) |
 
-## 发布说明
+## 发布与历史
 
-| 文档 | 版本 |
-| --- | --- |
-| [release-1.3.0.zh-CN.md](release-1.3.0.zh-CN.md) | 1.3.0 |
-| [release-1.4.0.zh-CN.md](release-1.4.0.zh-CN.md) | 1.4.0 |
-| [release-1.5.0.zh-CN.md](release-1.5.0.zh-CN.md) | 1.5.0 |
-| [release-1.5.1.zh-CN.md](release-1.5.1.zh-CN.md) | 1.5.1 |
-| [release-1.6.0.zh-CN.md](release-1.6.0.zh-CN.md) | 1.6.0 |
-| [release-1.6.1.zh-CN.md](release-1.6.1.zh-CN.md) | 1.6.1 |
-| [release-1.6.2.zh-CN.md](release-1.6.2.zh-CN.md) | 1.6.2（仅本地构建） |
-| [release-1.7.0.zh-CN.md](release-1.7.0.zh-CN.md) | 1.7.0（最新公开版） |
+从[发布台账](releases.zh-CN.md)查找各版本说明、构建提交和下载校验依据。同步上游前查[上游移植记录](upstream-ports.zh-CN.md)，维护分支、标签或归档前查[分支与历史维护](history-and-branches.zh-CN.md)。
 
-## 专题与历史记录
-
-| 文档 | 内容 | 状态 |
-| --- | --- | --- |
-| [audit-2026-10-14.zh-CN.md](audit-2026-10-14.zh-CN.md) | PR #91 起的逐提交复审 | 历史 |
-| [improvement-plan-2026-10-15.zh-CN.md](improvement-plan-2026-10-15.zh-CN.md) | 九项审查结论的改造方案修订 | 历史 |
-| [experience-guide-2026-10-16.zh-CN.md](experience-guide-2026-10-16.zh-CN.md) | 改造后的体验与验收记录 | 历史 |
-| [maintainability-and-file-diff-2026-10-16.zh-CN.md](maintainability-and-file-diff-2026-10-16.zh-CN.md) | 长代码维护性检查与文件比较改进 | 历史 |
-| [passwordless-ssh-plan-2026-10-16.zh-CN.md](passwordless-ssh-plan-2026-10-16.zh-CN.md) | 免密登录专项的阶段记录 | 历史 |
-| [defect-fixes-2026-10-17.zh-CN.md](defect-fixes-2026-10-17.zh-CN.md) | 三项成熟度缺陷修复与复验 | 历史 |
-| [ui-interaction-review-2026-10-19.zh-CN.md](ui-interaction-review-2026-10-19.zh-CN.md) | 界面、字体与菜单交互评审 | 历史 |
-| [ui-ux-audit-2026-10-19.zh-CN.md](ui-ux-audit-2026-10-19.zh-CN.md) | 界面、交互与默认值审计（含「仍未修复」清单） | 历史 |
-| [compiler-experiment.zh-CN.md](compiler-experiment.zh-CN.md) | React Compiler 对照实验（默认关闭） | 现行开关说明 |
-| [terminal-performance.zh-CN.md](terminal-performance.zh-CN.md) | OpenCode 多标签性能测试记录 | 记录 |
-| [sidebar-freeze-diagnostics.zh-CN.md](sidebar-freeze-diagnostics.zh-CN.md) | 侧栏拖拽卡死的诊断与修复边界 | 记录 |
-| [terminal-input-fixes.zh-CN.md](terminal-input-fixes.zh-CN.md) | 终端输入修复：Pi 滚动、标签切换、Alt 菜单 | 记录 |
-| [coding-agents.zh-CN.md](coding-agents.zh-CN.md) | Coding Agent 输入、选区引用、兼容诊断及状态与通信分析 | 开发记录 |
-| [filer-ui-audit.zh-CN.md](filer-ui-audit.zh-CN.md) | Filer 面板 UI 审查（第一轮） | 历史 |
-| [filer-ui-audit-round2.zh-CN.md](filer-ui-audit-round2.zh-CN.md) | Filer UI 审查第二轮汇总 | 历史 |
-| [roadmap-scrollback-and-bulk-transfer.zh-CN.md](roadmap-scrollback-and-bulk-transfer.zh-CN.md) | 长历史与批量小文件传输的路线图 | 规划稿 |
-
-## 站点资源
-
-`index.html`、`tutorial.html`、`feature-audit.zh-CN.html`、`style.css`、`lang.js`、`logo*.png`、`icon.png`、`screenshot-*.png/.webp` 是网站与 README 用的页面和图片；`ui-refinement/` 存放界面重构的视觉规范、交互规范、工程说明与计划。改网站时同时检查 README 里的图片引用。
+已结束的逐轮审计和构建记录可用 `git log --all -- docs/team/` 查找，或用 `git show <提交>:<仓库相对路径>` 阅读对应版本。用户站点的入口是[首页](index.html)和[双语教程](tutorial.html)。

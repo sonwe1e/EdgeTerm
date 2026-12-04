@@ -28,4 +28,15 @@
 
 ## 验证范围
 
-oh-my-pi 识别与侧栏固定宽度在真实 Windows 11 / WebView2 / Tauri 便携版上完成 P0 级真机验收（本地 Shell 与 SSH、OpenCode、Pi、Vim/tmux、中文 IME 组合路径、4 并行 SSH 标签、窗口调整与搜索），配套的仓库原生门禁与单元/浏览器回归全部通过；A2 冷历史按用户决策保持默认关闭，其开启路径由单元测试覆盖，真机仅验证了「保持关闭、Cancel 不开启」。完整测试边界与逐项记录见 [1.7.2 稳定体验验收卡](team/edge-term-1.7.2-stable-acceptance.md)与[发布索引](releases.zh-CN.md)。
+Windows 11 上用 `6802947` 的便携版和 WebView2 完成稳定体验验收，覆盖本地和回环 SSH、oh-my-pi、OpenCode、Pi、Vim/tmux、四个并行 SSH 标签、窗口调整与搜索。中文组合输入由 CDP 驱动，未操作系统输入法候选面板。冷历史保持关闭，开启路径由单元测试覆盖。正式便携版冒烟启动时将请求转发给已有实例，未在正式包的新窗口重跑整套验收。[逐项验收记录](https://github.com/sonwe1e/EdgeTerm/blob/b28993fedbf8fec73f6b6ac27b91b68b40ae6b0f/docs/team/edge-term-1.7.2-stable-acceptance.md)
+
+## Windows x64 发行附件
+
+[当次构建与验收记录](https://github.com/sonwe1e/EdgeTerm/blob/a898fdb3e220ee9925378ae46e3a3fd1ea276c00/docs/releases.zh-CN.md#173-构建与发布记录)
+
+| 附件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `EdgeTerm_1.7.3_x64-setup.exe` | 4132908 | `bb1bbf819cfb292a6ab87a45b4cf05c0342809c81523dbec0a702021f20d7bf0` |
+| `EdgeTerm_1.7.3_x64-portable.zip` | 5134350 | `6adf9f4282b45aec17ce72a33c3bbda12acbd49338d8057d5e0557807b0eb1b3` |
+| `EdgeTerm_1.7.3_windows-diagnostics.zip` | 5471 | `21221bc651cae4d79b2e79b1a5571da50d1acb4c8740a3d62055a09b400af833` |
+| `SHA256SUMS.txt` | 298 | `aeea23e40f3fc6bf9121085189818dfb15d54fa37680494c9c4d3eafa9647a24` |

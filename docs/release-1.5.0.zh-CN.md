@@ -7,7 +7,7 @@
 - 隐藏终端继续接收和解析输出，但不再对不可见区域反复执行视口着色和行号同步；全屏程序遮住普通历史时，历史着色等返回后再继续。
 - 多个终端之间快速切换时，被 GPU 渲染池挤出的标签先显示普通渲染，停留后再恢复 GPU；可见字符的字体宽度合并测量，并保留选区与终端同步输出行为。
 - 简化后台标签活动动画，并在标签列表中显示连接状态和需要查看的会话。AI 会话的安静间隔只是提醒用户查看，不能证明工具已经完成。
-- 本机合成会话的前后测试与限制见[终端性能记录](terminal-performance.zh-CN.md)。该结果不是实际用户会话的延迟保证。
+- 前后测量在本机合成会话中完成，环境和数据见[该版本的终端性能记录](https://github.com/sonwe1e/EdgeTerm/blob/a9df679ce590fd64c148f7dbf531d2f5416352ea/docs/terminal-performance.zh-CN.md)。
 
 ## 文件、传输和命令
 
@@ -31,4 +31,14 @@
 
 Windows x64 本地检查：106 个前端单元测试文件 / 909 项、31 个浏览器测试文件 / 152 项、449 项 Rust 测试通过；另有 27 项 Rust 测试按配置跳过。TypeScript、Biome 格式、lint、Rust 格式和 Rust/前端绑定一致性检查通过；lint 保留生成绑定中的两条既有 `any` 警告。
 
-浏览器回归使用模拟 IPC；桌面回归覆盖 Windows WebView2、ConPTY、合成输出以及不调用模型的合成 OpenCode 会话。这些检查不能替代真实 SSH/SFTP 服务器、活跃模型流式输出、已有用户数据的安装升级、其他显卡组合或 macOS/Linux 桌面环境的验收。具体构建来源、附件校验和与验证结果见[发布索引](releases.zh-CN.md)。
+浏览器回归使用模拟 IPC；桌面回归覆盖 Windows WebView2、ConPTY、合成输出以及不调用模型的合成 OpenCode 会话。这些检查不能替代真实 SSH/SFTP 服务器、活跃模型流式输出、已有用户数据的安装升级、其他显卡组合或 macOS/Linux 桌面环境的验收。
+
+## Windows x64 发行附件
+
+[当次构建与验收记录](https://github.com/sonwe1e/EdgeTerm/blob/03f71fbd7416c18e25ddccb5af725f47bc935b6a/docs/releases.zh-CN.md#150-构建与验证记录)
+
+| 附件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `EdgeTerm_1.5.0_x64-setup.exe` | 4179022 | `e4f68ac50b978df112d65e4de367e4fe989264ec7ebb0b2c91a94d6b6f10a04a` |
+| `EdgeTerm_1.5.0_x64-portable.zip` | 5252792 | `d73e14f75e452e7d262e9a23d5c1f21615f900a8c4490d61369ad4ca93d92d1a` |
+| `EdgeTerm_1.5.0_windows-diagnostics.zip` | 5637 | `178122a4d776918ad3b1a009cf0ab72caca0d75b16485e3fcf801c7a4b93e753` |
