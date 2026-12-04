@@ -38,7 +38,13 @@ describe("lintMessage", () => {
   });
 
   it("rejects unknown, missing and scoped prefixes", () => {
-    for (const subject of ["refactor: move code", "move code", "feat(ui): add", "Feat: add"]) {
+    for (const subject of [
+      "refactor: move code",
+      "move code",
+      "feat(ui): add",
+      "feat!: add",
+      "Feat: add",
+    ]) {
       expect(rules(lintMessage({ subject }), "ERROR")).toContain("prefix");
     }
   });
@@ -71,6 +77,12 @@ describe("lintMessage", () => {
     expect(rules(lintMessage({ subject: "perf: x", body: "Measured: faster" }), "WARN")).toContain(
       "perf-evidence",
     );
+  });
+
+  it("requires a value on the Measured: evidence line", () => {
+    expect(
+      rules(lintMessage({ subject: "perf: stream output", body: "Measured: " }), "ERROR"),
+    ).toContain("perf-evidence");
   });
 
   it("rejects a quantitative claim on an unmeasured perf commit", () => {
@@ -122,14 +134,14 @@ describe("findOverclaims", () => {
 });
 
 describe("scopeHeuristics", () => {
-  it("warns above the size limits unless Scope: explains it", () => {
+  it("requires Scope: above either size limit", () => {
     expect(rules(scopeHeuristics({ subject: "feat: x", numstat: rows(2, 750) }))).not.toContain(
       "size",
     );
-    expect(rules(scopeHeuristics({ subject: "feat: x", numstat: rows(2, 751) }), "WARN")).toContain(
-      "size",
-    );
-    expect(rules(scopeHeuristics({ subject: "feat: x", numstat: rows(41, 1) }), "WARN")).toContain(
+    expect(
+      rules(scopeHeuristics({ subject: "feat: x", numstat: rows(2, 751) }), "ERROR"),
+    ).toContain("size");
+    expect(rules(scopeHeuristics({ subject: "feat: x", numstat: rows(41, 1) }), "ERROR")).toContain(
       "size",
     );
     expect(
@@ -143,18 +155,25 @@ describe("scopeHeuristics", () => {
     ).not.toContain("size");
   });
 
-  it("ignores lock files when counting lines", () => {
-    const numstat = [{ path: "package-lock.json", added: 5000, deleted: 0 }, ...rows(1, 10)];
+  it("ignores lock files in both size limits", () => {
+    const numstat = [{ path: "package-lock.json", added: 5000, deleted: 0 }, ...rows(40, 10)];
     expect(rules(scopeHeuristics({ subject: "chore: bump", numstat }))).not.toContain("size");
   });
 
-  it("warns when frontend, backend and docs change together", () => {
+  it("requires Scope: when frontend, backend and docs change together", () => {
     const numstat = [
       ...rows(1, 1, "src/a"),
       ...rows(1, 1, "src-tauri/src/b"),
       ...rows(1, 1, "docs/c"),
     ];
-    expect(rules(scopeHeuristics({ subject: "feat: x", numstat }), "WARN")).toContain("areas");
+    expect(rules(scopeHeuristics({ subject: "feat: x", numstat }), "ERROR")).toContain("areas");
+    expect(
+      scopeHeuristics({
+        subject: "feat: x",
+        body: "Scope: document the new IPC contract",
+        numstat,
+      }),
+    ).toEqual([]);
     expect(
       rules(scopeHeuristics({ subject: "feat: x", numstat: numstat.slice(0, 2) })),
     ).not.toContain("areas");

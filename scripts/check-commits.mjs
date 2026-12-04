@@ -1,4 +1,4 @@
-// Commit-range checker for engineering standards R8-R10.
+// Check commit messages, scope, and optionally each revision's TypeScript build.
 //
 // Usage: node scripts/check-commits.mjs [<base>..<head>] [--typecheck] [--lint] [--json]
 //                                       [--include-merges] [--clean-stale]
@@ -18,7 +18,7 @@ import { pathToFileURL } from "node:url";
 export const ALLOWED_PREFIXES = ["feat", "fix", "perf", "docs", "chore"];
 export const MAX_SUBJECT = 72;
 
-// Heuristic thresholds (warn-only). Lock files are excluded from line counts.
+// Lock files are excluded from both size limits.
 export const LIMITS = { changedLines: 1500, files: 40 };
 const IGNORED_FOR_SIZE = [/(^|\/)package-lock\.json$/, /(^|\/)Cargo\.lock$/];
 
@@ -66,8 +66,8 @@ export function parseMessage(raw) {
     const m = /^([A-Z][A-Za-z-]*):\s?(.*)$/.exec(line.trim());
     if (m && !(m[1] in fields)) fields[m[1]] = m[2].trim();
   }
-  const pm = /^([a-z]+)(\([^)]*\))?(!)?:\s+\S/.exec(subject);
-  return { subject, body, fields, prefix: pm ? pm[1] : null, scoped: !!(pm && pm[2]) };
+  const pm = /^([a-z]+):\s+\S/.exec(subject);
+  return { subject, body, fields, prefix: pm ? pm[1] : null };
 }
 
 /** Overclaim words found in `text` (subject), lower-cased, de-duplicated. */
@@ -91,7 +91,7 @@ export function lintMessage(commit) {
   const out = [];
   const { subject, fields, prefix } = msg;
 
-  if (!prefix || !ALLOWED_PREFIXES.includes(prefix) || msg.scoped) {
+  if (!ALLOWED_PREFIXES.includes(prefix)) {
     out.push(
       item(
         "ERROR",
@@ -118,7 +118,9 @@ export function lintMessage(commit) {
         ),
       );
     } else if (measured !== undefined) {
-      if (!measured || !/baseline/i.test(measured) || !/candidate/i.test(measured)) {
+      if (!measured) {
+        out.push(item("ERROR", "perf-evidence", "Measured: needs a measurement"));
+      } else if (!/baseline/i.test(measured) || !/candidate/i.test(measured)) {
         out.push(
           item(
             "WARN",
@@ -233,7 +235,7 @@ const area = (p) =>
         : "other";
 
 /**
- * Scope heuristics (R8), warn-only. `commit` = { subject, body, numstat,
+ * Scope checks (R8). `commit` = { subject, body, numstat,
  * nameStatus } with parsed rows. `typecheck` tells whether the delete/rename
  * hint is redundant.
  */
@@ -244,13 +246,13 @@ export function scopeHeuristics(commit, { typecheck = false } = {}) {
   const names = commit.nameStatus ?? [];
   const counted = numstat.filter((r) => !IGNORED_FOR_SIZE.some((re) => re.test(r.path)));
   const lines = counted.reduce((n, r) => n + r.added + r.deleted, 0);
-  const files = numstat.length;
+  const files = counted.length;
   const hasScope = msg.fields.Scope !== undefined && msg.fields.Scope.length > 0;
 
   if (!hasScope && (lines > LIMITS.changedLines || files > LIMITS.files)) {
     out.push(
       item(
-        "WARN",
+        "ERROR",
         "size",
         `${lines} changed lines in ${files} files (limits ${LIMITS.changedLines}/${LIMITS.files}); split it or add a \`Scope:\` line explaining why it cannot be split`,
       ),
@@ -259,7 +261,11 @@ export function scopeHeuristics(commit, { typecheck = false } = {}) {
   const areas = new Set(numstat.map((r) => area(r.path)));
   if (!hasScope && areas.has("frontend") && areas.has("backend") && areas.has("docs")) {
     out.push(
-      item("WARN", "areas", "touches src/, src-tauri/ and docs together; check it is one concern"),
+      item(
+        "ERROR",
+        "areas",
+        "touches src/, src-tauri/ and docs together; split it or explain with `Scope:`",
+      ),
     );
   }
   if (msg.prefix === "docs") {
