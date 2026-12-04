@@ -32,7 +32,7 @@ const RUNTIME_CSS_VARS = new Set([
   "--tag-color",
   "--gutter-cell",
   "--filer-row-h",
-  "--forward-job-h",
+  "--forward-service-h",
   "--ftp-sb-w",
   "--splitter-preview-x",
   "--splitter-preview-y",
