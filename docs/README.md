@@ -7,9 +7,9 @@
 | 要做的事 | 从哪里开始 |
 | --- | --- |
 | 配置环境，启动或构建桌面端 | [Windows 构建环境与资源限制](build-environment.zh-CN.md) |
-| 修改前端或 Rust 代码 | [代码风格与调试](code-style.zh-CN.md) · [前后端 IPC 契约](ipc-contracts.zh-CN.md) |
-| 复现缺陷、选择测试、准备提交 | [工程规范](engineering-standards.zh-CN.md) · [测试与验收方案](test-plan.zh-CN.md) · [诊断脚本与运行条件](../scripts/README.md) |
-| 接手维护 | [当前状态与待验证项](team/STATE.md) · [设计决策](team/DECISIONS.md) · [排障经验](team/LEARNINGS.md) |
+| 排查桌面界面或命令调用 | [界面与桌面端调试](code-style.zh-CN.md) · [前后端 IPC 契约](ipc-contracts.zh-CN.md) |
+| 复现缺陷、选择测试、准备提交 | [实机验收](test-plan.zh-CN.md) · [诊断脚本与运行条件](../scripts/README.md) · [提交检查](../scripts/check-commits.mjs) |
+| 接手维护 | [当前状态与待验证项](team/STATE.md) |
 
 ## 专题排查
 

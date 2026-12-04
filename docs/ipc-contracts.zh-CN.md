@@ -1,13 +1,6 @@
-# IPC 契约生成与边界
+# IPC 契约与诊断
 
-Rust 注册命令时同步更新 specta 导出表。运行 `./dev.ps1 bindings` 更新 `src/bindings.ts`，评审 wire 形状，再运行 `./dev.ps1 check:bindings`。检查器以临时文件重新导出、统一行尾后比较，并核对注册表中每个命令是否已导出或列为手写例外。导出由启用 `bindings` feature 的 Rust 测试完成，默认发布构建使用正常 feature 集。[Tauri 注册表](../src-tauri/src/lib.rs) · [导出表](../src-tauri/src/bindings.rs) · [检查器](../scripts/bindings.mjs)
+命令注册或参数变更后，用 `./dev.ps1 bindings` 从 Rust 导出绑定，检查 `src/bindings.ts` 的差异。若导出缺少命令，对照 [Tauri 注册表](../src-tauri/src/lib.rs)、[specta 导出表](../src-tauri/src/bindings.rs)与[手写例外](../scripts/bindings.mjs)。
 
-## 何时保留前端适配层
-
-- 终端输出使用原始 Channel，终端和 ZMODEM 写入使用带 headers 的字节 Request，ZMODEM 读取与图片预览返回原始 Response。保留 ArrayBuffer、流控及字节偏移语义。测试应分别覆盖前端调用和 Rust 实际解码。
-- `open_local_path` 保留 wire 参数名 `with`，当前生成器会将其直接用作 TypeScript 参数。例外清单由检查器维护。
-- 配置中不透明的 JSON 映射为 `unknown`。区分 serde 的默认字段、条件省略、null 和 tagged enum。需要的前端身份字段及实际输出必带的默认值可在适配层收窄。
-- Rust 的 u64/i64/usize 在现有 JSON 中作为 number 传输。超过 JavaScript 安全整数范围的数据需显式设计表示方式。业务 Result 错误通过 rejected Promise 传递。
-- 结构化事件使用生成定义并与生产者事件名对应。无载荷或简单字符串事件按既有监听契约处理。
-
-修改生成器、依赖或参数后复核两端、同步生成文件，并运行涉及的实际调用测试。普通 TypeScript 类型检查只消费已提交的绑定。
+- 二进制流回归要经实际桥接路径核对字节偏移、已消费字节数和后续输出。原生 postMessage 回退可能送来数组，普通 Channel 夹具只传 ArrayBuffer 时会漏掉此路径。[二进制回归](../src/apiBinary.test.ts)
+- 设计可能超过 JavaScript 安全整数范围的计数器时，在定下 wire 格式前验证两端可无损往返。收窄不透明 JSON 类型时，核对旧配置里缺失字段、显式 null 与默认值的实际序列化结果。

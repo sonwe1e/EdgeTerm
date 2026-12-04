@@ -1,9 +1,5 @@
 name: checks
 
-# The commit-message rules in docs/engineering-standards.zh-CN.md were enforced
-# by hand: the standards landed on 2026-10-14 and 21 commits before that date
-# still fail `npm run check:commits`. This job makes the same command block a
-# pull request, so the rules are verified rather than remembered.
 on:
   pull_request:
   push:

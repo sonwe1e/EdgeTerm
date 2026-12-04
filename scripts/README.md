@@ -12,7 +12,7 @@ Run commands from the repository root. On Windows, start with `./dev.ps1 doctor`
 | Native code and IPC declarations | `./dev.ps1 test:rust`, `./dev.ps1 check:clippy`, `./dev.ps1 check:bindings` |
 | Per-commit checks before a PR | `./dev.ps1 check:commits <base>..HEAD --typecheck --lint` |
 
-Browser tests use Playwright Chromium by default. Install the browser with `npx playwright install chromium` or set `$env:PERF_BROWSER = 'msedge'` to select installed Microsoft Edge. Unit tests use jsdom. For source style and generated bindings, see the [code style guide](../docs/code-style.zh-CN.md).
+Browser tests use Playwright Chromium by default. Install the browser with `npx playwright install chromium` or set `$env:PERF_BROWSER = 'msedge'` to select installed Microsoft Edge. Unit tests use jsdom. For the native prerequisites, see the [acceptance environment](../docs/test-plan.zh-CN.md).
 
 ## Browser layout and rendering
 

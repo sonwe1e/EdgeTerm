@@ -12,7 +12,7 @@
 
 普通后台任务按文件传输。默认请求数 32、并发文件数 16、块大小 128 KiB，Durable 和 tar 默认关闭，任务级限速默认不限。SFTP 会依据服务器公布的包长和句柄限额进一步收窄并发与分块。设置修改只作用于新任务。[传输设置](../src/transferSettings.ts) · [SFTP 实现](../src-tauri/src/file_transfer/sftp.rs)
 
-需要续传或合并到已有目录时优先走逐文件路径。恢复时检查任务归属、源签名、已确认前缀和目标状态。SFTP 发布新文件使用普通 rename，以保护传输期间才出现的目标；替换旧文件时按服务器扩展能力选择提交方式。[文件提交契约](engineering-standards.zh-CN.md) · [恢复校验](../src-tauri/src/file_transfer/journal.rs)
+需要续传或合并到已有目录时优先走逐文件路径。恢复时检查任务归属、源签名、已确认前缀和目标状态。SFTP 发布新文件使用普通 rename，以保护传输期间才出现的目标；替换旧文件时按服务器扩展能力选择提交方式。[SFTP 提交回归](../src-tauri/src/file_transfer/sftp_tests.rs) · [恢复校验](../src-tauri/src/file_transfer/journal.rs)
 
 显式开启 tar 后，一次上传一个目录可经 SSH exec 流式解包。远端需要 POSIX shell、支持保留既有文件的 tar，以及缺失或空的目标目录。中断会留下已解出的文件，进度表示本地已打包的字节。首次遇到非空目录报冲突，重试发现已有解包结果时切回逐文件路径，无 tar 时也可回退。FTP、下载和多选批次走逐文件路径。[tar 决策与实现](../src-tauri/src/file_transfer/tar.rs)
 
