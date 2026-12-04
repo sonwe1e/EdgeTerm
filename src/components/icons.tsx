@@ -187,6 +187,7 @@ const SVGS = {
 } satisfies Record<string, string>;
 
 export type IconName = keyof typeof SVGS;
+export { close as closeIcon };
 
 interface Props {
   name: IconName;

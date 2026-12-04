@@ -68,6 +68,50 @@
         "rules": {
           "suspicious": {
             "noExplicitAny": "error"
+          },
+          "style": {
+            "useNamingConvention": {
+              "level": "error",
+              "options": {
+                "strictCase": false,
+                "conventions": [
+                  { "selector": { "kind": "typeLike" }, "formats": ["PascalCase"] },
+                  { "selector": { "kind": "function" }, "formats": ["camelCase", "PascalCase"] },
+                  { "selector": { "kind": "any" }, "match": ".*" }
+                ]
+              }
+            },
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@tauri-apps/plugin-updater": "Use the manual download action in updater.ts."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/**", "!src/components/icons.tsx", "!src/bindings.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@tauri-apps/plugin-updater": "Use the manual download action in updater.ts."
+                },
+                "patterns": [
+                  {
+                    "group": ["@vscode/codicons", "@vscode/codicons/**"],
+                    "message": "Render Codicons through src/components/icons.tsx."
+                  }
+                ]
+              }
+            }
           }
         }
       }

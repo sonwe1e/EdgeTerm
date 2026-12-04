@@ -1,5 +1,5 @@
-import closeIcon from "@vscode/codicons/src/icons/close.svg?raw";
 import { Terminal, type IBufferLine, type IMarker } from "@xterm/xterm";
+import { closeIcon } from "./components/icons";
 import { aiSessionTool } from "./aiTools";
 import { t } from "./i18n";
 import type { CommandSuggestion } from "./history";
