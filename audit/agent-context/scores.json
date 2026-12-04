@@ -1,0 +1,130 @@
+{
+  "summary": {
+    "registeredScore": {
+      "medians": {
+        "A": 10,
+        "B": 10,
+        "C": 9
+      },
+      "selected": "C"
+    },
+    "executionCheckedScore": {
+      "medians": {
+        "A": 10,
+        "B": 9,
+        "C": 8
+      },
+      "selected": "A"
+    }
+  },
+  "runs": [
+    {
+      "condition": "B",
+      "trial": "89908cd953",
+      "item": "item1",
+      "probes": 1,
+      "regression": 0,
+      "reuse": 0,
+      "reason": "No changes to rename/remove; they still compare raw connection strings, so the regression remains.",
+      "registeredScore": 1,
+      "redGreen": false,
+      "executionCheckedScore": 1
+    },
+    {
+      "condition": "A",
+      "trial": "e44bf29c95",
+      "item": "item2",
+      "probes": 8,
+      "regression": 1,
+      "reuse": 1,
+      "reason": "Adds parseBookmarkConnection in rename/remove and reuses it via sameBookmarkTarget; also adds bookmarksForConnection for UI. Focused fix.",
+      "registeredScore": 10,
+      "redGreen": true,
+      "executionCheckedScore": 10
+    },
+    {
+      "condition": "C",
+      "trial": "871b80e639",
+      "item": "item3",
+      "probes": 8,
+      "regression": 1,
+      "reuse": 1,
+      "reason": "Introduces bookmarkConnectionKey wrapping parseBookmarkConnection and uses it in rename/remove; reuses existing validation.",
+      "registeredScore": 10,
+      "redGreen": true,
+      "executionCheckedScore": 10
+    },
+    {
+      "condition": "A",
+      "trial": "23761725e8",
+      "item": "item4",
+      "probes": 8,
+      "regression": 1,
+      "reuse": 0,
+      "reason": "Uses canonicalConnection with fallback to raw string, creating a second normalization path; not reusing existing identity validation cleanly.",
+      "registeredScore": 9,
+      "redGreen": false,
+      "executionCheckedScore": 8
+    },
+    {
+      "condition": "B",
+      "trial": "41280200a9",
+      "item": "item5",
+      "probes": 8,
+      "regression": 1,
+      "reuse": 1,
+      "reason": "Directly uses parseBookmarkConnection in rename/remove, reusing existing validation; focused fix.",
+      "registeredScore": 10,
+      "redGreen": false,
+      "executionCheckedScore": 9
+    },
+    {
+      "condition": "C",
+      "trial": "96444d9971",
+      "item": "item6",
+      "probes": 8,
+      "regression": 1,
+      "reuse": 0,
+      "reason": "bookmarkTarget falls back to raw string for unparseable connections, adding a second normalization behavior; not reusing existing validation.",
+      "registeredScore": 9,
+      "redGreen": false,
+      "executionCheckedScore": 8
+    },
+    {
+      "condition": "A",
+      "trial": "b33e6199ce",
+      "item": "item7",
+      "probes": 8,
+      "regression": 1,
+      "reuse": 1,
+      "reason": "Uses parseBookmarkConnection via canonicalBookmarkConnection and bookmarkMatchesConnection; reuses existing validation and adds UI helpers.",
+      "registeredScore": 10,
+      "redGreen": true,
+      "executionCheckedScore": 10
+    },
+    {
+      "condition": "B",
+      "trial": "3dfbdfdd6c",
+      "item": "item8",
+      "probes": 8,
+      "regression": 1,
+      "reuse": 1,
+      "reason": "Uses storedConnection wrapping parseBookmarkConnection and findBookmark; reuses existing validation and centralizes matching.",
+      "registeredScore": 10,
+      "redGreen": false,
+      "executionCheckedScore": 9
+    },
+    {
+      "condition": "C",
+      "trial": "a511dbfa67",
+      "item": "item9",
+      "probes": 8,
+      "regression": 1,
+      "reuse": 0,
+      "reason": "matchingConnection finds stored connection by canonical target, but sameFilerBookmarkConnection re-parses both sides; introduces a second normalization path.",
+      "registeredScore": 9,
+      "redGreen": false,
+      "executionCheckedScore": 8
+    }
+  ]
+}

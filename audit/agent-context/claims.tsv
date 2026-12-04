@@ -1,0 +1,175 @@
+path	baseline_lines	class	claim_group	evidence_or_proposed_check
+.workbuddy/memory/2026-10-18.md	5-12,16-20,24-30,34-40,42,44,49-56,60-62	O	Private dated session memory or superseded task plan	ignored-local-history
+.workbuddy/memory/2026-10-19.md	5-12,16-27,31-35,39-43,47-52,56-59,63-67,71-77,81-83,87-91,95-96,100-105,109-110	O	Private dated session memory or superseded task plan	ignored-local-history
+.workbuddy/memory/2026-10-20.md	5-6,10-16,20,22-24,26,28-30,32-35,37-38,42-44,46-49	O	Private dated session memory or superseded task plan	ignored-local-history
+.zcode/plans/plan-sess_f33e2298-49a4-45c6-a6e2-8f66cdf0f3c3.md	5-8,13-15,18,20-30,32,35-37,40-42,45-47	O	Private dated session memory or superseded task plan	ignored-local-history
+AGENTS.md	14,16-21	R	Prerequisites, managed task entry, tool discovery and doctor	dev.ps1, scripts/windows-tools.ps1
+AGENTS.md	19-20,26-29	J	Choose the managed launcher even when bare tools are on PATH; stop an existing dev server before validation	The launcher cannot control independent processes started outside it
+AGENTS.md	23-29	R	CPU allocation, priorities, lock, workers, inherited hooks and diagnostic task syntax	scripts/windows-task.ps1, scripts/run-task.mjs, vitest.config.ts
+AGENTS.md	31-42	R	Each command and its effect	package.json, dev.ps1, git diff --help
+AGENTS.md	46-50	E	Identifier casing by language and declaration kind	Biome naming convention or Rust lint; project exceptions require baselining
+AGENTS.md	46-51	R	Formatting, generated exclusion, strictness, rustfmt and lint command split	biome.json, tsconfig.json, .github/workflows/checks.yml
+AGENTS.md	5,7-10	R	Framework versions, module responsibilities, source tree and colocated tests	package.json, src/, src-tauri/src/
+AGENTS.md	51-53	J	Which dependencies should trigger a lifecycle effect versus read fresh state	src/useStableCallback.ts; effect semantics depend on the change
+AGENTS.md	55	E	Central Codicon imports and persistence registration	Import lint and preference export/reset invariant
+AGENTS.md	55	J	Which UI state is a shared preference versus local view state	src/store.ts, src/persistKeys.ts
+AGENTS.md	59	J	Choose user-observable regressions; demonstrate that a confirmed change repairs the prior failure	Selecting a meaningful oracle requires domain knowledge
+AGENTS.md	59,61	R	Single-file invocation, coverage configuration and harness entry points	package.json, vitest.config.ts, scripts/README.md
+AGENTS.md	61	J	Qualify results by the environment actually exercised	Release and PR evidence review
+AGENTS.md	65	E	Prefix, subject length, per-commit typecheck, trailers, scope thresholds and temporary checkout location	scripts/check-commits.mjs, .github/workflows/checks.yml; baseline Scope heuristic only warns
+AGENTS.md	65	J	Semantic truth of message, one concern, disclose dependencies/untested conditions, comparable UI/performance evidence	Review of the specific diff and measurements
+AGENTS.md	69	E	Keep download/support/update endpoints fork-owned and preserve attribution	Distribution assertions; LICENSE is the canonical notice
+AGENTS.md	69	R	Distribution identities and shared frontend URL module	src/distribution.ts, LICENSE
+AGENTS.md	70	J	Consult and maintain release, port and archive evidence when facts change; date observations	Record provenance at the relevant operation
+AGENTS.md	71	J	Correct published mistakes with additive history; distinguish unpublished and shared tips	Release/hosting permissions and publication state are external
+AGENTS.md	72	E	Prevent upstream updater, unsupported platform links and unsupported success claims	Distribution configuration/UI tests
+AGENTS.md	72	J	Introducing updates needs a separately accepted signing/feed migration and real upgrade; only report packages actually validated	Release owner and deployment evidence
+AGENTS.md	72	R	Present manual Windows x64 delivery; signed-release workflow is disabled	.github/workflows/release.yml, src/distribution.ts
+AGENTS.md	73	E	Version field synchronization and artifact identity/metadata (commit, platform, sizes, checksum)	scripts/set-version.mjs, scripts/check-version.mjs, scripts/package-release.mjs
+AGENTS.md	73	J	Choose public version by compatibility, explain migrations, do not backfill old release numbers; distinguish dev artefacts	Release policy and historical evidence
+AGENTS.md	74	E	Each port row has source, disposition and local evidence; require source trail for port/adaptation commits	Port index/schema or commit checks; baseline record in docs/upstream-ports.zh-CN.md
+AGENTS.md	74	J	Evaluate upstream behavior, feature removals, signing identity and fit for this distribution	Maintainer decision
+AGENTS.md	75	E	Record and verify ancestry, patch uniqueness, occupied worktrees, archive refs and backup recoverability	Git ancestry/worktree/bundle preflight for a cleanup command
+AGENTS.md	75	J	Decide active use, preserve independent experiments, recheck remote before deletion; separate published and unshared work	Remote active use is not recoverable from local state alone
+LICENSE	1-674	O	License terms	legal
+README.md	1-6,8,10,14,16,18-21,25-28,34-37,39,47,49,51	O	Public installation, operation, legal attribution or navigation	public-guide
+README.md	43	R	Development launch and prerequisite commands	dev.ps1, package.json
+README.zh-CN.md	1-6,8,10,14,16,18-21,25-28,34-37,39,47,49,51	O	Public installation, operation, legal attribution or navigation	public-guide
+README.zh-CN.md	43	R	Development launch and prerequisite commands	dev.ps1, package.json
+TEAM.md	3	R	Navigation to repository conventions and current handoff	AGENTS.md, docs/team/STATE.md
+TEAM.md	5	J	Confirm goal, boundaries, dirty state and acceptance; choose direct work vs independent assignment; report actual verifier	Assignment and adequacy depend on scope
+TEAM.md	6	J	Compare architectural options, test disagreements and refer long-term direction to maintainers	Design review
+TEAM.md	7	J	Partition writes and reuse production entries; parallelize independent reads	Concurrency and reuse depend on dependencies
+TEAM.md	7	R	Serialize Windows managed tasks	scripts/windows-task.ps1
+TEAM.md	8	E	Capture baseline/candidate build identity and environment in an acceptance result	Acceptance artifact fields
+TEAM.md	8	J	Prefer independent verification and evidence on user paths, failures, side effects and measurement boundaries	Review and access to representative environments
+TEAM.md	9	J	Route decisions, debugging insights and release artefacts to existing records; revisit open issues	Future relevance and reason to reopen a decision
+docs/README.md	3,9-12,18-21,25,27	O	Links to public manuals, maintainer references and historical records	Reader navigation, should follow actual retained destinations
+docs/build-environment.zh-CN.md	16	E	Check portable version, provenance and hashes before release	scripts/check-version.mjs, scripts/package-release.mjs
+docs/build-environment.zh-CN.md	21-22	J	Choose the relevant path/cache/toolchain diagnostic from the actual failure	Operator troubleshooting
+docs/build-environment.zh-CN.md	26,30	J	Schedule long-running dev server separately; match environment of comparable performance samples	Resource contention and environmental comparability
+docs/build-environment.zh-CN.md	5,9-14,16,20-21,26,28,30	R	Prerequisites, versions, command catalog, PATH/rustup/MSVC discovery, execution budget and platform dispatch	dev.ps1, scripts/windows-tools.ps1, scripts/windows-task.ps1, scripts/run-task.mjs, vitest.config.ts
+docs/code-style.zh-CN.md	11-13	E	Visible keyboard focus in both themes, font sizing/virtual row geometry, constrained submenu position, scrolling and keyboard/pointer reachability	src/test/focusSweep.browser.test.ts, src/test/filerListLayout.browser.test.ts, src/test/contextMenu.browser.test.ts
+docs/code-style.zh-CN.md	19-24,26	R	Call-chain map and development/debugging commands	src/App.tsx, src/api.ts, src/components/TransferCenter.tsx, src/editor/textFile.ts, src/diagnostics.ts
+docs/code-style.zh-CN.md	3	E	Naming convention by declaration kind	Naming lint with existing exceptional symbols baselined
+docs/code-style.zh-CN.md	3,5-6	R	Formatter and checker configuration/commands and generated bindings	biome.json, .editorconfig, scripts/bindings.mjs
+docs/code-style.zh-CN.md	5,7	J	Limit formatting churn; keep behavioral refactors reviewable; document consequential protocol/lifetime choices	Diff intent and clarity
+docs/code-style.zh-CN.md	7	E	Preserve CSS ordering, established icon import and theme variables	Formatting configuration, icon import lint, theme tests
+docs/coding-agents.zh-CN.md	19	E	Selection after redraw, Shift, undo; delayed SSH echo, idle redraw and return to shell	src/test/agents.browser.test.ts, scripts/check-native-codex-selection.mjs, scripts/check-native-opencode-ssh.mjs
+docs/coding-agents.zh-CN.md	5,7-11,15,17	O	Operator instructions for composer, selection, attachments, bracketed paste, keyboard passthrough, status and diagnostics	Public usage/troubleshooting; these instructions target terminal users
+docs/compiler-experiment.zh-CN.md	3,5	R	Opt-in compiler flag, pinned plugin, CLI validation, harness procedure/outputs	vite.config.ts, scripts/compiler-experiment.mjs
+docs/compiler-experiment.zh-CN.md	7	J	Require relevant desktop workload evidence before changing the compiler default	Product/default decision
+docs/compiler-experiment.zh-CN.md	7	O	Dated 8-run comparison and limits	Historical measurements
+docs/engineering-standards.zh-CN.md	24	E	New/legacy/explicit defaults, natural sort, dirs, missing times, case and path identity	src/fileSort.test.ts, src/storePreferences.test.ts
+docs/engineering-standards.zh-CN.md	28	E	Registry, import/reset/malformed or partial legacy settings, mounted synchronization, snapshot parameters at task launch	src/storePreferences.reset.test.ts, src/transferSettings.test.ts, src/test/transferSettings.browser.test.ts
+docs/engineering-standards.zh-CN.md	28	J	Decide whether a setting truly is shared	State ownership is design-specific
+docs/engineering-standards.zh-CN.md	32	E	Theme/icon reuse, multilingual geometry, keyboard focus, virtual row size, drag hit-testing and cancellation cleanup	src/test/focusSweep.browser.test.ts, src/test/filerListLayout.browser.test.ts, src/test/filerDragMove.browser.test.ts
+docs/engineering-standards.zh-CN.md	36	E	Hidden cancel, show remeasure, 200-line/100 ms behavior, immediate fit, disposal, reversal and raw PTY callbacks	src/terminalResize.test.ts
+docs/engineering-standards.zh-CN.md	40	E	Harness waits for correct target and cleans resources	Harness contract tests and teardown assertions
+docs/engineering-standards.zh-CN.md	40	J	Choose acceptance evidence, tie observations to claims and disclose missing environments and stacked PRs	Review of the reported evidence
+docs/engineering-standards.zh-CN.md	44	E	Individually typecheck, migrate removed imports, size/area thresholds and Scope trailer	scripts/check-commits.mjs, .github/workflows/checks.yml; size/area thresholds initially warn
+docs/engineering-standards.zh-CN.md	44	J	One concern, correct dependency order and justification for indivisible changes	Review of diff and dependency graph
+docs/engineering-standards.zh-CN.md	48,50-52	E	Allowlisted prefix, subject length, nonempty test/performance trailers and range check	scripts/check-commits.mjs, scripts/check-commits.test.mjs
+docs/engineering-standards.zh-CN.md	48,50-52	J	Subject backed by own diff and test/measurement evidence genuinely supports body	Semantic review
+docs/engineering-standards.zh-CN.md	5	E	Capture comparable workload, platform, baseline revision, repeats and raw samples	Benchmark/report schema can reject missing fields and mismatched settings
+docs/engineering-standards.zh-CN.md	5	J	Select a meaningful trigger and distinguish fixture from deployment evidence	Operator observes old failure and states measurement boundary
+docs/engineering-standards.zh-CN.md	56	E	Independent expected values, production entry points, matched IPC sides, isolated mutation execution/cleanup	Contract tests and mutation runner; no universal mutation gate at baseline
+docs/engineering-standards.zh-CN.md	56	J	Choose a meaningful behavior mutation and report remaining uncertainty	A surviving mutation needs interpretation
+docs/engineering-standards.zh-CN.md	9,13-18,20	E	Same-side/cross-pane drop; atomic local download; SFTP create race, replace ladder, FTP rollback, durable fsync, tar eligibility, byte-prefix recovery, parent-first retry, owned cleanup	src/test/filerDragMove.browser.test.ts, src-tauri/src/file_transfer/{local,sftp_tests,ftp_tests,tar_tests,journal}.rs
+docs/history-and-branches.zh-CN.md	35,37	J	Pick an appropriate base, preserve published assets, active users, unique experiments and backups	Publication and usage may be outside local Git
+docs/history-and-branches.zh-CN.md	36-37	E	Preflight worktree occupancy, ancestry, patch equivalence, unique tips, bundle validity and named archives	Git commands in cited lines; human still interprets trees
+docs/history-and-branches.zh-CN.md	38	E	Require release/port source and evidence record on the applicable operations	Release metadata and port index
+docs/history-and-branches.zh-CN.md	5,9,11-31	O	Fork point, merge/snapshot and PR provenance, archived tips, restoration command, backup digest and storage constraints	History/recovery record
+docs/index.html	1-219	O	Public installation, operation, legal attribution or navigation	public-guide
+docs/ipc-contracts.zh-CN.md	3,7-11,13	E	Registry/backend coverage, raw Channel/Request/Response, wire spelling, buffer offsets, serde null/defaults/tagged enums, numeric limits, rejected errors and event names	scripts/bindings.mjs, src/bindings.contract.ts, src/apiBinary.test.ts, src-tauri/src/commands/binary_transfer.rs
+docs/ipc-contracts.zh-CN.md	3,8,13	R	Bindings export/regeneration, exception list, feature flags, TypeScript consumption	scripts/bindings.mjs, src-tauri/src/bindings.rs, src/bindings.ts
+docs/ipc-contracts.zh-CN.md	9-10,13	J	Decide when to narrow an opaque value and design representation for values outside JS safe range; review semantics of changed wire shape	API compatibility decision
+docs/release-1.3.0.zh-CN.md	3,7-9,13-16,20-23,27-28,32,34,38,40,42,46,50-52	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/release-1.4.0.zh-CN.md	3,7-11,15-19,23-25,29-31,35,39-40,44,46,48,52,54,56,60,64-66	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/release-1.5.0.zh-CN.md	3,7-10,14-16,20-22,26,28,32,34,38,42-44	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/release-1.5.1.zh-CN.md	3,7-9,13,17,21,23,27,29,33,37-39	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/release-1.6.0.zh-CN.md	3,7-10,14,18,20,24,26,30,34-36	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/release-1.6.1.zh-CN.md	3,7-9,13,17,19,23,25,29,33-35	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/release-1.6.2.zh-CN.md	3,7-11,15-17,21-24,28,32-33,37,41-43	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/release-1.7.0.zh-CN.md	3,7-12,16-19,23,25,29,31,33,37,41-44	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/release-1.7.2.zh-CN.md	3,7-10,14-16,20,22,26,30,34-37	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/release-1.7.3.zh-CN.md	3,7-11,15-16,20-21,25,27,31,35,39-42	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/release-1.7.6.zh-CN.md	3,7-12,14,18-20,24-28,32-34,38-42,46,48,52-55,59,61,63	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/release-1.7.7.zh-CN.md	3,7-11,15-18,22,26-31,35-38,42-44,48-51,55,59-62	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/release-1.8.0.zh-CN.md	3,5-9,13,15,19,23-26	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/release-1.8.1.zh-CN.md	3,5,7,11-13,15,19,23-26	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/releases.zh-CN.md	3-50	O	Dated releases, SHAs, artefact identity and exceptions; operator advice for recognizing legacy/local downloads	Public provenance and release history
+docs/releases.zh-CN.md	54	R	Current manual update implementation, fork identity	src/distribution.ts
+docs/releases.zh-CN.md	54-55	O	Upgrade old clients from fork, preserve portable data folder	Public upgrade guidance
+docs/releases.zh-CN.md	54-55,57	J	Choose compatible version, establish accepted updater before release, preserve published tags and binaries	Release decision and external published state
+docs/releases.zh-CN.md	55-56	E	Validate version files, source, preceding release, platform, hashes, download round trip, measured coverage and omissions	scripts/check-version.mjs, scripts/package-release.mjs; record schema can check presence of fields
+docs/releases.zh-CN.md	55-56	R	Version and packaging commands, overwritten staging directory	package.json, scripts/set-version.mjs, scripts/package-release.mjs
+docs/roadmap-scrollback-and-bulk-transfer.zh-CN.md	21-22	E	Compare matching terminal and SFTP workloads with controlled budgets and reported latency/storage conditions	scripts/measure-terminal-memory.mjs, src-tauri/src/file_transfer/sftp_tests.rs
+docs/roadmap-scrollback-and-bulk-transfer.zh-CN.md	21-22	J	Choose representative hardware and workload, interpret terminal/transfer measurements for a deployment	Operator judgment
+docs/roadmap-scrollback-and-bulk-transfer.zh-CN.md	5,7,15,17	O	Distinguish memory budget from process usage and choose a transfer mode based on restart needs	Usage and operational limits
+docs/roadmap-scrollback-and-bulk-transfer.zh-CN.md	5,7,9,13,15,17	R	Terminal row defaults, cold storage, cap/eviction, paging, concurrency/limits, commits, recovery, tar eligibility and partial extraction	src/storePreferences.ts, src/terminalHistoryIntegration.ts, src/transferSettings.ts, src-tauri/src/file_transfer/{journal,sftp,tar}.rs
+docs/roadmap-scrollback-and-bulk-transfer.zh-CN.md	9,15,17	E	Capture and restore across trim/wrap/zoom, stale page rejection, safe replacement, directory conflict and fallback	src/terminalHistoryIntegration.test.ts, src-tauri/src/file_transfer/{sftp_tests,tar_tests}.rs
+docs/sidebar-freeze-diagnostics.zh-CN.md	18,27	E	Splitter cleanup and bounded wrap scan under xterm buffers	src/components/Splitter.tsx, src/terminalSemanticRenderer.test.ts, scripts/check-terminal-wrap-responsiveness.mjs
+docs/sidebar-freeze-diagnostics.zh-CN.md	27	O	Dated hang, renderer stack, buffer contents and root cause	Incident evidence
+docs/sidebar-freeze-diagnostics.zh-CN.md	3,7,18-23,27	J	Select affected process, capture failure live, choose trace/dump by observed layer, isolate variable, inspect dump before sharing, avoid overgeneralizing one incident	Operational diagnostic decision
+docs/sidebar-freeze-diagnostics.zh-CN.md	7,9-14,29	R	Command, output path and sample collection	scripts/diagnose-hang.ps1
+docs/team/DECISIONS.md	10	E	Export/reset registered settings while transient viewport settings stay transient	src/persistKeys.ts, src/storePreferences.reset.test.ts
+docs/team/DECISIONS.md	5	E	Bookmark and reusable-connection identity includes protocol, normalized target, port, user, ordered hops	src/connectionIdentity.ts, src/filerBookmarks.test.ts
+docs/team/DECISIONS.md	6	E	Ordered per-session hop chain and migration; reject cycles/limits/invalid types without mutating other sessions	src-tauri/src/model.rs, src-tauri/src/store.rs
+docs/team/DECISIONS.md	7	E	Reconnection keeps terminal history and invalidates old clipboard/authorization/auth callbacks	src/sessionConnectionLifecycle.test.ts
+docs/team/DECISIONS.md	8	E	Broadcast input target count, send and exits use single selection; restore with broadcast disabled	src/broadcast.ts, src/test/broadcast.browser.test.ts
+docs/team/DECISIONS.md	9	E	Shortcut precedence, modal consumption, scrollable menus and submenus surviving clipping	src/test/terminalInput.browser.test.ts, src/test/menuBarSubmenu.browser.test.ts
+docs/team/LEARNINGS.md	10	E	Measure actual target content/permissions/protocol and match workloads, revisions, connection settings	src-tauri/src/file_transfer/real_tests.rs; benchmark metadata
+docs/team/LEARNINGS.md	5	E	Accept both binary IPC representations, acknowledge exact byte count, preserve Ctrl+C and further output	src/apiBinary.test.ts
+docs/team/LEARNINGS.md	6	E	Late async writes, focus/popups and queued transfers keep correct owner across reconnection and path changes	src/sessionConnectionLifecycle.test.ts, src/fileTransfers.test.ts
+docs/team/LEARNINGS.md	7	E	Actual pointer hits, last item, left-opening submenu, scroll and scaled coordinates	src/test/menuBarSubmenu.browser.test.ts
+docs/team/LEARNINGS.md	8	E	Assert application action plus PTY write; IME select, cancel, commit and native differences	src/test/terminalInput.browser.test.ts
+docs/team/LEARNINGS.md	9	E	PE stack size, direct launch and installed binary startup	src-tauri/build.rs and native Windows acceptance gate
+docs/team/LEARNINGS.md	9-10	J	Pick a comparable published build and interpret deployment vs fixture evidence	docs/team/startup-stack-overflow-20261202.md
+docs/team/STATE.md	29	E	Encrypted-key cases, cancellation, shared connection under blocked output; clean install/upgrade/uninstall	SSH integration/isolated native packaging probes
+docs/team/STATE.md	29	J	Prioritize next native environments from risk and available hardware/accounts	Maintainer handoff
+docs/team/STATE.md	3-27,35	O	Dated changes/verification, binary hash, known gaps, original logs and archive path	Handoff and backlog data
+docs/team/STATE.md	33	R	A1-lite/C benchmark names, metrics and locations	scripts/measure-terminal-memory.mjs, scripts/measure-file-links.mjs
+docs/team/build-1.8.1-dev-20261201.md	3,7-9,11,13	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/team/edge-term-1.7.2-stable-acceptance.md	3,7-11,13	O	Version-specific feature descriptions, installation, hashes and validation results	historical-record
+docs/team/startup-stack-overflow-20261202.md	3,5,7	O	Crash evidence, affected build, PE stack observations, environment and historical confirmation	Incident record
+docs/team/startup-stack-overflow-20261202.md	7	E	Assert binary PE stack header and successful native launch	src-tauri/build.rs and Windows native acceptance
+docs/team/startup-stack-overflow-20261202.md	7	J	Recurrence on another machine needs fresh binary and stack evidence	Operator incident judgment
+docs/terminal-input-fixes.zh-CN.md	17	O	Dated real WSL/WebView2/Pi result, unverified cause of lost mode	Incident evidence
+docs/terminal-input-fixes.zh-CN.md	3,19	J	Identify active screen, input/lock mode, agent, network echo and exit-output setting before diagnosis	Troubleshooting decision
+docs/terminal-input-fixes.zh-CN.md	7-9,11,15	R	Default shortcuts, binary input path and targeted Pi compatibility change	src/shortcutsWindows.test.ts, src/test/terminalInput.browser.test.ts
+docs/terminal-input-fixes.zh-CN.md	7-9,15	E	Assert actual PTY bytes and action; repeat/release Alt, high-bit mouse, locked input, Pi modes and late remote echo	src/test/terminalInput.browser.test.ts, scripts/check-native-pi-ssh.mjs
+docs/terminal-performance.zh-CN.md	22	R	CLI and coverage of semantic scan harness	scripts/measure-agent-scroll.mjs
+docs/terminal-performance.zh-CN.md	3	E	Fix window, renderer, CPU, tabs and workload; measure switch phases, frame and wheel costs separately	scripts/check-native-opencode-perf.mjs
+docs/terminal-performance.zh-CN.md	3,16	J	Select native instrumentation and avoid attributing display latency to a partial metric	Performance methodology decision
+docs/terminal-performance.zh-CN.md	7-18	O	Historical measurements, environment, interpretation, binary hashes and raw sample locations	Dated benchmark record
+docs/test-plan.zh-CN.md	22	E	List defaults, import/reset/sync, metadata, path identity, narrow alignment, 10k endpoints, keyboard and filtering	src/fileSort.test.ts, src/test/filerListLayout.browser.test.ts, src/test/ftpKeyboard.browser.test.ts
+docs/test-plan.zh-CN.md	23	E	Drag direction/target, conflicts, cancellation, auto-scroll and cleanup on hide/unmount	src/test/filerDragMove.browser.test.ts, src/components/panels/useFilerDrag.ts
+docs/test-plan.zh-CN.md	24	E	Terminal axis changes, hidden cancellation, normal/alternate wrap handling, late page rejection	src/terminalResize.test.ts, src/terminalHistoryIntegration.test.ts
+docs/test-plan.zh-CN.md	25	E	Backpressure/EOF/ACK bounds, generation-invalidated callbacks, binary offsets, multibyte encoding, reconnect prompts	src/apiBinary.test.ts, src/sessionConnectionLifecycle.test.ts, src/reconnect.test.ts
+docs/test-plan.zh-CN.md	26	E	Short and reordered I/O, partial offsets, source/target change, pauses, lost rename acknowledgements, target bytes, owned cleanup, tar/durable	src-tauri/src/file_transfer/{journal,sftp_tests,ftp_tests,tar_tests,real_tests}.rs
+docs/test-plan.zh-CN.md	27	E	Dedicated-service tests for key installation, authentication, forwarding lifecycle, ordered hops and rejection	src-tauri/src/session/, src-tauri/src/file_transfer/real_tests.rs
+docs/test-plan.zh-CN.md	28	E	Encoding, newline and size bounds, remote CAS/replace concurrency, late UI operations and correct document identity	src/editor/, src-tauri/src/project/sftp_replace_tests.rs, src-tauri/src/local_text.rs
+docs/test-plan.zh-CN.md	29	E	900x560 UI, theme/language/font, keyboard focus, Escape, reduced motion	src/test/responsiveLayout.browser.test.ts, src/test/focusSweep.browser.test.ts
+docs/test-plan.zh-CN.md	29,35,43	J	Choose native/DPI/MFA/server circumstances and interpret benchmark bounds for the claim under review	Native evidence and operator judgment
+docs/test-plan.zh-CN.md	3	E	Acceptance result has revisions, environment, command, expectation, actual, evidence and outcome	Acceptance report schema
+docs/test-plan.zh-CN.md	3,7,16	J	Select relevant backend/build/real environments; substantiate the same behavior failing on old code	Regression choice and environment availability
+docs/test-plan.zh-CN.md	43	E	Record RTT, files, policy, warmup/runs and source separately from functional acceptance	Benchmark metadata and environment checks
+docs/test-plan.zh-CN.md	43	R	Opt-in real SFTP benchmark and persistent remote output	src-tauri/src/file_transfer/sftp_tests.rs, scripts/README.md
+docs/test-plan.zh-CN.md	7,11-16,31,35,37-41	R	Managed commands, suite boundaries, actual fixture environment variables and test selection	package.json, scripts/run-task.mjs, src/test/, src-tauri/src/file_transfer/real_tests.rs
+docs/tutorial.html	1-428	O	Public installation, operation, legal attribution or navigation	public-guide
+docs/upstream-ports.zh-CN.md	3-41	O	Range, individual source disposition, local evidence, declined changes and release-specific verification	Historical port ledger
+docs/upstream-ports.zh-CN.md	43	E	Structured source trail and disposition for every new upstream commit	Port ledger/commit format preflight
+docs/upstream-ports.zh-CN.md	43	J	Evaluate semantic dependencies and removed features, signing identities and update routes	Per-port assessment
+scripts/README.md	118,120	E	Require baseline, comparable configuration, sample count, alternating order, verified bytes/files/hash before including observations	Benchmark aggregator/report schema
+scripts/README.md	19,23-31,35,39,43,49	R	Browser probes, workloads, options, output directories, pass/fail criteria and fixture limits	Named executable in each row and src/test/
+scripts/README.md	28,45,51	O	Dated renderer frame counts, link timing and process/storage benchmark observations	Historical measurements
+scripts/README.md	3,19	J	Stop conflicting long-running task; choose native or fixture measurement for the claim	Host and evidence boundary
+scripts/README.md	3,9-15	R	Task entry, lock, suite selectors, browser and unit engines	dev.ps1, scripts/windows-task.ps1, scripts/run-task.mjs, vitest.config.ts
+scripts/README.md	45,51,55,76,80,91,97,99,118,120	J	Interpret clock resolution, memory, incidence of a hang, transfer timing, disk space and scope of matched workloads	Operator runbook
+scripts/README.md	55,57,59-64,68-74,76,80,84,88-89,91,93	R	Native CLI arguments, collector fields, fixtures, launch modes, flags and patch versions	Named native scripts in cited lines
+scripts/README.md	55,57,59-64,71,73-74,76,80,84,88-91,97,99,101,103-116,118	O	External prerequisites, disposable identity/fixture setup, service accounts, selection of test process, teardown and remote space budgeting	Operator deployment runbook
+scripts/README.md	57,71,76,84,88-91	E	Validate selected disposable target, fresh paths, host keys, ownership, clean teardown and isolated data	Native harness setup assertions; actual operator provisioning is external
+scripts/README.md	80	O	Dated cold-window and responding medians	Historical measurement
+scripts/README.md	93	O	How to restart, restore the Pi 1.4 package and manage exit preference	Product support procedure
+scripts/README.md	97-99,103-116,118,120	R	SFTP benchmark isolation checks, matrix, bounds, environment fields, bytes and output semantics	src-tauri/src/file_transfer/sftp_tests.rs

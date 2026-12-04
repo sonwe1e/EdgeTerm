@@ -1,0 +1,294 @@
+path	role	initial_state	initial_bytes	initial_sha256	head_bytes	head_blob
+.cargo/config.toml	executable-configuration	present	289	d0d91d9c4ca0ffc46a05589d62dc3b4877a031781ba0a4a5986c4f0354e5d1e2	289	eb5333ed519d1a0297af30a4b9586a97f6a25b70
+.editorconfig	executable-configuration	present	369	09761fab4385dfc1f0f7fcbacbf19222bba6cc7996fc84774e65a05b6917181a	369	f5a70c9086e514f042c2dfb188ad15fb9da1fe5a
+.gitattributes	executable-configuration	present	583	91f87abb00332514f4f997d4277195d4ed622a7718c49e727839c9dcdaebaab8	583	4fc81c21d78d25f522330a6518c5f42272ea77d7
+.github/workflows/checks.yml	executable-configuration	present	3889	db5bfee4a52dc4c481f924f53344d77495d894749d17daaae962de4ca0a28c78	3889	6899afded2c215469546638b65cb140df576a3f2
+.github/workflows/release.yml	executable-configuration	present	23539	d88d450deddf564c5788f4fd57665890700a4a534f308ec0a9258673b2e8c263	23539	7fb3cd19352f07f665570afdef3bd27ae2b8c70d
+.gitignore	executable-configuration	present	758	8a5cdfc9da407920f9208bd1286f12803cda6107b42dae566f6a09017e202783	758	5d88b83308d64cc8afb12b83b81b44085536cb9b
+.vscode/extensions.json	executable-configuration	present	99	580a450690f1f5b3efee75f6098c0dc2e43aab7e0a34434d1fd089f3505ca02d	99	edee002d57ac698068ce9b52f7ad494bf0012db8
+.vscode/settings.json	executable-configuration	present	427	a963b78c558d934558c67e40ffddb088b7a1b1b77e3696ae8ba9dc6c2d51b44e	427	6e6752a0ed5e6fa95b852c50154a98e66582090e
+.workbuddy/memory/2026-10-18.md	ignored-local-history	ignored	12206	c32529a99185a71ec122f31918e88be248fa2c775b72dbb3a61f376e8397c1e8	""	""
+.workbuddy/memory/2026-10-19.md	ignored-local-history	ignored	20946	badf1849dbcff4c6d324b7aeff52fc552408065c5354493b2964eccc3c3b1fa6	""	""
+.workbuddy/memory/2026-10-20.md	ignored-local-history	ignored	5808	d3acd32c5459ed62688b9f51f8452f714af28c0cec0d0dfb7ac3e32e2af59401	""	""
+.zcode/plans/plan-sess_f33e2298-49a4-45c6-a6e2-8f66cdf0f3c3.md	ignored-local-history	ignored	4773	877a8112fdc9d8a80b47ea5c8768ff0833ee18721060dab30dd0e6d53e53ee73	""	""
+AGENTS.md	agent-instructions	present	7828	dcdad3c42252373cf8508e1c53e29648dc7ce1d45d863d5fe4f1fcb2676f3748	7828	84c4afad2cc63c3877398ac8acab527ac36e9660
+LICENSE	legal	present	35823	230184f60bae2feaf244f10a8bac053c8ff33a183bcc365b4d8b876d2b7f4809	35149	f288702d2fa16d3cdf0035b15a9fcbc552cd88e7
+README.md	public-guide	present	4523	32429f9dd8ba6f8adb2a7855715b2ddf01fd3d0e7696e91e9bea263b5cd19536	13831	82556d43aa3b4c551269a2e2a5053e211a377642
+README.zh-CN.md	public-guide	present	4381	7c9d0b7892254e934de7f7ebe39b554bc1f27e35006dd8c473d3b49fb09b9409	12724	f9ab4bc9a3f0c5bb813764f3649ac92c11691cc9
+TEAM.md	agent-instructions	present	1482	64b629259156ccd3f6bf9745080c54159699025dadf4dfa1600f8a4fa12a7290	10989	f6e5f5d7b2d3262c3782f1795905364814241115
+biome.json	executable-configuration	present	1565	7e6adbea8e3d9a5ade2f33128576498abd304175dc89e308605ede4b1b02b54b	1565	d01ddd455abbc3389444870f725ea764b7f80c90
+docs/README.md	public-guide	present	1930	e1310bf44ed8992afa3d0ce0256e3a501a8b3a7a8f864dfd5bbadd51a50a4027	6023	e36062555052b22fa83ffc560ca20b5dfba190ca
+docs/audit-2026-10-14.zh-CN.md	absent-before-audit	absent	0		15815	609c0061964c671339fc5aa84cd97560e92f2467
+docs/build-environment.zh-CN.md	maintainer-or-mixed	present	2741	9d69de2fdd28cbac1ff86e966eac2e5a3ee59ebafc59a52f33272dacf2a392dc	7808	ede6660a91d72378ac3411eaa7670aefcd41d9f9
+docs/code-style.zh-CN.md	maintainer-or-mixed	present	3156	db4c8fa948564ad78e59bc0a228be4c8bd155aa42a99d825f4cc58e97eb894ab	5661	261fae09b588d7f3ff10190afb1e12ba5b314bc0
+docs/coding-agents.zh-CN.md	maintainer-or-mixed	present	2648	8210268327ae927da9b9716889c5d4c86d25f0ea8799f2794336d70e9a697ac3	22342	9bb3a262df1cedab5ae4b5f28fd587de34d52f16
+docs/compiler-experiment.zh-CN.md	maintainer-or-mixed	present	967	235b052a2d1a7f003f4f2802f79277b0c821cce8ce3335b8f300b9b3939520ef	1517	898f6884045541118a08ac26fd65b83da008e7ee
+docs/defect-fixes-2026-10-17.zh-CN.md	absent-before-audit	absent	0		12367	3889c39ef29fbb886f9b737b69b8d67cf06bc491
+docs/engineering-standards.zh-CN.md	maintainer-or-mixed	present	4736	082723c50d89a047c4d6179b45653831c86736308610b7a591b00362b8c98213	14824	5e565f9624eb3b9a0f1c26e89569c3f4eadd6ff5
+docs/experience-guide-2026-10-16.zh-CN.md	absent-before-audit	absent	0		4511	91bf5cac8bcb3139a6c8b633af0710112fb3c69b
+docs/feature-audit.zh-CN.html	absent-before-audit	absent	0		32448	0344cce231ec0f20f3e40bafe4178e31dab640ad
+docs/filer-redesign-2026-11-02.zh-CN.md	absent-before-audit	absent	0		28473	63e799e249e3b99a6c230dd2311206ccbfa2af93
+docs/filer-ui-audit-round2.zh-CN.md	absent-before-audit	absent	0		13039	2fa23d689a6b91a73f20ec5fdc5e95da35c682a2
+docs/filer-ui-audit.zh-CN.md	absent-before-audit	absent	0		15510	e02a4b0115b38192dc7e5ddfb1c74bc3e0099d99
+docs/history-and-branches.zh-CN.md	maintainer-or-mixed	present	3334	301be60808b387a762125d9b396de5751a93a9141eeb00c7794d49b55635ac3b	14985	633a430ae309c779cdd0f108f00ac21bdc97198b
+docs/improvement-plan-2026-10-15.zh-CN.md	absent-before-audit	absent	0		23230	5b8a7fb7a2a5bc5ed1ef72b53d02461d6509c8b5
+docs/index.html	public-guide	present	13398	23bdd6051a799ea66b92715b3f543046bb51a10bd06cf321771bbe5adece691b	15384	efb0c66dfe90a542b259536080fc17b32176b764
+docs/ipc-contracts.zh-CN.md	maintainer-or-mixed	present	1702	b9579553234b28b8ad5bcd90f206b9560c4703c4d7c6debf9118f4ddcd456186	3554	8ce5bd369044804f65a642576721ddc2444fac0b
+docs/maintainability-and-file-diff-2026-10-16.zh-CN.md	absent-before-audit	absent	0		23857	1edfdae1918e45da26c6bc3dca52176488937cf9
+docs/passwordless-ssh-plan-2026-10-16.zh-CN.md	absent-before-audit	absent	0		19355	37c5672e51141649c1dbd5f8be18d32691c9d912
+docs/release-1.3.0.zh-CN.md	historical-record	present	4124	c6202858d674395affed093606d2d3f10b5fb7823984b986997654b7e3d4576d	3620	c2d4f24251dbc1d03c6b98b7416ca53d2521abd3
+docs/release-1.4.0.zh-CN.md	historical-record	present	5964	62ae187a917fa68e509f36a5f43fd16df3a14fbe621ca27c64be1c6487de01c4	5461	33b9224ad9d9ca362667f9f6cc4d3c9ca4a92c1a
+docs/release-1.5.0.zh-CN.md	historical-record	present	3842	096f651665331a12037e3f7d66efb6c40698ff5f1c339484dd2061cc6b45063c	3267	84cd7555aa7b3c7943329cfbb660c3ed2ed28121
+docs/release-1.5.1.zh-CN.md	historical-record	present	3959	ddc6ce1f91e863321196b4280f84fc90909360410edb0c897b847fdddc2e9fd1	3450	e00ba48a184e61daa7fd22114768e58efee149d1
+docs/release-1.6.0.zh-CN.md	historical-record	present	6161	2991cbdbec68266a1c7c8626684384dd77429f75669892ba1211270a30762a51	5652	287727502e9e4f39d3eeb1834c8f79e06a38870c
+docs/release-1.6.1.zh-CN.md	historical-record	present	3999	e273ed485b3a75e16c281c9a75a410808a3f1355293c442cab6d3384bcc05cdd	3490	ebc9f15591859da9b1e43ead55072e226e64094a
+docs/release-1.6.2.zh-CN.md	historical-record	present	4530	d14f7a4ab70af2188cfd2b7ffbed068a06433ef5ce95f00b9cfad30376d5f0dc	4854	b3af57640e6668f192dd7869be48da83a47c6d90
+docs/release-1.7.0.zh-CN.md	historical-record	present	4043	e6688d4459348018d347c2a1fe3376942e2e30370e72954e7d5f1f5eaf2b7e3e	3435	c75138ec209c4c4452ee785d848c24e88b6f8763
+docs/release-1.7.2.zh-CN.md	historical-record	present	3460	12204ea0ca5312d74807c65994cecb4da125256e29be20685934e6b1fec0d4d0	2837	2de2b5a39a9242addb3e04ecf4c836924eae3b12
+docs/release-1.7.3.zh-CN.md	historical-record	present	3966	7e87fdb2da54ecf7533c589f35df6d8e14a37177e7efccfe291f35bec62af3a9	3281	b7067bb334a86b9acfc5cb37c953078ae951768a
+docs/release-1.7.6.zh-CN.md	historical-record	present	4486	28ac3e468737b3d9d656bce051d97c5828ba6d4011606ade5f1cdc05601bfcb5	4454	b371f52312e3daec3c59b76b8e980c82fe07374b
+docs/release-1.7.7.zh-CN.md	historical-record	present	4232	e7d8f64f230340db442433b3141d45a66ed24724f90bd48cb7760ba3744478c9	3300	3295eaad419b2904f0b806ac697256aa35511db2
+docs/release-1.8.0.zh-CN.md	historical-record	present	2927	1a7913511c905ada0ef0f793a81a28d81818d8f2755c067b1c1f935d90adc91a	1796	912dbef4f85cef27d67e8a4c8fb640608d0089d9
+docs/release-1.8.1.zh-CN.md	historical-record	present	1800	e2d6a77ee26e49148cc293f0dcafec7b7ef6c63213e3e40dd6df31057d554eaf	1105	132b0befd96f3bcc143a9e250c97ef9f67a33b50
+docs/releases.zh-CN.md	maintainer-or-mixed	present	8950	50db70b55a29820e23c5a1a97e3b61afe3d7293b5fcb8e88f503fe8ab5348b92	44342	d784e0e9f6c0ddb309a117a963c9c9d31c87158f
+docs/roadmap-scrollback-and-bulk-transfer.zh-CN.md	maintainer-or-mixed	present	3084	d6fca16c86991d41578de48a957cc7fff376cc0a4f6e953b6ab2a4caa5450a11	40811	5ec88e4794785bd113b4a0c4b2725466df5f0ba7
+docs/sidebar-freeze-diagnostics.zh-CN.md	maintainer-or-mixed	present	2807	cda7106bc2b00e8dcb19e488027aa2e56726dea0534e331486d4ac63d7746368	25784	499a3df68d948e32d70d5f514e183c941fe4d098
+docs/team/DECISIONS.md	maintainer-or-mixed	present	1980	fb3cf51c2688bcd84fdc7c55968e4b3cde598858ce80efef4a6922694dd2009f	61387	cf8180ade5772141d98a9e23cc52e33e61b681fe
+docs/team/INDEX.md	absent-before-audit	absent	0		29675	657c6876a31d24416cb4d460ce824613db275131
+docs/team/LEARNINGS.md	maintainer-or-mixed	present	1767	0eab8130d62b6c6718fc3c5d75ba23ec35f31e42b80204e6be8cf36f5114598d	60532	2ab1d9d4d45a6ac18719bf3f9e9345536a9c43e6
+docs/team/STATE-archive.md	absent-before-audit	absent	0		155084	4f5d25c9718749d4923deca52e774256da1e0b6a
+docs/team/STATE.md	maintainer-or-mixed	present	3865	1954dc78777aa943fe9d2ebedd4b1f7850ab81bf0f46de80293978525a847d4b	30400	c9968bec19a52c80fd691e69b1177fc313e01681
+docs/team/W2-watch-mark-jump.md	absent-before-audit	absent	0		2985	226f6a09c5ca9e609dee70ba993579e7c5d81229
+docs/team/aria-key-hints-20261124.md	absent-before-audit	absent	0		1480	c3314d30f045dc60a947dfd138e8955052bd4d90
+docs/team/aria-key-hints-filer-20261124.md	absent-before-audit	absent	0		1298	5d5b8a86d10da226e121544fe69ece3e1e59fbff
+docs/team/aria-key-hints-snippets-20261124.md	absent-before-audit	absent	0		1301	4213dbf82ab39d4e42c5528efff2b0f86a14bce3
+docs/team/audit-a11y-i18n-20261125.md	absent-before-audit	absent	0		14286	f2a77bce99f4d956d3de4e5ce218ec61e31bc238
+docs/team/audit-code-quality-20261125.md	absent-before-audit	absent	0		11434	d31d4aad3a460d0eb51d452f6dd539e233763297
+docs/team/audit-diagnostics-update-20261125.md	absent-before-audit	absent	0		3044	77997e1379395219d18367337f279105f8ea42fb
+docs/team/audit-editor-20261125.md	absent-before-audit	absent	0		2467	8512331fa28edba8f4efd31c4edfdecbcb95d15c
+docs/team/audit-editor-sender-20261124.md	absent-before-audit	absent	0		3398	d74a7ecb95c03df1b3651c46f8357a1828844e1c
+docs/team/audit-encoding-paste-20261124.md	absent-before-audit	absent	0		1983	a5a8477397801e971d9ad9fe53fc890567a40561
+docs/team/audit-filer-core-20261125.md	absent-before-audit	absent	0		2836	6946b7816108a73f399b922bcb863f230683b1c9
+docs/team/audit-forwarding-20261124.md	absent-before-audit	absent	0		3587	43856acc645c2ed18149d76e78653a177fa2c822
+docs/team/audit-git-20261125.md	absent-before-audit	absent	0		2706	ad936e6672b66156a08f00af059fd697bb2cd5dc
+docs/team/audit-history-20261124.md	absent-before-audit	absent	0		3711	a5049ac439b27201bba6b735d17362831a6fc4ac
+docs/team/audit-i18n-quality-20261125.md	absent-before-audit	absent	0		5084	4f78346a745bb7bf46a0b484a92e6e3972085d0d
+docs/team/audit-import-groups-20261124.md	absent-before-audit	absent	0		2954	e510b4a9ea64109608bf45ef557c764041a13b3c
+docs/team/audit-keys-20261125.md	absent-before-audit	absent	0		3725	21730322880308ff86f16c04ccc5c8d01a2e2c24
+docs/team/audit-palette-20261125.md	absent-before-audit	absent	0		2612	faae7c330a3a897e5e80c885d0e2f99026b92e87
+docs/team/audit-palette-ssh-20261124.md	absent-before-audit	absent	0		2249	ae9c0ce7f528cea27d8c2d555f86b275b2e1f8b0
+docs/team/audit-panel-sweep-20261124.md	absent-before-audit	absent	0		4821	304f2fd39bac060ed38ea0ca06226a721d054aca
+docs/team/audit-reconnect-notify-20261125.md	absent-before-audit	absent	0		6167	ef209d0505e8c27831d158df01995124ea99927e
+docs/team/audit-recording-20261124.md	absent-before-audit	absent	0		2951	46b93eda5ee631ad32441eb38d15e1c4d6a2872b
+docs/team/audit-sender-20261124.md	absent-before-audit	absent	0		2875	d62f63a9526ae689d50db6d857de1adc25997960
+docs/team/audit-serial-ftp-20261124.md	absent-before-audit	absent	0		1989	d0d23e5d470a859ad5335c84bf0828f0938923c7
+docs/team/audit-session-panel-20261125.md	absent-before-audit	absent	0		3351	c1643dd779d86dcab950966f0ddd96a87b8c7679
+docs/team/audit-settings-20261125.md	absent-before-audit	absent	0		2364	8c74ba0f317089a288ea65a33adaa9b621f78e27
+docs/team/audit-settings-keys-20261124.md	absent-before-audit	absent	0		2632	66e6120bb0947da71959315e09831a5660363596
+docs/team/audit-shell-shortcuts-20261124.md	absent-before-audit	absent	0		2623	5fad7269f2ad7ed48fce7c7d11ad71304306d083
+docs/team/audit-split-20261124.md	absent-before-audit	absent	0		3154	c78201ad758c4e1d46145b91c6dbb6c0d048163e
+docs/team/audit-status-palette-20261124.md	absent-before-audit	absent	0		3231	1e95a558c92402cefb5951df120670aee4771e1b
+docs/team/audit-statusbar-20261125.md	absent-before-audit	absent	0		2359	062c9f6852581de14179ae7682f3ac3fa3f6d226
+docs/team/audit-summary-20261125.md	absent-before-audit	absent	0		3835	652b8296b965fe4a2fb9d6107046f6a4b041d5be
+docs/team/audit-tabs-20261124.md	absent-before-audit	absent	0		1647	4cd8bf9a0541be2b2e037f161f74e187ea6aade5
+docs/team/audit-terminal-perf-20261124.md	absent-before-audit	absent	0		2636	b87af7936bc2942cf01d0692a928e6b3bc64feed
+docs/team/audit-test-quality-20261125.md	absent-before-audit	absent	0		4962	3065669931b2d06fd4c23482777a3bfc1a4da8a1
+docs/team/audit-transfer-center-20261125.md	absent-before-audit	absent	0		2979	9113bde071fc698c93f68273b8ac9ffae35c74f4
+docs/team/audit-transfers-settings-20261124.md	absent-before-audit	absent	0		3330	c9e3f8a40d0b1db995601f715a8c8bfbee51195f
+docs/team/audit-tray-monitor-20261125.md	absent-before-audit	absent	0		13297	f2be52b879a3551d3e77a3df3d95001cf7da5c1d
+docs/team/audit-tree-editor-20261125.md	absent-before-audit	absent	0		5835	c2b7a5cb3fb93da707cee6c4f9ed682f722bb700
+docs/team/audit-window-sftp-20261124.md	absent-before-audit	absent	0		2956	e3904b811b3106925593b8889bec092530f9e525
+docs/team/audit-zmodem-clipboard-20261125.md	absent-before-audit	absent	0		7291	9720a60f01afd18dd3f3adec2604a1abb2f61ac7
+docs/team/autofocus-respects-deliberate-focus-20261123.md	absent-before-audit	absent	0		3877	2ba38ffc13cb140758225db45e9a70ffb8d018d1
+docs/team/broadcast-targets-20261122.md	absent-before-audit	absent	0		2743	342524b324a93c2bc9c08a6ed8f99e524d9cb7bc
+docs/team/build-1.7.8-20261123.md	absent-before-audit	absent	0		1964	4e272ddea1a9e7b5acfd1f8c314a7c636162007b
+docs/team/build-1.7.8-r128-20261124.md	absent-before-audit	absent	0		2059	9a78caf153381518bf3d6a939fef1311ff8c39eb
+docs/team/build-1.7.8-r141-20261124.md	absent-before-audit	absent	0		1895	eeda171660719a7faa31c0b2b9db9df51d2de879
+docs/team/build-1.7.8-r144-20261124.md	absent-before-audit	absent	0		2611	743be1adfe1ff51b768b97f5de6fcb0c0962ae2b
+docs/team/build-1.7.8-r153-20261124.md	absent-before-audit	absent	0		2324	12a604cb28e996ac8bbe4c68e809568cb8dff3a2
+docs/team/build-1.7.8-r154-20261124.md	absent-before-audit	absent	0		1232	772da0d67a3bc11bcdecfbf447dfc1bc73f48af6
+docs/team/build-1.7.8-r155-20261124.md	absent-before-audit	absent	0		1441	15f811587e7dcaf40bbd806fd378074198b0d5ca
+docs/team/build-1.7.8-r160-20261124.md	absent-before-audit	absent	0		2185	e2426c72228417aa244210705815d821a4fe94fb
+docs/team/build-1.7.8-r162-20261124.md	absent-before-audit	absent	0		2026	3abe3e3070e072f4f7c30d0f054434acb27e5127
+docs/team/build-1.7.8-r165-20261124.md	absent-before-audit	absent	0		1975	273320eab5fe9fc291f5e4236477b0d3a5bcab1c
+docs/team/build-1.7.8-r166-20261124.md	absent-before-audit	absent	0		1528	110d408b70b7a2371e8206fa3c85459bb4bd0e82
+docs/team/build-1.7.8-r171-20261124.md	absent-before-audit	absent	0		1889	8e6f91e1d5755a04cb44c5d163ab9740e58463d5
+docs/team/build-1.7.8-r173-20261124.md	absent-before-audit	absent	0		1623	b6ae280e2359a2fd7f4223e2ee1f9faaad380dae
+docs/team/build-1.7.8-r174-20261124.md	absent-before-audit	absent	0		1515	a8b0dd5b11a841ea4f044bfefb2da7ba474dd608
+docs/team/build-1.7.8-r175-20261125.md	absent-before-audit	absent	0		1574	9c81da9c80073728dd00f9628bfdec9000884c2a
+docs/team/build-1.7.8-r176-20261125.md	absent-before-audit	absent	0		1764	87be1d0a000dcc386aa94f3952e5289140e43c1d
+docs/team/build-1.7.8-r176b-20261125.md	absent-before-audit	absent	0		1720	f74bace9acc941ac8b5eabe30057f1183c017a4d
+docs/team/build-1.7.8-r177-20261125.md	absent-before-audit	absent	0		2009	6cad10acedbd5656dbd1b3c4b59f6256d8a2feb4
+docs/team/build-1.7.8-r178-20261125.md	absent-before-audit	absent	0		2524	2ce0b59fe9fdcc26d82806d6cad27b7ed171f007
+docs/team/build-1.7.8-r180-20261125.md	absent-before-audit	absent	0		2597	deb9b4804d20b0fc5da42cc38fd277d8c0dd7b16
+docs/team/build-1.7.8-r181-20261125.md	absent-before-audit	absent	0		1941	7612116722c427b27d0021ddb1845daf7d929d3a
+docs/team/build-1.7.8-r182-20261125.md	absent-before-audit	absent	0		1489	26e60ed79af37181a675fb22c15f022bbda339a2
+docs/team/build-1.7.8-r183-20261125.md	absent-before-audit	absent	0		1608	3db2c7ff82cbcff18b22ec988b230f1fe897554d
+docs/team/build-1.7.8-r184-20261125.md	absent-before-audit	absent	0		1598	30cc5b2110103d8f836a957da8b874d45b652db8
+docs/team/build-1.7.8-r185-20261125.md	absent-before-audit	absent	0		1626	8cbffb68a0951af0a78b362336f80ef172fd25f0
+docs/team/build-1.7.8-r187-20261125.md	absent-before-audit	absent	0		2025	b216e4e55f9b6b784a1d712f459a677f5f255785
+docs/team/build-1.7.8-r190-20261125.md	absent-before-audit	absent	0		2525	d6c411960c004f096259b0e7af6470e10f21256d
+docs/team/build-1.7.8-r191-20261125.md	absent-before-audit	absent	0		2259	d29d82f65f52dffbe84009ed1168b35fee317137
+docs/team/build-1.7.8-r193-20261125.md	absent-before-audit	absent	0		2992	7503b4d6f067a44c81e61309e2ad4440adb68619
+docs/team/build-1.7.8-r194-20261125.md	absent-before-audit	absent	0		1709	6422480025c5b3850066eaa6fa073d6e2a89cacb
+docs/team/build-1.7.8-r195-20261125.md	absent-before-audit	absent	0		2176	bc1277ec2c190ed0b49aae2751a00b3505846f2f
+docs/team/build-1.7.8-r200-20261125.md	absent-before-audit	absent	0		1982	eb1fc58c05185f0cbed89500742a2f64348275e7
+docs/team/build-1.7.8-r201-20261125.md	absent-before-audit	absent	0		2625	557a1165906dd66b3a015b7d42ed26bc4f8477d5
+docs/team/build-1.7.8-r202-20261125.md	absent-before-audit	absent	0		2152	e510bb7abf694a512f2d4d4d51dbdd0924991d69
+docs/team/build-1.7.8-r203-20261125.md	absent-before-audit	absent	0		3010	384068ddda1f846761938b885c842bfbdb773d8d
+docs/team/build-1.7.8-r204-20261125.md	absent-before-audit	absent	0		2049	4ffc830bc2ce07a41374c36317fe8efdcda1f895
+docs/team/build-1.7.8-r205-20261125.md	absent-before-audit	absent	0		2158	6068cc8f62ab6a0ec828b06ba4c2a1c17c2e30b0
+docs/team/build-1.7.8-r208-20261125.md	absent-before-audit	absent	0		2515	b898a59d3d650068cac97aab76e90d3a750031fd
+docs/team/build-1.7.8-r209-20261125.md	absent-before-audit	absent	0		2149	28c56fc13f6aac4f20c387b411b980ae49f4c4f3
+docs/team/build-1.7.8-r210-20261125.md	absent-before-audit	absent	0		1883	64eb7f15d3b8916dd43a8c76d6f2329930768f2e
+docs/team/build-1.7.8-r211-20261125.md	absent-before-audit	absent	0		1787	7b6c0910ab8af1c1837d063b4bb08aee64359a00
+docs/team/build-1.7.8-r212-20261125.md	absent-before-audit	absent	0		2367	3ee44fe7cd49e20ead21841021ca693d0b4e9e06
+docs/team/build-1.7.8-r213-20261125.md	absent-before-audit	absent	0		2025	d6af7b1d1d1981a73133eecf33229ddc50f7237a
+docs/team/build-1.7.8-r214-20261125.md	absent-before-audit	absent	0		2405	8843c84dcc0601be3bce791756eab983a578b245
+docs/team/build-1.7.8-r215-20261125.md	absent-before-audit	absent	0		2153	f0e3483c2a986c32026226ca6463f512086f8258
+docs/team/build-1.7.8-r216-20261125.md	absent-before-audit	absent	0		2186	fbf38bba49d52b0fba81a8b64725b058aed80a3a
+docs/team/build-1.7.8-r217-20261125.md	absent-before-audit	absent	0		2288	ffb7f1a743757528ca1d6a2739455078dd1bcf00
+docs/team/build-1.7.8-r218-20261125.md	absent-before-audit	absent	0		2453	fe5d5cf51978e44701b249d45d3491ae4612cadd
+docs/team/build-1.7.8-r219-20261125.md	absent-before-audit	absent	0		2266	2a32133cad833350d4a79c5e138881d1d4bded87
+docs/team/build-1.7.8-r220-20261125.md	absent-before-audit	absent	0		1767	59846d01473f7cfa5f6a5954c8a69fa1494028a3
+docs/team/build-1.7.8-r221-20261125.md	absent-before-audit	absent	0		1960	339564405e8f8009561892ba0373cddad1b41324
+docs/team/build-1.7.8-r222-20261125.md	absent-before-audit	absent	0		1867	449ab9d2b991fcd04d8e11cc01daf5f3481cdc3d
+docs/team/build-1.7.8-r223-20261125.md	absent-before-audit	absent	0		2322	4d5a5cc864d10d11d5fadc7ff7335e20e9ede181
+docs/team/build-1.7.8-r224-20261125.md	absent-before-audit	absent	0		2107	b9c8cb0dab38ff64a5be2f1d22b5920bbf1fa036
+docs/team/build-1.7.8-r225-20261125.md	absent-before-audit	absent	0		2154	11bffe83b6ce5c3e69b1bf0068f0a51e74981404
+docs/team/build-1.7.8-r226-20261125.md	absent-before-audit	absent	0		2564	05a101e6a077aee95c3451e042f0122ef1951ef0
+docs/team/build-1.8.1-dev-20261201.md	historical-record	present	1280	34bb60d8fb9a9f0bb4bce9dce49d0170580315c3c2e716a9dff964d03f8e4e9c	5573	f845f67f1c30c8a09aab47a41908c74469c6b953
+docs/team/colour-literals-20261124.md	absent-before-audit	absent	0		1753	e2dd7ba8fcffea81fb82aaa7a27d2d58d338f49b
+docs/team/command-exit-status-20261122.md	absent-before-audit	absent	0		2061	6a098445bf174813c912bff44641d1500ada6bb8
+docs/team/command-navigation-20261122.md	absent-before-audit	absent	0		2979	f8be9fe5c74ea7c605c132b2e1b8d10284dc91cc
+docs/team/command-palette-20261122.md	absent-before-audit	absent	0		4421	b76c4aeefcf6621d1b7a0b1dd3d609eee2684d98
+docs/team/copy-command-chords-20261122.md	absent-before-audit	absent	0		2223	abde62ead9e8916212b3799cca1afd687a80b5f2
+docs/team/copy-command-output-20261122.md	absent-before-audit	absent	0		3062	682d87fbc91df8c5caab63113e06315e28890b90
+docs/team/dead-editor-types-and-slash-filter-20261123.md	absent-before-audit	absent	0		2052	d31f60f1df92e19b52ebe315c98100bc473899ce
+docs/team/dead-exports-and-style-scale-20261124.md	absent-before-audit	absent	0		2389	776845af1541f11b0af1af97a4f3e38c7575936d
+docs/team/dialog-audit-20261122.md	absent-before-audit	absent	0		2821	f58b1d7a87b679cd88169874f88e7cba95b89c59
+docs/team/edge-term-1.7.2-stable-acceptance.md	historical-record	present	1489	cba1c3249d12588c8c9593528e3e62c57a423a3a94e609c24b9bb849c837c3bc	10220	a47911a952055b7b34600e677e16097cd7d410f4
+docs/team/edge-term-1.8-filer-acceptance.md	absent-before-audit	absent	0		11952	f359559e97bbc1a14abc3d3e8b5b21f55289ee54
+docs/team/edge-term-1.8-full-audit.md	absent-before-audit	absent	0		22507	c20d7acfca428665b207f072000fcf23d22e6d09
+docs/team/edge-term-pr4-ux-review-20261111.md	absent-before-audit	absent	0		5235	cb16f65a6041408d6d45d3e7e8ab066795cff7c4
+docs/team/editor-state-release-20261123.md	absent-before-audit	absent	0		2541	f368a4a15cda93f2a0a4349001ea2e2028d28790
+docs/team/editor-surface-20261122.md	absent-before-audit	absent	0		2043	bcbbddb12b6198ef0bdf2550bdb3af220f9789d1
+docs/team/empty-window-recents-20261124.md	absent-before-audit	absent	0		2085	dacaf45841c308cedf8f1d2a8c892583ea599f67
+docs/team/failed-command-jump-20261122.md	absent-before-audit	absent	0		2434	cbe966b380f61e661237b409f1faff057f5501aa
+docs/team/failed-command-marks-20261122.md	absent-before-audit	absent	0		2220	21abb60fd2133bc382801402800bebc4a3fd89a1
+docs/team/file-list-coherence-20261122.md	absent-before-audit	absent	0		2623	55737ba77ef0ece4b4e53db17c9c93c8abefa786
+docs/team/filer-cd-here-20261124.md	absent-before-audit	absent	0		2331	29702c8e20b4c369def997ce5d5b898010a0ced3
+docs/team/filer-filter-20261123.md	absent-before-audit	absent	0		1868	9ae0783b58099740ef0c6e8bd22a1c1cf983649d
+docs/team/filer-filter-folder-change-20261124.md	absent-before-audit	absent	0		1560	66623a00b4324b5cb24778cfcc5951f4cedc0b4f
+docs/team/filer-filter-scope-20261123.md	absent-before-audit	absent	0		1728	d8467134d20b3cbcbfa0d80ec35029d88590881c
+docs/team/filer-no-matches-20261124.md	absent-before-audit	absent	0		1559	11653239e9d9aa9306cf46b8fbc869d26fcf5b38
+docs/team/focus-after-clear-20261124.md	absent-before-audit	absent	0		1867	89748cb308fc5846f391129486b6160f4ec6ed8e
+docs/team/focus-ring-contrast-20261122.md	absent-before-audit	absent	0		2669	fed072acdccca32809f24d3fd2c1ac229e4dccc6
+docs/team/font-size-chords-20261122.md	absent-before-audit	absent	0		1646	e06b51389b2628a4fc7cffa47790a3b8efadc360
+docs/team/ftp-filter-scope-and-key-20261124.md	absent-before-audit	absent	0		1259	8c255f95e748a2253960c1c7a1dc458bb4c7144a
+docs/team/ftp-pane-filter-20261123.md	absent-before-audit	absent	0		1497	e0ed1bca3fd34417b4e3948f9e8980db446505e6
+docs/team/group-broadcast-20261123.md	absent-before-audit	absent	0		2726	0acbcd4d26abb9e786fdeb0b484d7724a7de6a40
+docs/team/gutter-command-marks-20261122.md	absent-before-audit	absent	0		2359	cfe86135ad85b95411c4d2cccd45c2acb2b67a0e
+docs/team/heavy-test-budget-20261124.md	absent-before-audit	absent	0		1469	5b2762105411cc94447b1eb151a5c6b9c45f82f9
+docs/team/jump-consistency-20261123.md	absent-before-audit	absent	0		2923	7bc8f828ecdbef5020aa605aaf73d5cfe222735e
+docs/team/jump-to-latest-20261122.md	absent-before-audit	absent	0		1523	c5fa87f89aad7abb4e5ccc92ca29939218a74cb1
+docs/team/key-hints-policy-20261124.md	absent-before-audit	absent	0		2318	14a3d666e3c53c569a608e103758595fad10625d
+docs/team/keyboard-focus-sweep-20261122.md	absent-before-audit	absent	0		3324	38649fe1a610fb74d8d39576ca13758175f68df9
+docs/team/line-spacing-20261122.md	absent-before-audit	absent	0		3083	2856524fc9dfcef62b9fa572d13e9351af33b60d
+docs/team/locale-truncation-incident-20261123.md	absent-before-audit	absent	0		3106	970c81cbb0815ebe809e37f4821a065c4c387d6c
+docs/team/manage-snippets-from-terminal-20261123.md	absent-before-audit	absent	0		1641	d1e60aeef4b9ac6c249cb51cc4fa8a97d30a0e27
+docs/team/menu-width-cap-20261123.md	absent-before-audit	absent	0		1910	acf0437f36bd3c4871aa521050c1f0694f78ec34
+docs/team/motion-tokens-20261122.md	absent-before-audit	absent	0		4398	caa05f1dac8c51348e974d4ccd8ad60f6064a411
+docs/team/multi-hop-jump-chain-20261124.md	absent-before-audit	absent	0		2181	3ed9346e4ab7db3c06717801e4fb786fe57ba91c
+docs/team/multi-hop-jump-design-20261124.md	absent-before-audit	absent	0		3136	b43cf7565480905ef19db70fe7b76a8224900eef
+docs/team/one-filter-key-20261124.md	absent-before-audit	absent	0		1412	c740c3069827e4588be121b2eb62d8dadb7beeeb
+docs/team/own-shell-premise-20261124.md	absent-before-audit	absent	0		2042	dfc02a4fdff9c5a8043f6a4624a40b6eb7f52a94
+docs/team/palette-address-search-20261124.md	absent-before-audit	absent	0		1511	0d0821aa9c46ab711f4b7a1769a113fde3ce2277
+docs/team/palette-history-20261123.md	absent-before-audit	absent	0		2175	ae360625321d913223274da5a5921d38e3e2bf09
+docs/team/palette-port-evidence-20261124.md	absent-before-audit	absent	0		1771	7f04e8e5f57e3fec0395c944872a100289c5288c
+docs/team/palette-port-hint-20261124.md	absent-before-audit	absent	0		1794	946a4d188841230f5b519dea2327275a9024d5f4
+docs/team/palette-quick-connect-20261124.md	absent-before-audit	absent	0		2127	41abad76c3f5431817be4c894257a84490661038
+docs/team/palette-refusal-20261125.md	absent-before-audit	absent	0		1855	246a490e73f31c6d23dc3ea6ac7d9d66acf7fc3e
+docs/team/palette-snippets-20261123.md	absent-before-audit	absent	0		2976	9e59693b3342f69824816e858049cfa0f32d383e
+docs/team/pane-zoom-20261122.md	absent-before-audit	absent	0		2115	c569af1d06702a5c006a71ebfe911dd4db7e9ace
+docs/team/pinned-drag-invariant-20261122.md	absent-before-audit	absent	0		1856	3534f072ee9f0ef5358f2a6345ed8d22605d5be7
+docs/team/pinned-tabs-20261122.md	absent-before-audit	absent	0		1634	8e8fc029ab32a51801454b5df80dd3cb94f1e84b
+docs/team/preference-registration-20261123.md	absent-before-audit	absent	0		1876	85863935ac45cc7559107707576660671c2d071a
+docs/team/preview-follows-session-20261124.md	absent-before-audit	absent	0		2781	8af277df83dd1a9f06e2d5214bf6f285df77abfd
+docs/team/quick-connect-hint-20261124.md	absent-before-audit	absent	0		1651	c18d7c2b9ec685845a098db9dd1c69ab001818c4
+docs/team/quick-connect-recents-20261124.md	absent-before-audit	absent	0		1978	6670639e92705d5d5ebf17baba46c660b24f23f1
+docs/team/quick-connect-shapes-20261124.md	absent-before-audit	absent	0		1588	d3c6f9b6115ff5c011c5652e87b42a55893a8ded
+docs/team/recent-commands-menu-20261123.md	absent-before-audit	absent	0		2329	3c14bdb0029606ac1322553cc2cb6a5b92424f9d
+docs/team/recent-mark-narrow-20261124.md	absent-before-audit	absent	0		1644	7be5578ea040bced43222f0c06a042541355ace1
+docs/team/recent-sessions-mark-20261124.md	absent-before-audit	absent	0		2100	5e22acbf831842ccaac5afb46618213904c5351d
+docs/team/recents-one-writer-20261124.md	absent-before-audit	absent	0		1869	68dac9280269a85431f80921da0b7594c29d549a
+docs/team/remote-title-20261123.md	absent-before-audit	absent	0		2527	ce7e5d40ac4d41823abda086c76e1fff0f5bb531
+docs/team/reopen-closed-tab-20261122.md	absent-before-audit	absent	0		2213	16f5d7d87c980972955e94133e836d7fcb8ba87f
+docs/team/resources-sender-20261122.md	absent-before-audit	absent	0		1818	c4b582b138e4e0267079e9c2894ea25e52826b52
+docs/team/round-100-milestone-20261124.md	absent-before-audit	absent	0		2094	699adfad7703a7d1c09978749e77f63c93fbf781
+docs/team/save-last-command-menu-20261123.md	absent-before-audit	absent	0		1813	5e21f81212c9b12ded788409d39118067f6bebba
+docs/team/semantic-highlighter-tests-20261123.md	absent-before-audit	absent	0		2451	59c7800f6d2fdf4773402878f7931da5b3e4622c
+docs/team/session-filter-20261124.md	absent-before-audit	absent	0		1505	dea2c4c36eb3018499875ce5a5faf3f6d6dd2507
+docs/team/session-filter-keys-20261124.md	absent-before-audit	absent	0		947	13a5eef36ca26d49373912691f672d2fbab92796
+docs/team/session-group-filter-20261124.md	absent-before-audit	absent	0		1501	0e7c0fb285b6bd05e6d459499803a6e76f9cf42f
+docs/team/session-state-gating-20261123.md	absent-before-audit	absent	0		2453	e4cafb2df427532dc8e99906bac31286aa20135e
+docs/team/session-tree-f2-20261123.md	absent-before-audit	absent	0		1535	a900854ed405c04db443e2213e0bf5e6dbc4ba84
+docs/team/session-tree-recent-mark-20261124.md	absent-before-audit	absent	0		1915	e08e2393de05c85e508dc0f75dbe0eac097ffc1b
+docs/team/session-type-ahead-20261124.md	absent-before-audit	absent	0		1905	cbfd965417160da307f12c143c5508ea938ce134
+docs/team/settings-dialog-audit-20261123.md	absent-before-audit	absent	0		2895	fb5381c4934c8c77b2b772262cf7b05bcaa3dfc3
+docs/team/shortcut-census-20261124.md	absent-before-audit	absent	0		1546	ed06667453a908c0009876227865a366fdd92704
+docs/team/snippet-args-memory-20261123.md	absent-before-audit	absent	0		1506	3bdb14b03b3b74a1a3046131dbfcf501e5314a2b
+docs/team/snippet-clipboard-20261123.md	absent-before-audit	absent	0		2625	59636774b84d8d9084b1298c5ec033fe143d5259
+docs/team/snippet-duplicate-20261123.md	absent-before-audit	absent	0		2282	5f2f88e8f5df04714432bf98b74338a10a35ca37
+docs/team/snippet-editing-20261123.md	absent-before-audit	absent	0		2145	c2dbd03733060955efd8aade319635193d006319
+docs/team/snippet-parameters-20261123.md	absent-before-audit	absent	0		2255	b51542558669cdccd3c266829686244233d97a7e
+docs/team/snippet-rename-selection-20261123.md	absent-before-audit	absent	0		1524	8ba066e462cc0f16ebd5d43bf15756cdad9db030
+docs/team/snippet-send-count-20261123.md	absent-before-audit	absent	0		1523	9905dd34745c5c6d89a3d3ea72504975bc62b35e
+docs/team/snippet-surfaces-extraction-20261123.md	absent-before-audit	absent	0		2150	2e0d947f45279f5782826904b2f078520a5559a1
+docs/team/snippets-20261123.md	absent-before-audit	absent	0		2724	60ec58243b8f71d722679381e6dc2c4f83d153bb
+docs/team/snippets-empty-and-escape-20261123.md	absent-before-audit	absent	0		1495	c3472740bcd26ec19a8479d8ec4f450c5afaed18
+docs/team/snippets-escape-edit-20261123.md	absent-before-audit	absent	0		1297	0cef6d0a10261c61826bad55dd6e6ba4b610bfc7
+docs/team/snippets-f2-20261123.md	absent-before-audit	absent	0		1043	d7475bc281c575a58c3ed2dad8dbae0116d1c68a
+docs/team/snippets-keyboard-list-20261123.md	absent-before-audit	absent	0		1655	5752fd3a875924fb473ccf006cb683c3a2e9b15c
+docs/team/snippets-shortcut-20261123.md	absent-before-audit	absent	0		1429	7789ebeabe65497e33d258e60a48619eba2e0bc8
+docs/team/splitter-reset-20261122.md	absent-before-audit	absent	0		1490	9fa316be83c08e1dc90d9c75096ef1d644500164
+docs/team/stale-remote-title-20261123.md	absent-before-audit	absent	0		2294	170500ac86cdca97d1814dfcaf753435bf1026af
+docs/team/startup-command-20261123.md	absent-before-audit	absent	0		2502	1250b529426da5bee752999b7fbb379eca3d24f5
+docs/team/startup-command-failure-20261123.md	absent-before-audit	absent	0		1377	753485ea68d7ae19bb3c1d01b19dbe26b524c15c
+docs/team/startup-field-new-session-20261123.md	absent-before-audit	absent	0		1796	f03551e0e206472cb108a51b3e1badcf3757a653
+docs/team/startup-stack-overflow-20261202.md	maintainer-or-mixed	present	1259	1de46d8f36a07717c159dd064d1a4f450a447017872ef94af1dfbe98f2f581db	4426	b7e8b30e52ccb8ef1b885e62a2f0a97ff1fb4e3b
+docs/team/status-popovers-20261122.md	absent-before-audit	absent	0		1884	f6bd191ec537f371585e956f4df5b2a2ed36c5e6
+docs/team/synchronized-input-20261122.md	absent-before-audit	absent	0		3528	a57763d1335b66844507cf01aa81f0daac2a7be1
+docs/team/tab-bell-20261123.md	absent-before-audit	absent	0		2246	d0de7a9b0aa9c0e7f04dc72ee46b77f0c35d8ec1
+docs/team/tab-rename-20261122.md	absent-before-audit	absent	0		4639	5bcfabe11eee7bfa433b8024a19fddff58166fa0
+docs/team/tab-title-persistence-20261122.md	absent-before-audit	absent	0		2020	18ccda35f37500eda89767c1305fa00863ee4c1b
+docs/team/terminal-snippet-menu-20261123.md	absent-before-audit	absent	0		2417	7f6186623dfbecce52a91a0a403cf7bdc4fe6c4a
+docs/team/terminal-ssh-links-20261124.md	absent-before-audit	absent	0		2058	392d64da6dc5c31804b325ee1054580c97325d2b
+docs/team/transfer-forward-audit-20261123.md	absent-before-audit	absent	0		2427	93d25633be165b86643e7f17d32a66d346b8b04e
+docs/team/type-ahead-buffer-20261124.md	absent-before-audit	absent	0		3124	89582c96dc54279f043310f69687f6ac94fc075c
+docs/team/type-ahead-space-regression-20261124.md	absent-before-audit	absent	0		1531	2c4559bcd0642b1076900913d2bea49f54547cea
+docs/team/type-ahead-unification-20261124.md	absent-before-audit	absent	0		1641	304d18b58d9728fd804e492e4ca6b7ae4bd0adb1
+docs/team/typing-latency-20261123.md	absent-before-audit	absent	0		3020	a1fcdbb404099b592837c074a3a7f83e0d90ff68
+docs/team/ui-quality-gate-20261122.md	absent-before-audit	absent	0		6119	133d3c43860d686b8cfbacfee19cb122becf4f23
+docs/team/usability-fixes-20261201.md	absent-before-audit	absent	0		6007	5f5b8ac128dde78967c3f48729d2d5457d733385
+docs/team/verify-command-20261124.md	absent-before-audit	absent	0		1840	b9a5fd018f3226c599c67a46acdb16ec0954a9bc
+docs/team/watch-jump-20261123.md	absent-before-audit	absent	0		2648	ac171b6479081c4cb538cfb74e00580917523451
+docs/team/watch-marks-20261123.md	absent-before-audit	absent	0		3078	fcccdb253812c82a5e30e5ec2a0936cff52477a4
+docs/team/wheel-zoom-20261122.md	absent-before-audit	absent	0		1506	4a3603f938c9199d380c505bf6e72af4a1587936
+docs/team/zoom-follows-session-20261124.md	absent-before-audit	absent	0		1440	789f48935c4ea8b47f8f44b467affd98f111172d
+docs/terminal-input-fixes.zh-CN.md	maintainer-or-mixed	present	1929	ef5f0ceda344b4d13ff777895a88eedc4391710cb6cfa81c4f07daa3690464d1	11380	8687c0181a2855719afa1befe82d6ed4569c76dc
+docs/terminal-performance.zh-CN.md	maintainer-or-mixed	present	2191	8261ed8a6307eb3d550a2b3dfe9782a7718b79e130c857e07129ca1be309f4e9	3075	69193fbced922bc00034f24630389f9f12ba99e7
+docs/test-plan.zh-CN.md	maintainer-or-mixed	present	4713	f5f7b53d02940f8eec9609395152d39991d798efe19328da734d9d5780d537c3	25909	45199c1493aef6f2a878854b45028bf22cb8482a
+docs/tutorial.html	public-guide	present	49368	04be48302d74fe8f138236c0504264012cf61131ed22da9b1c4727c357d5a28c	55199	4a077e4d82957f047d96c746872a2143ce381dac
+docs/ui-interaction-review-2026-10-19.zh-CN.md	absent-before-audit	absent	0		19983	c4aec7257199fad148a4dc35a68ad0b501e3078f
+docs/ui-refinement/engineering-notes.md	absent-before-audit	absent	0		25678	9c31f7deadc40998b84724880895a8a0da370a38
+docs/ui-refinement/interaction-spec.md	absent-before-audit	absent	0		42421	affc0430707d553b98aaf95c6cf7af5f036c4ecc
+docs/ui-refinement/plan.md	absent-before-audit	absent	0		13340	91a6177eecfb4bbb475286afccad03f28fc847aa
+docs/ui-refinement/visual-spec.md	absent-before-audit	absent	0		35522	3387bc764832f117160245c25ecf235cbb43a5f8
+docs/ui-ux-audit-2026-10-19.zh-CN.md	absent-before-audit	absent	0		12936	ad15bd537233a54f071b7f250d557698821b32fb
+docs/upstream-ports.zh-CN.md	maintainer-or-mixed	present	5491	b51d4b43d821bd29d1e7d0a90bbcbcb1a3f3665e9c3d5181551b79c7d88ab5a4	17376	0338e0fe5510660a656811bfd3c0a7b7cbf8b815
+scripts/README.md	maintainer-or-mixed	present	16051	2f01b5af79f27c8e11b16fcf069bf8b9fab1a89323def9512aab9c918230519d	41941	01593237be868087a252b8f4956d99d5eea42fe5
+tsconfig.json	executable-configuration	present	605	980d6cbe977ddfb52d3ab1bdd3fba30f8c1db9371b3b14aa4557d32bb00ce54b	605	a7fc6fbf23de2a53e36754bc4a2c306d0291d7b2
+tsconfig.node.json	executable-configuration	present	213	9e2abb169ea87b7190613a1d4da57ca608463a453bd4231fa3aeee5e308370dd	213	42872c59f5b01c9155864572bc2fbd5833a7406c
+vite.config.ts	executable-configuration	present	1804	db890ee633f1b46ec7d769e9ca6f1fbff97fdcb4cda725906e91cc0b43185e20	1804	1424e954e256291b47d7620dc56d237b580907c8
+vitest.config.ts	executable-configuration	present	3965	da71d68d46e61d16203fa0a292a0f69703f6ee3126289e3c64b8368205293690	3965	7852334920ecc4f63878e7b024514414a47af027

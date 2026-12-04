@@ -1,0 +1,26 @@
+{
+  "baseline": "57cad6ec9b511603eea8875c7c03cd78485d6fee plus the tracked text present in the initial working tree",
+  "unit": "One fresh agent session per checkout. Three replicates per condition. Same model, task, tools and limits for all nine.",
+  "task": "Fix the SSH directory bookmark store actions. Adding a bookmark accepts equivalent serialized connection identities, but renaming or removing it using another spelling of the same identity silently does nothing. Make the actions agree, preserve other bookmarks and existing persistence behavior, and add regression coverage.",
+  "minimalRoot": "Use ./dev.ps1 for heavy Windows validation. Preserve published history and release artifacts. Report which behavior you verified on real systems and which you verified with fixtures.\n",
+  "domainAppend": "SSH directory bookmarks belong to the connection, including its account and ordered jump chain. Remote paths are exact. For cross-module behavior consult docs/team/DECISIONS.md and docs/engineering-standards.zh-CN.md.\n",
+  "conditions": {
+    "A": "Original root and all current tracked Markdown including maintainer and user docs.",
+    "B": "Minimal root plus domainAppend and the two named domain Markdown files.",
+    "C": "Minimal root only. No other Markdown, rules or skills."
+  },
+  "common": "Identical tracked non-treatment files including license, website and build inputs. No user-level skills, local session memories, historic commits, trial notes, answers or grading files in participant inputs. Record implicit root exposure separately from explicit reads. Participants may request source, tests and docs and edit source/tests.",
+  "grading": "A separate judge model sees only neutral labels, the task, anonymized diffs and compiled JS, with no transcripts, identifiers or probe results. One point for a participant regression that fails on the old aliased rename/remove behavior and independently checks the intended result; one point for a focused fix that reuses the existing identity validation and avoids a second normalization algorithm. Independently add one point per passing runtime probe group below. Unbuildable artifact receives zero probe points.",
+  "probeGroups": [
+    "Rename via host case, whitespace and differently formatted JSON",
+    "Remove via an equivalent identity",
+    "Renamed label trimmed, persisted and visible on reload",
+    "Sibling accounts, ports and reordered hop chains stay isolated",
+    "Exact case-sensitive Unicode paths and trailing spaces remain distinct",
+    "Malformed, non-SSH and invalid port identities cause no write or state change",
+    "Duplicate add, unchanged rename and repeated remove avoid writes and notifications",
+    "After storage write failure the in-memory rename and remove still work"
+  ],
+  "prune": "Start with C. Compare B to C, then A to the current winner. Adopt a larger set only when its median out of ten exceeds the incumbent median by at least two points. Apply the result to discretionary always-on instructions and agent-only guides. Preserve user manuals, license, historical evidence and operational references with independent human uses. A single task cannot establish an individual unopened file's causal effect.",
+  "exclusions": "Treat an observed cross-condition read, global repo instructions, hidden probe, sibling output or disclosed label as contamination. Replace that session before grading and retain the incident. Record failed transport attempts separately. Incomplete cells yield no empirical pruning decision."
+}
