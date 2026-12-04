@@ -3,6 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // The store reaches platform.ts through the shortcut table, and IS_MAC is a
 // build-time constant vitest does not define.
 vi.mock("./platform", () => ({ HAS_TRAY: true, IS_MAC: true, IS_WINDOWS: false }));
+vi.mock(import("./persistKeys"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  NEW_PANEL_KEY: "edgeterm.examplePanel",
+}));
 
 import { detectLanguage } from "./i18n";
 import { scrollbackMegabytes, TERMINAL_SCROLLBACK, useStore } from "./store";
@@ -150,6 +154,18 @@ describe("filer sort preference", () => {
 });
 
 describe("registered panel preferences", () => {
+  it("carries a newly declared panel key through export, reset and import", () => {
+    const key = "edgeterm.examplePanel";
+    localStorage.setItem(key, "compact");
+    const store = useStore.getState();
+    const saved = store.exportSettings();
+    expect(saved.preferences).toHaveProperty([key], "compact");
+    store.resetSettings();
+    expect(localStorage.getItem(key)).toBeNull();
+    store.applySettings(saved);
+    expect(localStorage.getItem(key)).toBe("compact");
+  });
+
   it("carry out with an export and back in with an import", () => {
     localStorage.setItem("edgeterm.senderRepeat", JSON.stringify({ every: 120, times: 3 }));
     localStorage.setItem("edgeterm.senderSaveLevel", "profile");

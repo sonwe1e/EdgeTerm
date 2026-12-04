@@ -1,19 +1,3 @@
-/**
- * Panel preference keys shared with the settings import/export/reset paths.
- *
- * A preference that is not registered here is invisible to "restore default
- * settings" and to settings export/import — a user who tuned it can never
- * reset or carry it. Registering a key is therefore part of adding a
- * preference, not an afterthought (see docs/engineering-standards.zh-CN.md).
- * The app store still declares and handles its own existing keys.
- *
- * This module must stay dependency-free: the store and the panels both
- * import it, and neither may depend on the other for a string constant.
- */
-
-/** Column order of the Filer and dual-pane file lists; see fileSort.ts. */
-export const SORT_STORAGE_KEY = "edgeterm.filerSort";
-
 /** Dock widths and the Sender's expanded state; see panelSizing.ts. */
 export const PANEL_SIZING_KEY = "edgeterm.panelSizing";
 
@@ -69,29 +53,3 @@ export const RESOURCE_MONITOR_KEY = "edgeterm.resource-monitor";
 export const AGENT_SETTINGS_KEY = "edgeterm.agents";
 /** Seamless cold-history switch; `storePreferences` re-exports this constant. */
 export const TERMINAL_COLD_HISTORY_KEY = "edgeterm.terminalColdHistory";
-
-/**
- * Panel preferences kept outside the app store. Their modules validate and
- * clamp on every load, so reset may simply remove the key and export may
- * carry the raw stored value. The store owns everything else and removes
- * its own keys in `resetSettings`.
- */
-export const PANEL_PREFERENCE_KEYS: readonly string[] = [
-  PANEL_SIZING_KEY,
-  SENDER_REPEAT_KEY,
-  SENDER_SAVE_LEVEL_KEY,
-  FILER_OPEN_WITH_KEY,
-  FILER_BOOKMARKS_KEY,
-  FILER_COLUMNS_KEY,
-  FILER_SIZE_VISIBLE_KEY,
-  DOCK_SPLITS_KEY,
-  TRANSFER_OPTIONS_KEY,
-  RESOURCE_MONITOR_KEY,
-  AGENT_SETTINGS_KEY,
-  TERMINAL_COLD_HISTORY_KEY,
-  SNIPPETS_STORAGE_KEY,
-  STARTUP_COMMANDS_STORAGE_KEY,
-  QUICK_CONNECT_RECENTS_KEY,
-  COMMAND_RECENTS_KEY,
-  RECENT_PROFILES_KEY,
-];

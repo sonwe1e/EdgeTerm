@@ -1,5 +1,6 @@
-import { SORT_STORAGE_KEY } from "./persistKeys";
 import type { FileEntry } from "./types";
+
+export const SORT_STORAGE_KEY = "edgeterm.filerSort";
 
 export type SortKey = "name" | "modified" | "size";
 type SortDirection = "asc" | "desc";

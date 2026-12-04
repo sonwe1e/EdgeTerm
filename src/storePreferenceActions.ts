@@ -1,6 +1,6 @@
 import type { StateCreator } from "zustand";
 import { parseFilerBookmarks, saveFilerBookmarks } from "./filerBookmarks";
-import { DEFAULT_FILE_SORT, parseFileSort, saveFileSort } from "./fileSort";
+import { DEFAULT_FILE_SORT, parseFileSort, saveFileSort, SORT_STORAGE_KEY } from "./fileSort";
 import { commandHistory } from "./history";
 import {
   DEFAULT_LINE_HEIGHT,
@@ -16,7 +16,7 @@ import {
   movePanel as placePanel,
   samePanelDocks,
 } from "./panelDock";
-import { FILER_BOOKMARKS_KEY, PANEL_PREFERENCE_KEYS, SORT_STORAGE_KEY } from "./persistKeys";
+import * as panelKeys from "./persistKeys";
 import { loadRecentTargets } from "./quickConnectRecents";
 import { loadRecentProfiles } from "./recentProfiles";
 import { loadSnippets } from "./snippets";
@@ -83,6 +83,8 @@ import { AppSettings, AppStore } from "./storeTypes";
  * change them in Settings, where they are looking at the consequences.
  */
 export const IMPORT_PROTECTED_SETTINGS = ["pasteWarning", "programClipboard"] as const;
+
+const panelPreferenceKeys: readonly string[] = Object.values(panelKeys);
 
 export const createPreferenceActions: StateCreator<
   AppStore,
@@ -361,7 +363,7 @@ export const createPreferenceActions: StateCreator<
       localStorage.removeItem(GUTTER_MODE_KEY);
       localStorage.removeItem(SORT_STORAGE_KEY);
       // Panel drafts re-read these values after the revision below changes.
-      for (const key of PANEL_PREFERENCE_KEYS) localStorage.removeItem(key);
+      for (const key of panelPreferenceKeys) localStorage.removeItem(key);
       localStorage.removeItem(THEME_KEY);
       localStorage.removeItem(PANEL_FONT_SIZE_KEY);
       localStorage.removeItem(BUFFER_FONT_SIZE_KEY);
@@ -411,9 +413,9 @@ export const createPreferenceActions: StateCreator<
       gutterMode: state.gutterMode,
       filerSort: state.filerSort,
       preferences: Object.fromEntries(
-        PANEL_PREFERENCE_KEYS.flatMap((key) => {
+        panelPreferenceKeys.flatMap((key) => {
           const raw = localStorage.getItem(key);
-          if (key === FILER_BOOKMARKS_KEY) {
+          if (key === panelKeys.FILER_BOOKMARKS_KEY) {
             return raw !== null || state.filerBookmarks.length > 0
               ? [[key, state.filerBookmarks]]
               : [];
@@ -480,8 +482,8 @@ export const createPreferenceActions: StateCreator<
       // Only registered keys are written. Bookmarks are also state shared by
       // open panels, so validate and publish them as part of the import.
       for (const [key, value] of Object.entries(preferences as Record<string, unknown>)) {
-        if (!PANEL_PREFERENCE_KEYS.includes(key) || value === undefined) continue;
-        if (key === FILER_BOOKMARKS_KEY) {
+        if (!panelPreferenceKeys.includes(key) || value === undefined) continue;
+        if (key === panelKeys.FILER_BOOKMARKS_KEY) {
           const filerBookmarks = parseFilerBookmarks(value);
           if (filerBookmarks !== null) {
             saveFilerBookmarks(filerBookmarks);
