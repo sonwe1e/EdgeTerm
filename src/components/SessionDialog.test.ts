@@ -84,6 +84,36 @@ const type = (input: HTMLInputElement, value: string) =>
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 
+it("keeps the proxy and host alias, but never saves the previous login when asking for a username", async () => {
+  await mount(
+    profile({ host: "lab.invalid", username: "old", password: "secret", auth: "password" }),
+  );
+  const field = (key: string) => host.querySelector<HTMLInputElement>(`[data-field="${key}"]`)!;
+  act(() => field("askUsername").click());
+  await type(field("proxy"), "socks5://127.0.0.1:1080");
+  await type(field("hostKeyAlias"), "shared-lab");
+  await press(field("host"), "Enter");
+  expect(saveProfile.mock.calls[0][0]).toMatchObject({
+    proxy: "socks5://127.0.0.1:1080",
+    hostKeyAlias: "shared-lab",
+    askUsername: true,
+    username: null,
+    password: null,
+  });
+});
+
+it.each(["ssh", "sftp"] as const)(
+  "shows the default password field for a %s profile with no auth choice",
+  async (kind) => {
+    await mount(profile({ kind, host: "lab.invalid" }));
+    const password = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+    expect(password).toBeTruthy();
+    await type(password, "typed");
+    await press(password, "Enter");
+    expect(saveProfile.mock.calls[0][0].password).toBe("typed");
+  },
+);
+
 describe("SessionDialog keyboard submission", () => {
   it("does not also connect when Enter picks a baud suggestion", async () => {
     // The baud field is a ComboBox: Enter takes its highlighted suggestion and
@@ -144,3 +174,54 @@ describe("SessionDialog keyboard submission", () => {
     expect(saveProfile.mock.calls[0][0]).toMatchObject({ port: null });
   });
 });
+
+it.each([
+  ["ssh", "23"],
+  ["sftp", "21"],
+] as const)("preserves custom ports when switching from %s", async (kind, port) => {
+  await mount(profile({ kind, auth: "password" }));
+  const choices = host.querySelectorAll<HTMLButtonElement>(".kind-picker button");
+  const input = host.querySelector<HTMLInputElement>('[data-field="port"]')!;
+  act(() => choices[1].click());
+  expect(input.value).toBe(port);
+  await type(input, "8022");
+  act(() => choices[0].click());
+  expect(input.value).toBe("8022");
+});
+
+it("excludes indirect jump loops and updates choices after profile replacement", async () => {
+  const target = profile({ id: "target" });
+  const via = profile({ id: "via", jumpProfileIds: ["target"] });
+  const peer = profile({ id: "peer", kind: "sftp", jumpProfileIds: ["other", "via"] });
+  useStore.setState({ profiles: [target, via, peer, profile({ id: "safe" })] });
+  await mount(target);
+  const choices = () =>
+    Array.from(
+      host.querySelectorAll<HTMLOptionElement>(".session-advanced select[aria-label] option"),
+      (o) => o.value,
+    );
+  expect(choices()).toContain("safe");
+  expect(choices()).not.toContain("peer");
+  act(() => useStore.setState({ profiles: [target, peer] }));
+  expect(choices()).toContain("peer");
+});
+
+it.each(["ssh", "sftp", "telnet", "ftp"] as const)(
+  "saves an explicit password clear for %s",
+  async (kind) => {
+    await mount(
+      profile({
+        id: "existing",
+        kind,
+        auth: "password",
+        host: "fixture.invalid",
+        username: "reader",
+      }),
+    );
+    const field = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+    const clear = field.parentElement!.querySelector("button")!;
+    act(() => clear.click());
+    await press(field, "Enter");
+    expect(saveProfile.mock.calls[0][0].password).toBe("");
+  },
+);

@@ -4,6 +4,7 @@
 // wiring: Ctrl/Shift build a group, the transfer rail sends the whole group in
 // one queue job after a single conflict check, the delete dialog removes every
 // selected entry, and a single-entry delete keeps the confirmation it had.
+import { DIRECTORY_PREVIEW_LIMIT } from "../directoryListing";
 import { act, createElement as h } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -193,12 +194,39 @@ it("restores the dual pane's local and remote directories independently", async 
     tabs: [{ ...tab(), directories: { filer: "/remote/saved", local: "/local/saved" } }],
   });
   await mount();
-  expect(api.sftpList).toHaveBeenCalledWith("ftp-session", "/remote/saved");
-  expect(api.localList).toHaveBeenCalledWith("/local/saved");
+  expect(api.sftpList).toHaveBeenCalledWith(
+    "ftp-session",
+    "/remote/saved",
+    DIRECTORY_PREVIEW_LIMIT,
+  );
+  expect(api.localList).toHaveBeenCalledWith("/local/saved", DIRECTORY_PREVIEW_LIMIT);
   expect(useStore.getState().tabs[0].directories).toEqual({
     filer: "/remote/saved",
     local: "/local/saved",
   });
+});
+
+it("lets a large local home be skipped for its parent without reading the whole directory", async () => {
+  vi.mocked(api.localList).mockImplementation(async (path, limit) => ({
+    path,
+    entries: [file(path, path === "/local" ? "incomplete" : "from-parent")],
+    truncated: path === "/local" && limit !== undefined,
+  }));
+  vi.mocked(api.localParent).mockResolvedValue("/");
+  await mount();
+  const notice = host.querySelector<HTMLElement>(".directory-limit-notice")!;
+  expect(notice.textContent).toContain("/local");
+  expect(host.textContent).not.toContain("incomplete");
+  expect(rowAt(0, "app.log")).toBeTruthy();
+  const parent = [...notice.querySelectorAll("button")].find(
+    (button) => button.textContent === translate("en", "filer.parentFolder"),
+  )!;
+  await act(async () => parent.click());
+  expect(rowAt(1, "from-parent")).toBeTruthy();
+  expect(vi.mocked(api.localList).mock.calls).toEqual([
+    ["/local", DIRECTORY_PREVIEW_LIMIT],
+    ["/", DIRECTORY_PREVIEW_LIMIT],
+  ]);
 });
 
 it("falls back each missing dual-pane directory to its own home", async () => {

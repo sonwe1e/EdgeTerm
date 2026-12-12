@@ -1,5 +1,6 @@
+import { readJsonSetting, saveSetting } from "./settingsStorage";
 import type { StateCreator } from "zustand";
-import { connectionIdentity } from "./connectionIdentity";
+import { connectionIdentity, validProxyEndpoint, validHostKeyAlias } from "./connectionIdentity";
 import { FILER_BOOKMARKS_KEY } from "./persistKeys";
 import type { AppStore } from "./storeTypes";
 
@@ -13,8 +14,15 @@ function parseBookmarkConnection(value: unknown): string | null {
   if (typeof value !== "string") return null;
   try {
     const fields: unknown = JSON.parse(value);
-    if (!Array.isArray(fields) || fields.length !== 5) return null;
-    const [kind, host, port, username, jumps] = fields;
+    if (!Array.isArray(fields) || (fields.length !== 5 && fields.length !== 7)) return null;
+    const [kind, host, port, username, jumps, proxy, hostKeyAlias] = fields;
+    if (
+      fields.length === 7 &&
+      ((proxy !== null && (typeof proxy !== "string" || !validProxyEndpoint(proxy))) ||
+        (hostKeyAlias !== null &&
+          (typeof hostKeyAlias !== "string" || !validHostKeyAlias(hostKeyAlias))))
+    )
+      return null;
     if (
       kind !== "ssh" ||
       typeof host !== "string" ||
@@ -28,7 +36,15 @@ function parseBookmarkConnection(value: unknown): string | null {
       !jumps.every((jump) => typeof jump === "string")
     )
       return null;
-    return connectionIdentity({ kind, host, port, username, jumpProfileIds: jumps });
+    return connectionIdentity({
+      kind,
+      host,
+      port,
+      username,
+      jumpProfileIds: jumps,
+      proxy,
+      hostKeyAlias,
+    });
   } catch {
     return null;
   }
@@ -63,21 +79,11 @@ export function parseFilerBookmarks(value: unknown): FilerBookmark[] | null {
 }
 
 export function loadFilerBookmarks(): FilerBookmark[] {
-  try {
-    return (
-      parseFilerBookmarks(JSON.parse(localStorage.getItem(FILER_BOOKMARKS_KEY) ?? "null")) ?? []
-    );
-  } catch {
-    return [];
-  }
+  return parseFilerBookmarks(readJsonSetting(FILER_BOOKMARKS_KEY)) ?? [];
 }
 
 export function saveFilerBookmarks(bookmarks: readonly FilerBookmark[]): void {
-  try {
-    localStorage.setItem(FILER_BOOKMARKS_KEY, JSON.stringify(bookmarks));
-  } catch {
-    // The in-memory list is still usable if storage is unavailable.
-  }
+  saveSetting(FILER_BOOKMARKS_KEY, bookmarks);
 }
 
 export const createFilerBookmarkActions: StateCreator<

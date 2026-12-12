@@ -4,10 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "../../api";
 import { t } from "../../i18n";
 import { useStore } from "../../store";
-import type { FileEntry } from "../../types";
+import type { DirListing, FileEntry } from "../../types";
+import { DIRECTORY_PREVIEW_LIMIT } from "../../directoryListing";
 import { useStableCallback } from "../../useStableCallback";
 import {
   LOCAL_SOURCE,
+  forgetListing,
   lastPaths,
   listingCache,
   listingKey,
@@ -18,6 +20,7 @@ import {
 import { remoteParent } from "./filerPresentation";
 import { NewEntryDraft } from "./filerTypes";
 import { getLocalFilerPath } from "../../workspaceDirectories";
+import { useDirectoryLimit } from "../DirectoryLimitNotice";
 
 /** Why a directory is being listed; only a manual navigation pauses following. */
 type LoadReason = "manual" | "follow" | "resume" | "bookmark";
@@ -49,6 +52,8 @@ export function useFilerDirectory({
   setCreating,
   path,
 }: Options) {
+  const { choice, complete, cancel } = useDirectoryLimit();
+  const loading = useRef(false);
   const source = useRef({ remoteId, offline, remoteConnection });
   if (
     source.current.remoteId !== remoteId ||
@@ -63,11 +68,14 @@ export function useFilerDirectory({
   } | null>(null);
   const filerTarget = useStore((s) => s.filerTarget);
   const activeId = useStore((s) => s.activeId);
+  // Local tabs share the same filesystem, but a request to read thousands of
+  // entries belongs to the tab that asked for it.
+  useEffect(cancel, [activeId, cancel]);
   /** The last `filerTarget.token` this panel navigated to. */
   const consumedTarget = useRef(0);
   const listRequest = useRef(0);
   const navigationRequest = useRef(0);
-  const manualNavigation = useRef(0);
+  const explicitNavigation = useRef(0);
   const refreshRequest = useRef(0);
   const pathRef = useRef(path);
   pathRef.current = path;
@@ -81,20 +89,30 @@ export function useFilerDirectory({
 
   /** Background completion updates rows without changing navigation, selection or errors. */
   const refresh = useStableCallback(async (sessionId: string, target: string) => {
-    if (offline || remoteId !== sessionId || pathRef.current !== target) return;
+    if (
+      offline ||
+      remoteId !== sessionId ||
+      pathRef.current !== target ||
+      loading.current ||
+      choice
+    )
+      return;
     const origin = source.current;
     const request = listRequest.current;
     const refreshId = ++refreshRequest.current;
+    const current = () =>
+      alive.current &&
+      source.current === origin &&
+      pathRef.current === target &&
+      refreshId === refreshRequest.current &&
+      request === listRequest.current;
     try {
-      const listing = await api.sftpList(sessionId, target);
-      if (
-        !alive.current ||
-        source.current !== origin ||
-        pathRef.current !== target ||
-        refreshId !== refreshRequest.current ||
-        request !== listRequest.current
-      )
+      const listing = await api.sftpList(sessionId, target, DIRECTORY_PREVIEW_LIMIT);
+      if (!current()) return;
+      if (listing.truncated) {
+        await load(target, true, false, "resume", listing);
         return;
+      }
       setEntries((previous) =>
         sameListing(previous, listing.entries) ? previous : listing.entries,
       );
@@ -114,6 +132,7 @@ export function useFilerDirectory({
       quiet = false,
       resume = false,
       reason: LoadReason = "manual",
+      preview?: DirListing,
     ): Promise<boolean> => {
       const origin = source.current;
       if (offline || origin.remoteId !== remoteId || origin.remoteConnection !== remoteConnection)
@@ -125,12 +144,15 @@ export function useFilerDirectory({
       if (target !== pathRef.current || reason === "bookmark") {
         ++navigationRequest.current;
         if (reason === "manual" || reason === "bookmark") {
-          ++manualNavigation.current;
+          ++explicitNavigation.current;
           const sessionId = source.current.remoteId ?? useStore.getState().activeId;
           if (sessionId !== null) useStore.getState().pauseFilerFollow(sessionId);
         }
       }
       const request = ++listRequest.current;
+      const requestingTab = useStore.getState().activeId;
+      cancel();
+      loading.current = true;
       const current = () =>
         alive.current &&
         source.current === origin &&
@@ -138,24 +160,42 @@ export function useFilerDirectory({
         (!remoteId || useStore.getState().activeId === remoteId);
       clearSelection();
       setBusy(true);
-      setError(null);
+      if (!preview) setError(null);
       // Only when coming back to a session: a refresh after a rename, delete
       // or upload must not flash the rows as they were before it. `busy`
       // stays set meanwhile, so the cached rows read as loading.
       const cached =
-        resume && remoteId ? listingCache.get(listingKey(remoteId, target)) : undefined;
+        resume && remoteId ? listingCache.get(listingKey(remoteId, target))?.entries : undefined;
       if (cached) {
         setPath(target);
         setDraft(target);
         setEntries(cached);
       }
       try {
-        const listing = remoteId
-          ? await api.sftpList(remoteId, target)
-          : await api.localList(target);
+        const list = (path: string, limit?: number) =>
+          remoteId ? api.sftpList(remoteId, path, limit) : api.localList(path, limit);
+        const listing = await complete(
+          preview ?? (await list(target, DIRECTORY_PREVIEW_LIMIT)),
+          list,
+          () => current() && useStore.getState().activeId === requestingTab,
+          (canonicalPath) => {
+            if (remoteId) forgetListing(remoteId, target, canonicalPath);
+            if (cached || target === pathRef.current || canonicalPath === pathRef.current) {
+              pathRef.current = "";
+              setPath("");
+              setDraft("");
+              setEntries([]);
+              setConfirmedListing(null);
+            }
+          },
+        );
         // The user switched sessions while this was listing; showing it now
         // would put the previous session's files under the new one.
         if (!current()) return false;
+        if (!listing) {
+          setDraft(pathRef.current);
+          return true;
+        }
         setPath(listing.path);
         setDraft(listing.path);
         // Same rows as the cached ones already on screen: keep that array, so
@@ -176,10 +216,15 @@ export function useFilerDirectory({
         }
         return false;
       } finally {
-        if (current()) setBusy(false);
+        if (current()) {
+          loading.current = false;
+          setBusy(false);
+        }
       }
     },
     [
+      complete,
+      cancel,
       remoteId,
       remoteConnection,
       offline,
@@ -202,14 +247,18 @@ export function useFilerDirectory({
     if (!target || target.token === consumedTarget.current) return null;
     consumedTarget.current = target.token;
     const tabId = useStore.getState().activeId;
-    return target.sessionId === tabId ? target.path : null;
+    if (target.sessionId !== tabId) return null;
+    ++explicitNavigation.current;
+    return target.path;
   });
 
   useEffect(() => {
+    cancel();
+    loading.current = false;
+    setPath("");
+    setDraft("");
+    setEntries([]);
     if (offline) {
-      setPath("");
-      setDraft("");
-      setEntries([]);
       clearSelection();
       setCreating(null);
       setError(null);
@@ -221,16 +270,17 @@ export function useFilerDirectory({
     }
     let cancelled = false;
     const origin = source.current;
-    const navigation = manualNavigation.current;
-    // A bookmark can be opened while resolving the initial directory.
+    const target = claimTarget();
+    const token = consumedTarget.current;
+    const navigation = explicitNavigation.current;
+    // An explicit destination supersedes a pending lookup of the initial directory.
     const current = () =>
-      !cancelled && source.current === origin && manualNavigation.current === navigation;
+      !cancelled && source.current === origin && explicitNavigation.current === navigation;
     (async () => {
       try {
         // Revealing with the panel hidden shows it: start at the requested
         // directory rather than loading home first and racing it. A reveal is
         // not the user browsing, so it does not pause a follow.
-        const target = claimTarget();
         if (target !== null) {
           await load(target, false, false, "follow");
           return;
@@ -263,10 +313,15 @@ export function useFilerDirectory({
     })();
     return () => {
       cancelled = true;
+      // A restarted effect on the same source must still honour its initial reveal.
+      if (target !== null && source.current === origin && consumedTarget.current === token)
+        consumedTarget.current = 0;
     };
   }, [
+    cancel,
     remoteId,
     offline,
+    remoteConnection,
     load,
     clearSelection,
     setCreating,
@@ -307,17 +362,21 @@ export function useFilerDirectory({
     };
   }, [activeId, remoteId, offline, load]);
 
-  const goUp = async () => {
-    if (!path) return;
+  const openParent = async (child: string) => {
+    if (!child) return;
+    const origin = source.current;
+    const request = listRequest.current;
     try {
       // The one navigation whose target the front end cannot compute itself:
       // a Windows drive root's parent is the virtual drive list, and only the
       // backend knows where a mount point's parent is. A rejection used to be
       // dropped by the caller's `void`, so the button did nothing at all.
-      const parent = remoteId ? remoteParent(path) : await api.localParent(path);
-      await load(parent);
+      const parent = remoteId ? remoteParent(child) : await api.localParent(child);
+      if (alive.current && source.current === origin && listRequest.current === request)
+        await load(parent);
     } catch (e) {
-      setError(errorText(e));
+      if (alive.current && source.current === origin && listRequest.current === request)
+        setError(errorText(e));
     }
   };
 
@@ -346,5 +405,14 @@ export function useFilerDirectory({
 
   const confirmedPath =
     confirmedListing?.source === source.current && confirmedListing.path === path ? path : null;
-  return { load, goUp, goHome, refresh, captureNavigationContext, confirmedPath };
+  return {
+    load,
+    goUp: () => openParent(path),
+    openParent,
+    choice,
+    goHome,
+    refresh,
+    captureNavigationContext,
+    confirmedPath,
+  };
 }

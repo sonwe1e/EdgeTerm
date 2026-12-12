@@ -29,6 +29,7 @@ import {
   shortcutOverrides,
 } from "./shortcuts";
 import {
+  AGENT_CONTROLS_KEY,
   BUFFER_FONT_FAMILY_KEY,
   BUFFER_FONT_SIZE,
   BUFFER_FONT_SIZE_KEY,
@@ -50,6 +51,7 @@ import {
   PROGRAM_CLIPBOARD_KEY,
   RIGHT_CLICK_KEY,
   SHORTCUTS_KEY,
+  DEFAULT_SHELL_KEY,
   SSH_AUTO_REUSE_KEY,
   SUGGESTIONS_KEY,
   TERMINAL_SCROLLBACK,
@@ -110,6 +112,7 @@ export const createPreferenceActions: StateCreator<
     | "setCursorStyle"
     | "setCursorBlink"
     | "setGpuRenderer"
+    | "setDefaultShell"
     | "setSshAutoReuse"
     | "setPasteWarning"
     | "setCopyOnSelect"
@@ -117,6 +120,7 @@ export const createPreferenceActions: StateCreator<
     | "setProgramClipboard"
     | "setClipboardPrompt"
     | "setSuggestionsEnabled"
+    | "setAgentControlsVisible"
     | "setRightClickAction"
     | "setCloseAction"
     | "setShortcuts"
@@ -150,11 +154,7 @@ export const createPreferenceActions: StateCreator<
 
   setGutterMode(mode) {
     set({ gutterMode: mode });
-    try {
-      localStorage.setItem(GUTTER_MODE_KEY, mode);
-    } catch {
-      // The setting still applies for this run when storage is unavailable.
-    }
+    saveSetting(GUTTER_MODE_KEY, mode);
   },
 
   setFilerSort(sort) {
@@ -164,11 +164,7 @@ export const createPreferenceActions: StateCreator<
 
   setTheme(theme) {
     set({ theme });
-    try {
-      localStorage.setItem(THEME_KEY, theme);
-    } catch {
-      // The setting still applies for this run when storage is unavailable.
-    }
+    saveSetting(THEME_KEY, theme);
   },
 
   setLanguage(language) {
@@ -176,11 +172,7 @@ export const createPreferenceActions: StateCreator<
     set({ language });
     // Imperative status strings translate with the new language from here on.
     setCurrentLanguage(language);
-    try {
-      localStorage.setItem(LANGUAGE_KEY, language);
-    } catch {
-      // The setting still applies for this run when storage is unavailable.
-    }
+    saveSetting(LANGUAGE_KEY, language);
   },
 
   setPanelFontSize(size) {
@@ -253,6 +245,10 @@ export const createPreferenceActions: StateCreator<
     saveSetting(GPU_RENDERER_KEY, enabled ? "on" : "off");
   },
 
+  setDefaultShell(defaultShell) {
+    set({ defaultShell });
+    saveSetting(DEFAULT_SHELL_KEY, defaultShell.trim() || undefined);
+  },
   setSshAutoReuse(enabled) {
     set({ sshAutoReuse: enabled });
     saveSetting(SSH_AUTO_REUSE_KEY, enabled ? "on" : "off");
@@ -281,27 +277,24 @@ export const createPreferenceActions: StateCreator<
     set({ clipboardPrompt: prompt });
   },
 
+  setAgentControlsVisible(visible) {
+    set({ agentControlsVisible: visible });
+    saveSetting(AGENT_CONTROLS_KEY, visible ? "on" : "off");
+  },
+
   setSuggestionsEnabled(enabled) {
     set({ suggestionsEnabled: enabled });
     // The history is only fetched once someone opts in (load() is a no-op on
     // repeat calls).
     if (enabled) commandHistory.load();
-    try {
-      localStorage.setItem(SUGGESTIONS_KEY, enabled ? "on" : "off");
-    } catch {
-      // The setting still applies for this run when storage is unavailable.
-    }
+    saveSetting(SUGGESTIONS_KEY, enabled ? "on" : "off");
   },
 
   setRightClickAction(action) {
     // Nothing to choose on macOS; see loadRightClickAction.
     if (IS_MAC) return;
     set({ rightClickAction: action });
-    try {
-      localStorage.setItem(RIGHT_CLICK_KEY, action);
-    } catch {
-      // The setting still applies for this run when storage is unavailable.
-    }
+    saveSetting(RIGHT_CLICK_KEY, action);
   },
 
   setCloseAction(action) {
@@ -349,8 +342,10 @@ export const createPreferenceActions: StateCreator<
       cursorStyle: "block",
       cursorBlink: true,
       gpuRenderer: true,
+      defaultShell: "",
       sshAutoReuse: true,
       suggestionsEnabled: false,
+      agentControlsVisible: false,
       pasteWarning: true,
       copyOnSelect: defaultCopyOnSelect(),
       programClipboard: "ask",
@@ -374,8 +369,10 @@ export const createPreferenceActions: StateCreator<
       localStorage.removeItem(CURSOR_STYLE_KEY);
       localStorage.removeItem(CURSOR_BLINK_KEY);
       localStorage.removeItem(GPU_RENDERER_KEY);
+      localStorage.removeItem(DEFAULT_SHELL_KEY);
       localStorage.removeItem(SSH_AUTO_REUSE_KEY);
       localStorage.removeItem(SUGGESTIONS_KEY);
+      localStorage.removeItem(AGENT_CONTROLS_KEY);
       localStorage.removeItem(PASTE_WARNING_KEY);
       localStorage.removeItem(COPY_ON_SELECT_KEY);
       localStorage.removeItem(PROGRAM_CLIPBOARD_KEY);
@@ -444,6 +441,7 @@ export const createPreferenceActions: StateCreator<
       gpuRenderer: state.gpuRenderer,
       sshAutoReuse: state.sshAutoReuse,
       suggestionsEnabled: state.suggestionsEnabled,
+      agentControlsVisible: state.agentControlsVisible,
       pasteWarning: state.pasteWarning,
       copyOnSelect: state.copyOnSelect,
       programClipboard: state.programClipboard,
@@ -491,11 +489,7 @@ export const createPreferenceActions: StateCreator<
           }
           continue;
         }
-        try {
-          localStorage.setItem(key, typeof value === "string" ? value : JSON.stringify(value));
-        } catch {
-          // A blocked value is skipped; the rest of the import continues.
-        }
+        saveSetting(key, value);
       }
     }
     // These two are store state as well as stored preferences: an import that
@@ -546,6 +540,9 @@ export const createPreferenceActions: StateCreator<
     if (typeof values.sshAutoReuse === "boolean") state.setSshAutoReuse(values.sshAutoReuse);
     if (typeof values.suggestionsEnabled === "boolean") {
       state.setSuggestionsEnabled(values.suggestionsEnabled);
+    }
+    if (typeof values.agentControlsVisible === "boolean") {
+      state.setAgentControlsVisible(values.agentControlsVisible);
     }
     if (typeof values.pasteWarning === "boolean") {
       state.setPasteWarning(values.pasteWarning);

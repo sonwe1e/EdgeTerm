@@ -641,6 +641,7 @@ export async function connectSession(
         },
         reuseSessionId,
         useStore.getState().sshAutoReuse,
+        profile.kind === "local" ? useStore.getState().defaultShell.trim() || undefined : undefined,
       )
       .catch((error: unknown) => {
         handshake.cancelled = errorInfo(error).code === "cancelled";
@@ -977,10 +978,12 @@ async function openTerminalFileLink(
   }
 }
 
+let filerRevealRequest = 0;
+
 /**
  * Points the Filer at the directory the session's shell is in — ⌘J /
  * Ctrl+Shift+J, the terminal's context menu and the Filer's locate button
- * all land here. One query per request; nothing follows the shell around.
+ * all land here. If an SSH shell's directory is unknown, open its SFTP home.
  */
 export async function revealCwdInFiler(id: string): Promise<void> {
   const store = useStore.getState();
@@ -994,11 +997,43 @@ export async function revealCwdInFiler(id: string): Promise<void> {
     store.setStatus(t("status.filerNotConnected"));
     return;
   }
+  const attempt = connectionAttemptVersion(id);
+  const request = ++filerRevealRequest;
+  const current = () => {
+    const state = useStore.getState();
+    return (
+      state.activeId === id &&
+      request === filerRevealRequest &&
+      connectionAttemptVersion(id) === attempt &&
+      state.tabs.some((item) => item.info.id === id && item.state === "connected")
+    );
+  };
+  const sshReport = () =>
+    tab.info.kind === "ssh" ? getController(id)?.reportedCwd?.path : undefined;
+  let cwd: string | undefined;
+  let home: string | undefined;
+  let failure: unknown;
   try {
-    const path = await shellCwd(tab);
-    useStore.getState().revealInFiler(id, path);
-    useStore.getState().setStatus(t("status.filerPath", { path }));
+    cwd = await shellCwd(tab);
   } catch (error) {
-    useStore.getState().setError(t("status.filerError", { error: errorText(error) }), id);
+    failure = error;
   }
+  if (!current()) return;
+  if (cwd === undefined && tab.info.kind === "ssh" && !sshReport()) {
+    try {
+      home = await api.sftpHome(id);
+    } catch (error) {
+      failure = error;
+    }
+    if (!current()) return;
+  }
+  // A shell can report a more recent directory during either round trip.
+  cwd = sshReport() ?? cwd;
+  const path = cwd ?? home;
+  if (path === undefined) {
+    store.setError(t("status.filerError", { error: errorText(failure) }), id);
+    return;
+  }
+  store.revealInFiler(id, path);
+  store.setStatus(t(cwd === undefined ? "status.filerHomeFallback" : "status.filerPath", { path }));
 }

@@ -389,6 +389,7 @@ export const en = {
   "status.filerOnlyShellSsh": "Filer: only shell and SSH sessions have a working directory",
   "status.filerNotConnected": "Filer: the session is not connected",
   "status.filerPath": "Filer: {path}",
+  "status.filerHomeFallback": "Shell directory unavailable. Opening the remote home folder {path}.",
   "status.filerError": "Filer: {error}",
   "status.followPausedManual": "Follow paused: you browsed away manually",
   "status.followResumed": "Following again: {path}",
@@ -627,6 +628,24 @@ export const en = {
   "session.telnetSubtitle": "Telnet · login typed at the server's prompt · unencrypted",
   "session.host": "Host",
   "session.port": "Port",
+  "settings.defaultShell": "Default local shell",
+  "settings.defaultShellHint":
+    "Used on this device when the session has no shell command. Clear for the system default.",
+  "session.askUsername":
+    "Ask for the username on each connection. Saved passwords will be cleared.",
+  "session.hostKeyAlias": "Host key alias (HostKeyAlias)",
+  "session.aliasError": "Enter one host key alias without spaces or wildcards.",
+  "session.proxy": "Outbound proxy",
+  "session.proxyHint": "HTTP CONNECT or SOCKS5 without authentication. Leave blank for no proxy.",
+  "session.proxyError": "Use http://host:port or socks5://host:port without credentials.",
+  "session.proxyJumpError": "For a jump chain, set the proxy on the first jump host only.",
+  "filer.properties": "Properties",
+  "filer.permissions": "Permissions (octal)",
+  "filer.permissionHint":
+    "Use three or four octal digits, such as 644 or 0755. Changes apply only to this item.",
+  "filer.applyMode": "Apply permissions",
+  "filer.readOnlyMode":
+    "Permissions are read-only here. Editing requires a regular file or folder over SFTP.",
   "session.username": "Username",
   "session.optional": "Optional",
   "session.password": "Password",
@@ -1064,6 +1083,13 @@ export const en = {
   "filer.transferQueueFailed": " · {count} failed",
   "filer.newFile": "New File…",
   "filer.moveExists": "“{name}” already exists in that folder, so nothing was moved.",
+  "filer.moveFolderTitle": "Move folder?",
+  "filer.moveManyTitle": "Move {count} items?",
+  "filer.moveSource": "Source · {location}",
+  "filer.moveDestination": "Destination folder",
+  "filer.move": "Move",
+  "filer.moveBatchUnverified":
+    "This folder is too large to check every name before moving the selection. Move one item at a time.",
   "filer.newFolder": "New Folder…",
   "filer.uploadFiles": "Upload Files…",
   "filer.uploadFolder": "Upload Folder…",
@@ -1099,6 +1125,12 @@ export const en = {
   "filer.moreActions": "More actions",
   "filer.editPath": "Edit path",
   "filer.bookmarks": "Directory bookmarks",
+  "filer.largeDirectory":
+    "{path} contains more than {limit} entries. Loading all of them may take a while.",
+  "filer.incompleteDirectory":
+    "The listing for {path} is still incomplete. Retry or cancel to avoid using partial results.",
+  "filer.loadDirectory": "Load all entries",
+  "filer.loadingDirectory": "Loading all entries in {path}…",
   "filer.bookmarkCurrent": "Bookmark current directory",
   "filer.bookmarkDirectory": "Bookmark this directory",
   "filer.bookmarkAlreadySaved": "Current directory is bookmarked",
@@ -1615,6 +1647,7 @@ export const en = {
   "settings.intro":
     "The preferences below are scattered across the app. Changes made here take effect at once; the ones marked Open lead to the surface that holds them.",
   "settings.groupAppearance": "Appearance",
+  "settings.showAgentControls": "Show Coding Agents controls",
   "settings.groupTerminal": "Terminal Behavior",
   "settings.groupConnection": "Connection",
   "settings.groupTransfer": "Transfer",

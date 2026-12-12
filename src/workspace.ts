@@ -1,3 +1,4 @@
+import { sameConnectionIdentity } from "./connectionIdentity";
 import {
   connectSession,
   ensureController,
@@ -84,7 +85,7 @@ export function restoreWorkspace(snapshot: WorkspaceSnapshot): Tab[] {
       ordinal: saved.ordinal,
       title: saved.title,
       paneId: paneMap.get(saved.paneId)!,
-      directories: saved.directories,
+      directories: sameConnectionIdentity(saved.profile, profile) ? saved.directories : {},
       // A pin survives the window, or the strip's promise about closing and
       // reordering would hold only until the next launch.
       pinned: saved.pinned,
@@ -156,39 +157,27 @@ export function startWorkspace(eventsReady: Promise<unknown>): () => void {
       state.setStatus(translate(state.language, "status.workspaceNotSaved"));
       return;
     }
-    let snapshot: WorkspaceSnapshot | null = null;
-    let unreadable = false;
-    let stored = "";
+    const canRestore = useStore.getState().tabs === initialTabs && initialTabs.length === 0;
+    let snapshot: WorkspaceSnapshot | null;
     try {
-      stored = localStorage.getItem(WORKSPACE_STORAGE_KEY) ?? "";
       const saved = readSavedWorkspace(localStorage);
       snapshot = saved.snapshot;
-      unreadable = saved.unreadable;
-    } catch {}
-    if (unreadable && !stopped) {
-      // The save below replaces whatever is stored. Keep the bytes that could
-      // not be read first: a truncated snapshot, or one written by a newer
-      // version, is still worth more to the user than an empty window.
-      try {
-        if (stored) localStorage.setItem(WORKSPACE_UNREADABLE_KEY, stored);
-      } catch {}
-      // The sessions the user left open are gone; an empty window with no
-      // explanation reads as data loss on top of the loss itself.
+      if (saved.unreadable) {
+        localStorage.setItem(WORKSPACE_UNREADABLE_KEY, saved.raw!);
+        const state = useStore.getState();
+        state.setStatus(translate(state.language, "status.workspaceUnreadable"));
+      } else if (snapshot && !canRestore) {
+        localStorage.setItem(WORKSPACE_SUPERSEDED_KEY, saved.raw!);
+      }
+    } catch (error) {
+      // Keep the original if we could not read it or make a recovery copy.
       const state = useStore.getState();
-      state.setStatus(translate(state.language, "status.workspaceUnreadable"));
+      state.setStatus(
+        translate(state.language, "status.workspaceWriteFailed", { error: errorText(error) }),
+      );
+      return;
     }
-    // If the user already opened a session while profiles loaded, their window
-    // wins — but the first save below then replaces the snapshot that was not
-    // restored. Keep a copy, the same way an unreadable one is kept.
-    if (snapshot && useStore.getState().tabs !== initialTabs) {
-      try {
-        if (stored) localStorage.setItem(WORKSPACE_SUPERSEDED_KEY, stored);
-      } catch {}
-    }
-    const restored =
-      snapshot && useStore.getState().tabs === initialTabs && initialTabs.length === 0
-        ? restoreWorkspace(snapshot)
-        : [];
+    const restored = snapshot && canRestore ? restoreWorkspace(snapshot) : [];
     ready = true;
     saveCurrent = save;
     unsubscribe = useStore.subscribe((state, previous) => {

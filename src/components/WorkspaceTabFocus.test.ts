@@ -256,6 +256,30 @@ describe("workspace tab focus", () => {
     }
   });
 
+  it("leaves focus on a status control opened before the selected terminal attaches", async () => {
+    const normalEnsure = vi.mocked(ensureController).getMockImplementation()!;
+    let attach!: (controller: TerminalController) => void;
+    const slow = new Promise<TerminalController>((resolve) => {
+      attach = resolve;
+    });
+    vi.mocked(ensureController).mockImplementation((id) =>
+      id === ids[1] ? slow : normalEnsure(id),
+    );
+    try {
+      await mount();
+      act(() => pointer(1));
+      const tunnels = document.createElement("button");
+      tunnels.textContent = "Tunnels";
+      host.append(tunnels);
+      tunnels.focus();
+      await act(async () => attach(terminals[1].controller));
+      await nextFrame();
+      expect(document.activeElement).toBe(tunnels);
+    } finally {
+      vi.mocked(ensureController).mockImplementation(normalEnsure);
+    }
+  });
+
   it("focuses the terminal after F6 enters the region before its controller arrives", async () => {
     const normalEnsure = vi.mocked(ensureController).getMockImplementation()!;
     let attach!: (controller: TerminalController) => void;

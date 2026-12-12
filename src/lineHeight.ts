@@ -1,3 +1,4 @@
+import { readSetting, saveSetting } from "./settingsStorage";
 /**
  * Terminal line spacing. xterm's `lineHeight` multiplies the font's own line
  * box, so 1 means the font's natural spacing and higher values spread rows
@@ -23,21 +24,11 @@ export function normalizeLineHeight(value: number): number {
 
 /** The saved spacing, or the default when storage is empty or unreadable. */
 export function loadLineHeight(): number {
-  try {
-    const raw = localStorage.getItem(LINE_HEIGHT_KEY);
-    if (raw === null) return DEFAULT_LINE_HEIGHT;
-    return normalizeLineHeight(Number(raw));
-  } catch {
-    return DEFAULT_LINE_HEIGHT;
-  }
+  return normalizeLineHeight(Number(readSetting(LINE_HEIGHT_KEY) ?? DEFAULT_LINE_HEIGHT));
 }
 
 export function saveLineHeight(value: number): void {
-  try {
-    localStorage.setItem(LINE_HEIGHT_KEY, String(normalizeLineHeight(value)));
-  } catch {
-    // The setting still applies for this run when storage is unavailable.
-  }
+  saveSetting(LINE_HEIGHT_KEY, String(normalizeLineHeight(value)));
 }
 
 /** The percentage a label shows for a spacing value. */

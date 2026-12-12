@@ -13,6 +13,26 @@ const ssh = (overrides: Partial<SessionProfile> = {}): SessionProfile => ({
 });
 
 describe("validateProfile", () => {
+  it("refuses proxy credentials, invalid addresses and ambiguous jump chains", () => {
+    for (const proxy of [
+      "http://a:b@proxy:80",
+      "socks5://proxy:0",
+      "http://proxy:65536",
+      "socks5://proxy:80/x",
+      "socks5://[:::]:80",
+      "http://[abcd]:3128",
+      "http://" + "x".repeat(256) + ":80",
+    ]) {
+      expect(invalidField(ssh({ proxy }))).toBe("proxy");
+    }
+    expect(invalidField(ssh({ proxy: "socks5://[::1]:1080" }))).toBeNull();
+    expect(invalidField(ssh({ proxy: "http://gateway:3128", jumpProfileIds: ["jump"] }))).toBe(
+      "proxy",
+    );
+    expect(invalidField(ssh({ hostKeyAlias: "host,other" }))).toBe("hostKeyAlias");
+    expect(invalidField(ssh({ hostKeyAlias: "host\u0000other" }))).toBe("hostKeyAlias");
+  });
+
   it("accepts a complete remote profile", () => {
     expect(validateProfile(ssh())).toBeNull();
   });

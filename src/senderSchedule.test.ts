@@ -108,23 +108,28 @@ describe("Sender repeat schedule", () => {
     expect(getSchedule()).toBeNull();
   });
 
-  it("does not repeat a script after its first line was accepted and its second failed", async () => {
-    useStore.setState({
-      tabs: [{ info: { id: "s1", kind: "ssh" }, state: "connected" } as never],
-    });
-    vi.mocked(api.writeSession)
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error("second line failed"));
-
-    expect(startSchedule(everySecond({ text: "date\nwhoami" }))).toBeNull();
-    await vi.advanceTimersByTimeAsync(100);
-    expect(getSchedule()).toBeNull();
-    expect(useStore.getState().status).toContain("second line failed");
-
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(api.writeSession).toHaveBeenCalledTimes(2);
-    expect(api.writeSession).toHaveBeenNthCalledWith(1, "s1", "date\n");
-    expect(api.writeSession).toHaveBeenNthCalledWith(2, "s1", "whoami\n");
+  // Regression 3c26d56 9ba681d
+  it("counts a tick exactly once iff any line succeeded, for each failure position", async () => {
+    useStore.setState({ tabs: [{ info: { id: "s1", kind: "ssh" }, state: "connected" } as never] });
+    const lines = ["date", "whoami", "pwd", "echo"];
+    for (let failed = 0; failed < lines.length; failed++) {
+      const write = vi.mocked(api.writeSession).mockClear();
+      for (let i = 0; i < failed; i++) write.mockResolvedValueOnce(undefined);
+      write.mockRejectedValueOnce(new Error("line failed"));
+      expect(startSchedule(everySecond({ text: lines.join("\n") }))).toBeNull();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(useStore.getState().status).toContain("line failed");
+      expect(write.mock.calls).toEqual(
+        lines.slice(0, failed + 1).map((line) => ["s1", line + "\n"]),
+      );
+      if (failed === 0) expect(getSchedule()?.sent).toBe(0);
+      else {
+        expect(getSchedule()).toBeNull();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(write).toHaveBeenCalledTimes(failed + 1);
+      }
+      stopSchedule();
+    }
   });
 
   it("does not let a stopped tick replace the current status when its write fails", async () => {

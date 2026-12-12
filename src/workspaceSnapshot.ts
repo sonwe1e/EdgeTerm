@@ -1,3 +1,4 @@
+import { validProxyEndpoint, validHostKeyAlias } from "./connectionIdentity";
 import { leaf, paneIds, type LayoutNode } from "./layout";
 import type { PaneState } from "./storeLayout";
 import type { SessionProfile } from "./types";
@@ -10,28 +11,12 @@ export const WORKSPACE_UNREADABLE_KEY = "edgeterm.workspace.v1.unreadable";
 /** Where a readable snapshot is kept when the restore could not run in time. */
 export const WORKSPACE_SUPERSEDED_KEY = "edgeterm.workspace.v1.superseded";
 
-/**
- * Reads the saved workspace. "Nothing saved" and "saved but unreadable" are
- * different states: the first is a fresh install and needs no explanation, the
- * second means the user's sessions are gone and they deserve to hear why.
- */
-export function readSavedWorkspace(storage: Pick<Storage, "getItem">): {
-  snapshot: WorkspaceSnapshot | null;
-  unreadable: boolean;
-} {
-  let raw: string | null = null;
-  try {
-    raw = storage.getItem(WORKSPACE_STORAGE_KEY);
-  } catch {
-    return { snapshot: null, unreadable: false };
-  }
-  if (raw === null) return { snapshot: null, unreadable: false };
-  try {
-    const snapshot = parseWorkspace(raw);
-    return { snapshot, unreadable: snapshot === null };
-  } catch {
-    return { snapshot: null, unreadable: true };
-  }
+/** Keep the exact bytes we parsed. A storage failure must propagate so
+ * startup cannot mistake a read error for an empty workspace and overwrite it. */
+export function readSavedWorkspace(storage: Pick<Storage, "getItem">) {
+  const raw = storage.getItem(WORKSPACE_STORAGE_KEY);
+  const snapshot = parseWorkspace(raw);
+  return { raw, snapshot, unreadable: raw !== null && snapshot === null };
 }
 const WORKSPACE_LIMIT = 128;
 
@@ -88,7 +73,8 @@ const id = (value: unknown): value is string =>
 function workspaceProfile(value: unknown): SessionProfile | null {
   if (
     !object(value) ||
-    !["local", "ssh", "sftp", "ftp", "telnet", "serial"].includes(String(value.kind))
+    typeof value.kind !== "string" ||
+    !["local", "ssh", "sftp", "ftp", "telnet", "serial"].includes(value.kind)
   )
     return null;
   const result: Record<string, unknown> = { id: "", kind: value.kind, name: "session" };
@@ -107,7 +93,6 @@ function workspaceProfile(value: unknown): SessionProfile | null {
     "username",
     "auth",
     "privateKeyPath",
-    "jumpProfileIds",
     "portName",
     "parity",
     "flowControl",
@@ -117,6 +102,25 @@ function workspaceProfile(value: unknown): SessionProfile | null {
   for (const key of ["port", "baudRate", "dataBits", "stopBits"]) {
     if (typeof value[key] === "number" && Number.isSafeInteger(value[key]) && value[key] > 0)
       result[key] = value[key];
+  }
+  // Never silently reconnect directly when an ad-hoc route cannot be restored.
+  if (value.proxy != null) {
+    if (typeof value.proxy !== "string" || !validProxyEndpoint(value.proxy)) return null;
+    result.proxy = value.proxy;
+  }
+  if (value.hostKeyAlias != null) {
+    if (typeof value.hostKeyAlias !== "string" || !validHostKeyAlias(value.hostKeyAlias))
+      return null;
+    result.hostKeyAlias = value.hostKeyAlias;
+  }
+  if (value.jumpProfileIds != null) {
+    if (!Array.isArray(value.jumpProfileIds) || !value.jumpProfileIds.every(id)) return null;
+    result.jumpProfileIds = [...value.jumpProfileIds];
+  }
+  if (value.askUsername != null && typeof value.askUsername !== "boolean") return null;
+  if (value.askUsername) {
+    result.askUsername = true;
+    delete result.username;
   }
   if (typeof value.record === "boolean") result.record = value.record;
   // Saved profiles supply their current forwards and credentials at startup.
@@ -133,87 +137,48 @@ function directories(value: unknown): WorkspaceDirectories {
   };
 }
 
+/** Validate and prune together. Null means an empty branch, undefined
+ * means corrupt input requiring the single-pane fallback. */
 function layout(
   value: unknown,
-  allowed: Set<string>,
+  keep: Set<string>,
   seen = new Set<string>(),
   depth = 0,
-): LayoutNode | null {
-  if (!object(value) || depth > 16) return null;
-  if (
-    value.kind === "leaf" &&
-    id(value.paneId) &&
-    allowed.has(value.paneId) &&
-    !seen.has(value.paneId)
-  ) {
+): LayoutNode | null | undefined {
+  if (!object(value) || depth > 16) return undefined;
+  if (value.kind === "leaf") {
+    if (!id(value.paneId) || seen.has(value.paneId)) return undefined;
     seen.add(value.paneId);
-    return leaf(value.paneId);
+    return keep.has(value.paneId) ? leaf(value.paneId) : null;
   }
+  const { direction, children, sizes } = value;
   if (
     value.kind !== "split" ||
-    !["row", "column"].includes(String(value.direction)) ||
-    !Array.isArray(value.children) ||
-    value.children.length < 2 ||
-    value.children.length > WORKSPACE_LIMIT ||
-    !Array.isArray(value.sizes) ||
-    value.sizes.length !== value.children.length
+    (direction !== "row" && direction !== "column") ||
+    !Array.isArray(children) ||
+    children.length < 2 ||
+    children.length > WORKSPACE_LIMIT ||
+    !Array.isArray(sizes) ||
+    sizes.length !== children.length
   )
-    return null;
-  const children = value.children.map((child) => layout(child, allowed, seen, depth + 1));
-  const sizes = value.sizes;
-  if (
-    children.some((child) => !child) ||
-    sizes.some((size) => typeof size !== "number" || !Number.isFinite(size) || size <= 0)
-  )
-    return null;
-  const total = sizes.reduce((sum: number, size: number) => sum + size, 0);
-  if (!Number.isFinite(total)) return null;
-  return {
-    kind: "split",
-    direction: value.direction as "row" | "column",
-    children: children as LayoutNode[],
-    sizes: sizes.map((size: number) => size / total),
-  };
-}
-
-/**
- * Drops the panes that no longer hold a tab and keeps the rest of the tree.
- * The saved tabs are cut at `WORKSPACE_LIMIT`, so a large workspace comes back
- * with panes that lost all their tabs; collapsing the whole layout into one pane
- * for that throws away every other split, sizes and all.
- */
-function pruneLayout(node: LayoutNode, keep: Set<string>): LayoutNode | null {
-  if (node.kind === "leaf") return keep.has(node.paneId) ? node : null;
-  const survivors = node.children
-    .map((child, index) => ({
-      child,
-      size: node.sizes[index] ?? 0,
-      pruned: pruneLayout(child, keep),
-    }))
-    .filter((entry) => entry.pruned !== null);
-  if (!survivors.length) return null;
-  if (survivors.length === 1) return survivors[0].pruned;
-  const total = survivors.reduce((sum, entry) => sum + entry.size, 0);
-  return {
-    kind: "split",
-    direction: node.direction,
-    children: survivors.map((entry) => entry.pruned as LayoutNode),
-    // Sizes have to keep summing to 1 after the drop.
-    sizes:
-      total > 0
-        ? survivors.map((entry) => entry.size / total)
-        : survivors.map((_, index) => (index === 0 ? 1 : 0)),
-  };
-}
-
-/** Every pane id the stored tree names, before anything is dropped. */
-function storedPaneIds(value: unknown, out = new Set<string>(), depth = 0): Set<string> {
-  if (!object(value) || depth > 16) return out;
-  if (value.kind === "leaf" && id(value.paneId)) out.add(value.paneId);
-  else if (Array.isArray(value.children)) {
-    for (const child of value.children) storedPaneIds(child, out, depth + 1);
+    return undefined;
+  const kept: LayoutNode[] = [];
+  const weights: number[] = [];
+  let total = 0;
+  for (const [index, child] of children.entries()) {
+    const size = sizes[index];
+    if (typeof size !== "number" || !Number.isFinite(size) || size <= 0) return undefined;
+    const node = layout(child, keep, seen, depth + 1);
+    if (node === undefined) return undefined;
+    if (!node) continue;
+    kept.push(node);
+    weights.push(size);
+    total += size;
   }
-  return out;
+  if (kept.length < 2) return kept[0] ?? null;
+  const fractions = weights.map((size) => size / total);
+  if (fractions.some((size) => size === 0)) return undefined;
+  return { kind: "split", direction, children: kept, sizes: fractions };
 }
 
 /** A tab name the user set: printable, bounded, and never blank. */
@@ -224,6 +189,21 @@ function workspaceTitle(value: unknown): string | undefined {
   return trimmed;
 }
 
+/** Fewer than WORKSPACE_LIMIT tabs have been accepted when this runs,
+ * so probing a complete cycle always finds a free slot. */
+function claimSlot(used: Set<number>, value: unknown, first: 0 | 1) {
+  let slot =
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= first &&
+    value < first + WORKSPACE_LIMIT
+      ? value
+      : first;
+  while (used.has(slot)) slot = first + ((slot - first + 1) % WORKSPACE_LIMIT);
+  used.add(slot);
+  return slot;
+}
+
 export function parseWorkspace(raw: string | null): WorkspaceSnapshot | null {
   try {
     if (!raw || raw.length > 2_000_000) return null;
@@ -232,34 +212,20 @@ export function parseWorkspace(raw: string | null): WorkspaceSnapshot | null {
     const tabs: SavedTab[] = [];
     const ids = new Set<string>();
     const numbers = new Set<number>();
+    const ordinals = new Map<string, Set<number>>();
     for (const item of value.tabs.slice(0, WORKSPACE_LIMIT)) {
       if (!object(item) || !id(item.id) || ids.has(item.id)) continue;
       const profile = workspaceProfile(item.profile);
       if (!profile) continue;
       ids.add(item.id);
-      let number =
-        Number.isSafeInteger(item.number) &&
-        Number(item.number) > 0 &&
-        Number(item.number) <= WORKSPACE_LIMIT
-          ? Number(item.number)
-          : 1;
-      while (numbers.has(number)) number++;
-      numbers.add(number);
-      const siblings = tabs.filter(
-        (tab) => (tab.profile.id || tab.profile.name) === (profile.id || profile.name),
-      );
-      let ordinal =
-        Number.isSafeInteger(item.ordinal) &&
-        Number(item.ordinal) >= 0 &&
-        Number(item.ordinal) < WORKSPACE_LIMIT
-          ? Number(item.ordinal)
-          : 0;
-      while (siblings.some((tab) => tab.ordinal === ordinal)) ordinal++;
+      const key = profile.id || profile.name;
+      const siblings = ordinals.get(key) ?? new Set<number>();
+      ordinals.set(key, siblings);
       tabs.push({
         id: item.id,
         profile,
-        number,
-        ordinal,
+        number: claimSlot(numbers, item.number, 1),
+        ordinal: claimSlot(siblings, item.ordinal, 0),
         title: workspaceTitle(item.title),
         pinned: item.pinned === true ? true : undefined,
         paused: item.paused === true ? true : undefined,
@@ -269,18 +235,10 @@ export function parseWorkspace(raw: string | null): WorkspaceSnapshot | null {
     }
     const paneSet = new Set(tabs.map((tab) => tab.paneId));
     if (!paneSet.size) paneSet.add("root");
-    // Parse against the panes the tree itself names: a pane that lost all its
-    // tabs is legal input, and rejecting the whole tree for it is what used to
-    // collapse the layout.
-    let tree = layout(value.layout, storedPaneIds(value.layout));
-    if (tree && paneIds(tree).length !== paneSet.size) {
-      // Either the saved tree names a pane with no tab, or a tab names a pane
-      // the tree does not have. Drop the empty panes and keep the rest; when a
-      // tab is left without a pane, the whole layout still has to collapse.
-      const pruned = pruneLayout(tree, paneSet);
-      tree = pruned && paneIds(pruned).length === paneSet.size ? pruned : null;
-    }
-    if (!tree) {
+    // Each surviving leaf is distinct and belongs to paneSet, so equal
+    // cardinality now proves every tab has a pane.
+    let tree = layout(value.layout, paneSet);
+    if (!tree || paneIds(tree).length !== paneSet.size) {
       const root = tabs[0]?.paneId ?? "root";
       tree = leaf(root);
       for (const tab of tabs) tab.paneId = root;
@@ -320,19 +278,23 @@ export function loadWorkspaceSnapshot(): WorkspaceSnapshot | null {
 export function snapshotWorkspace(state: PaneState, localFilerPath?: string): WorkspaceSnapshot {
   return {
     version: 1,
-    tabs: state.tabs.slice(0, WORKSPACE_LIMIT).map((tab) => ({
-      id: tab.info.id,
-      profile: workspaceProfile(tab.profile)!,
-      number: tab.number,
-      ordinal: tab.ordinal,
-      // Omitted entirely when unset, so workspaces without renamed tabs keep
-      // the payload they had.
-      title: workspaceTitle(tab.title),
-      pinned: tab.pinned === true ? true : undefined,
-      paused: tab.state === "closed" ? true : undefined,
-      paneId: tab.paneId,
-      directories: directories(tab.directories),
-    })),
+    tabs: state.tabs.slice(0, WORKSPACE_LIMIT).map((tab) => {
+      const profile = workspaceProfile(tab.profile);
+      if (!profile) throw new Error("Invalid workspace profile");
+      return {
+        id: tab.info.id,
+        profile,
+        number: tab.number,
+        ordinal: tab.ordinal,
+        // Omitted entirely when unset, so workspaces without renamed tabs keep
+        // the payload they had.
+        title: workspaceTitle(tab.title),
+        pinned: tab.pinned === true ? true : undefined,
+        paused: tab.state === "closed" ? true : undefined,
+        paneId: tab.paneId,
+        directories: directories(tab.directories),
+      };
+    }),
     panes: state.panes,
     layout: state.layout,
     activePaneId: state.activePaneId,

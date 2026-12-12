@@ -60,6 +60,26 @@ afterEach(() => {
 });
 
 describe("Settings dialog (PD-06)", () => {
+  it("keeps the default shell local across imports and clears it on reset", () => {
+    mount({ onClose: vi.fn(), onDisplaySettings: vi.fn() });
+    const input = host.querySelector<HTMLInputElement>(".settings-shell")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        input,
+        "pwsh.exe -NoLogo",
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(useStore.getState().defaultShell).toBe("pwsh.exe -NoLogo");
+    expect(localStorage.getItem("edgeterm.defaultShell")).toBe("pwsh.exe -NoLogo");
+    expect(useStore.getState().exportSettings()).not.toHaveProperty("defaultShell");
+    act(() => useStore.getState().applySettings({ defaultShell: "from-import" }));
+    expect(input.value).toBe("pwsh.exe -NoLogo");
+    act(() => useStore.getState().resetSettings());
+    expect(input.value).toBe("");
+    expect(localStorage.getItem("edgeterm.defaultShell")).toBeNull();
+  });
+
   it("gathers the seven scattered surfaces into six groups", () => {
     mount({ onClose: vi.fn(), onDisplaySettings: vi.fn() });
     expect(groups()).toHaveLength(6);

@@ -4,6 +4,7 @@ import { errorText } from "../errorInfo";
 import { FileBrowser, Props, ToolButton, formatBytes, remoteParent } from "./ftpPresentation";
 import { useFtpActions } from "./useFtpActions";
 import { useFtpDirectory } from "./useFtpDirectory";
+import { DirectoryLimitNotice } from "./DirectoryLimitNotice";
 import { useFtpDrag } from "./useFtpDrag";
 import { useFtpTransfer } from "./useFtpTransfer";
 export { FileBrowser } from "./ftpPresentation";
@@ -20,6 +21,7 @@ import { DeleteEntryDialog } from "./DeleteEntryDialog";
 import { FileDiffDialog } from "./FileDiffDialog";
 import { GroupNameDialog } from "./GroupNameDialog";
 import { Icon } from "./icons";
+import { FilePropertiesDialog } from "./FilePropertiesDialog";
 import { ImagePreviewDialog } from "./ImagePreviewDialog";
 
 interface NamePrompt {
@@ -44,6 +46,7 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
   const sessionId = tab.info.id;
   const [namePrompt, setNamePrompt] = useState<NamePrompt | null>(null);
   const [comparison, setComparison] = useState<{ local: string; remote: string } | null>(null);
+  const [properties, setProperties] = useState<{ entry: FileEntry; side: Side } | null>(null);
   const [imagePreview, setImagePreview] = useState<ImagePreviewTarget | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
@@ -53,6 +56,7 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
       setNamePrompt(null);
       setMenu(null);
       setPendingDelete(null);
+      setProperties(null);
       setImagePreview(null);
     }
   }, [tab.state]);
@@ -64,6 +68,7 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
       setNamePrompt(null);
       setMenu(null);
       setPendingDelete(null);
+      setProperties(null);
       setImagePreview(null);
     }
   }, [active]);
@@ -80,6 +85,8 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
   const protocolLabel = tab.info.kind === "sftp" ? "SFTP" : "FTP";
   const {
     beginDirectoryRefresh,
+    remoteChoice,
+    localChoice,
     remotePath,
     remoteEntries,
     localPath,
@@ -308,6 +315,12 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
         },
       },
       {
+        label: t("filer.properties"),
+        icon: "info",
+        disabled: count !== 1 || transferring,
+        action: () => setProperties({ entry, side }),
+      },
+      {
         label: t("ftp.rename"),
         icon: "edit" as const,
         disabled: count !== 1 || transferring || (side === "local" && atLocalDrivesRoot),
@@ -361,6 +374,16 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
               loading={remoteLoading}
               error={remoteError}
               notice={remoteNotice}
+              directoryNotice={
+                remoteChoice && (
+                  <DirectoryLimitNotice
+                    choice={remoteChoice}
+                    openParent={
+                      remotePath ? undefined : (path) => void loadRemote(remoteParent(path))
+                    }
+                  />
+                )
+              }
               onDraftChange={setRemoteDraft}
               onOpenPath={(path) => void loadRemote(path)}
               onHome={() => void loadRemote(remoteHome)}
@@ -472,6 +495,16 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
               loading={localLoading}
               error={localError}
               notice={localNotice}
+              directoryNotice={
+                localChoice && (
+                  <DirectoryLimitNotice
+                    choice={localChoice}
+                    openParent={
+                      localPath ? undefined : (path) => void loadLocal(() => api.localParent(path))
+                    }
+                  />
+                )
+              }
               onDraftChange={setLocalDraft}
               onOpenPath={(path) => void loadLocal(path)}
               onHome={() => void loadLocal(localHome)}
@@ -629,6 +662,14 @@ export function FtpPane({ tab, active, focused = false }: Props & { focused?: bo
           key={imagePreview.id}
           target={imagePreview}
           onClose={() => setImagePreview(null)}
+        />
+      )}
+      {properties && active && tab.state === "connected" && (
+        <FilePropertiesDialog
+          entry={properties.entry}
+          sessionId={properties.side === "remote" && tab.info.kind === "sftp" ? sessionId : null}
+          onClose={() => setProperties(null)}
+          onChanged={() => void loadRemote(remotePath || remoteHome)}
         />
       )}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}

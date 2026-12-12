@@ -8,7 +8,7 @@ import {
   storeRepeatSettings,
   useSchedule,
 } from "../../senderSchedule";
-import { newStopSignal, sendUnits, type StopSignal } from "../../senderSend";
+import { newStopSignal, senderTargetIds, sendUnits, type StopSignal } from "../../senderSend";
 import { buildUnits, type SendUnit } from "../../senderUnits";
 import type { Tab } from "../../store";
 import { useStore } from "../../store";
@@ -21,24 +21,6 @@ interface Options {
   setStatus: (status: string) => void;
   t: Translate;
   activeTab: Tab | undefined;
-}
-
-/**
- * The sessions a send may reach. Only a connected terminal takes a line: a tab
- * mid-handshake would receive it inside the login prompt, and a closed one
- * answers with the backend's own error, so both fall to the panel's "no
- * session" message instead. File sessions are never targets — the Sender
- * writes to terminals.
- */
-export function senderTargetIds(
-  tabs: readonly Tab[],
-  activeId: string | null,
-  target: Target,
-): string[] {
-  const eligible = (tab: Tab) => !isFileSession(tab.info.kind) && tab.state === "connected";
-  if (target === "all") return tabs.filter(eligible).map((tab) => tab.info.id);
-  if (!activeId) return [];
-  return tabs.some((tab) => tab.info.id === activeId && eligible(tab)) ? [activeId] : [];
 }
 
 export function useSenderSend({ tabs, activeId, setStatus, t, activeTab }: Options) {

@@ -1,3 +1,4 @@
+import { readJsonSetting, saveSetting } from "./settingsStorage";
 import type { PanelDock } from "./panelDock";
 import { type PanelName } from "./store";
 import { DOCK_SPLITS_KEY } from "./persistKeys";
@@ -118,15 +119,8 @@ interface StoredSplits {
 }
 
 function readStored(): StoredSplits {
-  try {
-    const raw = localStorage.getItem(DOCK_SPLITS_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? (parsed as StoredSplits) : {};
-  } catch {
-    // A corrupt or blocked entry falls through to the even split.
-    return {};
-  }
+  const parsed = readJsonSetting(DOCK_SPLITS_KEY);
+  return parsed && typeof parsed === "object" ? (parsed as StoredSplits) : {};
 }
 
 /** The arrangement stored for this dock, filtered to the panels it holds. */
@@ -149,13 +143,9 @@ export function saveDockWeights(
   panels: readonly PanelName[],
   weights: DockWeights,
 ): void {
-  try {
-    const all = readStored();
-    const next: DockWeights = {};
-    for (const panel of panels) next[panel] = weightOf(weights, panel);
-    all[dock] = next;
-    localStorage.setItem(DOCK_SPLITS_KEY, JSON.stringify(all));
-  } catch {
-    // Storage full or blocked: the arrangement still holds for this run.
-  }
+  const all = readStored();
+  const next: DockWeights = {};
+  for (const panel of panels) next[panel] = weightOf(weights, panel);
+  all[dock] = next;
+  saveSetting(DOCK_SPLITS_KEY, all);
 }

@@ -13,6 +13,7 @@ import { Target } from "./senderShared";
 
 interface Props {
   t: Translate;
+  agentControlsVisible: boolean;
   visibleCommands: SavedCommand[];
   emptyMessage: string;
   running: boolean;
@@ -45,6 +46,7 @@ interface Props {
 
 export function SenderQuickbar({
   t,
+  agentControlsVisible,
   visibleCommands,
   emptyMessage,
   running,
@@ -211,10 +213,12 @@ export function SenderQuickbar({
         <Icon name="add" />
         {editing ? t("sender.continueEditing") : t("sender.new")}
       </button>
-      <button type="button" className="sender-quick-button" onClick={showAgentComposer}>
-        <Icon name="edit" />
-        {t("agent.prompt")}
-      </button>
+      {agentControlsVisible && (
+        <button type="button" className="sender-quick-button" onClick={showAgentComposer}>
+          <Icon name="edit" />
+          {t("agent.prompt")}
+        </button>
+      )}
       <button
         type="button"
         className="sender-quick-button is-icon"

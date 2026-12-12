@@ -5,6 +5,8 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import * as api from "../../api";
 import type { Translate } from "../../i18n";
 import { IS_MAC } from "../../platform";
+import { connectionAttemptVersion } from "../../sessionConnectionLifecycle";
+import { useStore } from "../../store";
 import type { FileEntry } from "../../types";
 import { useStableCallback } from "../../useStableCallback";
 import { DRAG_OUT_THRESHOLD, dropPoint } from "./filerPresentation";
@@ -43,7 +45,8 @@ interface Options {
   cancelTransfer: () => void;
   busy: boolean;
   /** Moves these entries into the folder they were dropped on. */
-  moveInto: (entries: FileEntry[], folder: string) => Promise<void>;
+  moveInto: (entries: FileEntry[], folder: string, current: () => boolean) => void;
+  captureNavigationContext: () => () => boolean;
 }
 
 export function useFilerDrag({
@@ -71,6 +74,7 @@ export function useFilerDrag({
   cancelTransfer,
   busy,
   moveInto,
+  captureNavigationContext,
 }: Options) {
   const [dragOver, setDragOver] = useState<DropVerdict | null>(null);
   const [dragOut, setDragOut] = useState<DragOutState | null>(null);
@@ -100,7 +104,7 @@ export function useFilerDrag({
   const folderAt = (x: number, y: number, moving: readonly FileEntry[]): string | null => {
     const hit = document.elementFromPoint?.(x, y);
     const folder = hit?.closest<HTMLElement>("[data-drop-folder]")?.dataset.dropFolder ?? null;
-    if (folder === null) return null;
+    if (folder === null || !panelRef.current?.contains(hit ?? null)) return null;
     return moving.some((entry) => entry.path === folder) ? null : folder;
   };
   /**
@@ -148,10 +152,14 @@ export function useFilerDrag({
    * paths rather than on "a drag is in flight" keeps a drag whose end was
    * never reported from blocking every later upload.
    */
-  const handedOutPaths = useRef<string[]>([]);
+  const handedOutPaths = useRef<ReadonlySet<string> | null>(null);
   /** Whether the button that started a drag out is still held down. */
   const pointerHeld = useRef(false);
   const dragPress = useRef<DragPress | null>(null);
+  const gestureCurrent = useRef<() => boolean>(() => false);
+  const activeId = useStore((state) => state.activeId);
+  const gestureTab = useRef({ activeId });
+  if (gestureTab.current.activeId !== activeId) gestureTab.current = { activeId };
 
   dropFilesRef.current = (paths) => {
     if (remoteId) void uploadPaths(paths);
@@ -197,7 +205,7 @@ export function useFilerDrag({
    * button is down; the callback lands when it is released.
    */
   const handToSystem = async (entry: FileEntry, paths: string[]) => {
-    handedOutPaths.current = paths;
+    handedOutPaths.current = new Set(paths);
     updateDragOut({ path: entry.path, name: entry.name, staging: false });
     try {
       await api.startFileDrag(paths, (outcome) => {
@@ -369,16 +377,32 @@ export function useFilerDrag({
   };
 
   /** Releasing a move carries it out; releasing a plain drag changes nothing. */
-  const onEntryPointerUp = useStableCallback(() => {
+  const onEntryPointerUp = useStableCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const moving = moveDragRef.current;
     const folder = moveOverRef.current;
     if (!moving) return;
     trackMove(null, null);
-    if (folder) void moveInto(moving.entries, folder);
+    if (
+      event.type === "pointerup" &&
+      folder &&
+      gestureCurrent.current() &&
+      folder === folderAt(event.clientX, event.clientY, moving.entries)
+    ) {
+      moveInto(moving.entries, folder, gestureCurrent.current);
+    }
   });
 
   const onEntryPointerDown = (entry: FileEntry, event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const navigationCurrent = captureNavigationContext();
+    const origin = gestureTab.current;
+    const tabId = origin.activeId;
+    const attempt = tabId ? connectionAttemptVersion(tabId) : undefined;
+    gestureCurrent.current = () =>
+      navigationCurrent() &&
+      gestureTab.current === origin &&
+      useStore.getState().activeId === tabId &&
+      (!tabId || connectionAttemptVersion(tabId) === attempt);
     pointerHeld.current = true;
     dragPress.current = {
       pointerId: event.pointerId,
@@ -392,6 +416,7 @@ export function useFilerDrag({
   };
 
   const onEntryPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!gestureCurrent.current()) return;
     // Already carrying rows to a folder: the highlight follows the pointer, and
     // leaving the panel hands the gesture back to the system. Without that
     // hand-off a drag that touched any folder row was captured here for good,
@@ -513,7 +538,7 @@ export function useFilerDrag({
         if (payload.paths.length === 0) return;
         // Our own drag out coming back over the window: dropping it here
         // would upload the copy it was just made from.
-        const ours = payload.paths.every((dropped) => handedOutPaths.current.includes(dropped));
+        const ours = payload.paths.every((dropped) => handedOutPaths.current?.has(dropped));
         if (ours) return;
         if (verdict.accept) dropFilesRef.current(payload.paths);
         // Never swallow a drop in silence; say why it was not taken.

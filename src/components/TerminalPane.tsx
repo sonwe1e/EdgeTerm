@@ -417,17 +417,18 @@ function TerminalHost({ tab, visible, focused }: { tab: Tab; visible: boolean; f
   }, [visible, terminal]);
 
   const autoFocus = useStore((s) => s.tabFocusTarget === "terminal") && focused;
+  const focusAtActivation = useRef<Element | null>(null);
+  useEffect(() => {
+    if (autoFocus) focusAtActivation.current = document.activeElement;
+  }, [autoFocus]);
 
   // Roving keys select the tab but leave focus in the strip. The activation
   // target also applies when the controller arrives after a lazy mount.
   useEffect(() => {
     if (!terminal || !autoFocus) return;
-    // Where focus was when this autofocus was scheduled. If the reader moved it
-    // somewhere else before the frame lands — onto a tab, a menu, a field — that
-    // move was deliberate and outranks this convenience. Without this the
-    // pending frame steals the keyboard from the strip, and F2 (a strip key)
-    // silently stops working whenever a terminal attaches a frame later.
-    const before = document.activeElement;
+    // A menu or toolbar opened since activation owns the keyboard even if the
+    // terminal controller only became available after it opened.
+    const before = focusAtActivation.current;
     const frame = requestAnimationFrame(() => {
       // Autofocus is a convenience, never stronger than a field the user is
       // already typing in — renaming a tab must not lose its keystrokes to

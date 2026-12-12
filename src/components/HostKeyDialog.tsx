@@ -66,6 +66,12 @@ export function HostKeyDialog({ prompt, onAccept, onCancel }: Props) {
           {t("hostKey.presented")}
         </span>
         <dl className="host-key-facts">
+          {change.hostKeyAlias && (
+            <>
+              <dt>HostKeyAlias</dt>
+              <dd>{change.hostKeyAlias}</dd>
+            </>
+          )}
           <dt>{t("hostKey.newKey")}</dt>
           <dd>
             {change.keyType} {change.fingerprint}

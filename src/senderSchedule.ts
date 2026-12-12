@@ -3,10 +3,10 @@ import { errorText } from "./errorInfo";
 import { t } from "./i18n";
 
 import { SENDER_REPEAT_KEY } from "./persistKeys";
-import { newStopSignal, sendScheduledUnits, type StopSignal } from "./senderSend";
+import { newStopSignal, senderTargetIds, sendScheduledUnits, type StopSignal } from "./senderSend";
 import { buildUnits, type SendUnit } from "./senderUnits";
 import { useStore } from "./store";
-import { isFileSession, type LineEnding } from "./types";
+import type { LineEnding } from "./types";
 
 // Repeated sending: one command on a timer, for keeping a session alive
 // past a server's idle timeout or running a check every few minutes. The
@@ -115,18 +115,9 @@ export function useSchedule(): ScheduleState | null {
 /** Sessions a tick goes to right now; closed tabs and file sessions are not typed into. */
 function targetsOf(spec: ScheduleSpec): { ids: string[]; gone: boolean } {
   const tabs = useStore.getState().tabs;
-  if (spec.target === "all") {
-    return {
-      ids: tabs
-        .filter((tab) => !isFileSession(tab.info.kind) && tab.state === "connected")
-        .map((tab) => tab.info.id),
-      gone: false,
-    };
-  }
-  const tab = tabs.find((candidate) => candidate.info.id === spec.sessionId);
   return {
-    ids: tab && tab.state === "connected" ? [tab.info.id] : [],
-    gone: tab === undefined,
+    ids: senderTargetIds(tabs, spec.sessionId, spec.target),
+    gone: spec.target === "current" && !tabs.some((tab) => tab.info.id === spec.sessionId),
   };
 }
 

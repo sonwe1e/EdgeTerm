@@ -7,16 +7,20 @@ import { newStopSignal, sendUnits } from "./senderSend";
 
 afterEach(() => vi.clearAllMocks());
 
-it("reports a failure only after every session has settled, then releases them all", async () => {
+// Regression d64b0e0 37ef279
+it.each([
+  ["failed", "pending"],
+  ["pending", "failed"],
+])("awaits every peer, even when %s is first", async (firstId, secondId) => {
   let finishPending!: () => void;
   const pendingWrite = new Promise<void>((resolve) => {
     finishPending = resolve;
   });
-  vi.mocked(api.writeSession)
-    .mockRejectedValueOnce(new Error("first session disconnected"))
-    .mockReturnValueOnce(pendingWrite);
+  const write = (id: string) =>
+    id === "failed" ? Promise.reject(new Error("peer disconnected")) : pendingWrite;
+  vi.mocked(api.writeSession).mockImplementationOnce(write).mockImplementationOnce(write);
 
-  const first = sendUnits(["failed", "pending"], ["original\n"], "lf", newStopSignal());
+  const first = sendUnits([firstId, secondId, firstId], ["original\n"], "lf", newStopSignal());
   let settled = false;
   void first.then(
     () => {
@@ -31,8 +35,13 @@ it("reports a failure only after every session has settled, then releases them a
   // old reject-on-first-failure path is measurably different.
   await new Promise((resolve) => setTimeout(resolve, 25));
   expect(settled, "still waiting for the sibling").toBe(false);
+  expect(api.writeSession).toHaveBeenCalledTimes(2);
+  expect(await sendUnits(["pending"], ["other"], "lf", newStopSignal())).toEqual({
+    sent: [],
+    skipped: ["pending"],
+  });
   finishPending();
-  await expect(first).rejects.toThrow("first session disconnected");
+  await expect(first).rejects.toThrow("peer disconnected");
 
   // Every session settled, so nothing is left reserved for the next send.
   const retry = await sendUnits(["failed", "pending"], ["retry\n"], "lf", newStopSignal());

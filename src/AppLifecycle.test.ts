@@ -222,6 +222,32 @@ it("still displays a current connection's auth question without cancelling it", 
   expect(document.querySelector(".auth-prompt-dialog")?.textContent).toContain("Verification");
 });
 
+it("asks for a visible SSH username and only sends a nonblank answer", async () => {
+  await act(async () =>
+    native.auth!({
+      ...authQuestion,
+      username: "",
+      name: "",
+      prompts: [{ prompt: "", echo: true }],
+    }),
+  );
+  const input = document.querySelector<HTMLInputElement>(".auth-prompt-field input")!;
+  expect(input.type).toBe("text");
+  expect(input.closest("label")?.textContent).toContain("Username");
+  const submit = async (value: string) => {
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => input.form!.requestSubmit());
+  };
+  await submit("   ");
+  expect(native.answerAuth).not.toHaveBeenCalled();
+  await submit("operator");
+  expect(native.answerAuth).toHaveBeenCalledWith("auth-round", ["operator"]);
+  expect(useStore.getState().authPrompts).toEqual([]);
+});
+
 it("does not apply a retired connection's late native state event", async () => {
   const id = "retired-session";
   act(() =>

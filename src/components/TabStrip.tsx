@@ -196,9 +196,12 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
   const tabs = useMemo(() => allTabs.filter((tab) => tab.paneId === paneId), [allTabs, paneId]);
   const pane = useStore((s) => s.panes.find((item) => item.id === paneId));
   const shownId = pane?.activeTabId ?? null;
-  const agentTab = tabs.find(
-    (tab) => tab.info.id === shownId && (tab.info.kind === "local" || tab.info.kind === "ssh"),
-  );
+  const agentControlsVisible = useStore((s) => s.agentControlsVisible);
+  const agentTab =
+    agentControlsVisible &&
+    tabs.find(
+      (tab) => tab.info.id === shownId && (tab.info.kind === "local" || tab.info.kind === "ssh"),
+    );
   const draggingTabId = useStore((s) => s.draggingTabId);
   const dropTarget = useStore((s) => s.dropTarget);
   const setActive = useStore((s) => s.setActive);
@@ -312,7 +315,7 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
     setOverflow((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
   }, []);
 
-  useLayoutEffect(updateOverflow, [tabs, updateOverflow]);
+  useLayoutEffect(updateOverflow, [tabs, agentControlsVisible, updateOverflow]);
 
   // The scroll buttons step one tab at a time, Xshell-style: the first tab
   // cut off at that edge (by the strip, or by the actions block on the
@@ -581,7 +584,19 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
       if (state.strip.hasPointerCapture(state.pointerId)) {
         state.strip.releasePointerCapture(state.pointerId);
       }
-      if (!state.active) return;
+      if (!state.active) {
+        // A click on the already selected tab has no activation change to trigger autofocus.
+        const focused = document.activeElement;
+        if (
+          commit &&
+          useStore.getState().activeId === state.id &&
+          focused instanceof HTMLElement &&
+          focused.dataset.tabId === state.id
+        ) {
+          getController(state.id)?.focus();
+        }
+        return;
+      }
       setTabDrag(null);
       if (!commit) {
         // Reordering previews live; abandoning the gesture restores its slot.
@@ -940,7 +955,7 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
         <div className="tab-drop-marker" aria-hidden="true" />
       )}
 
-      {(overflow.left || overflow.right || agentTab) && (
+      {showActions && (
         <div
           className="tabstrip-actions"
           // Every control in this block can vanish when the strip fits again,

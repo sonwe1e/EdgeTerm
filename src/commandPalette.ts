@@ -322,12 +322,6 @@ const shortcutChord = (shortcuts: ShortcutBindings, id: ShortcutCommand): string
   return binding ? chordLabel(binding) : "";
 };
 
-/** The message key each shortcut command is labelled and hinted through. */
-const shortcutKeys = (id: ShortcutCommand): { label: MessageKey; hint: MessageKey } => ({
-  label: ("sc." + id + ".label") as MessageKey,
-  hint: ("sc." + id + ".hint") as MessageKey,
-});
-
 /**
  * Everything the palette offers, in catalogue order. Session and tab commands
  * are captured from the caller's snapshot, so the palette lists what is open
@@ -380,7 +374,6 @@ export function buildPaletteCommands(sources: PaletteSources): PaletteCommand[] 
     // surface the reader is already in. Saved commands have their own row
     // above, so the shortcut is not listed a second time.
     if (id === "commandPalette" || id === "snippets") continue;
-    const keys = shortcutKeys(id);
     // The three the keyboard deliberately leaves to the terminal's own key
     // filter: through the palette there is no filter to answer them, so the
     // row goes straight to the terminal the way the Edit menu does. Without
@@ -391,7 +384,7 @@ export function buildPaletteCommands(sources: PaletteSources): PaletteCommand[] 
       group: GROUP_BY_COMMAND[id] ?? "actions",
       label: labels[id],
       hint: hints[id],
-      keywords: [englishLabel(keys.label), idWords(id)],
+      keywords: [englishLabel(`sc.${id}.label`), idWords(id)],
       chord: shortcutChord(shortcuts, id),
       // Moving focus is undone if it runs before the close returns focus.
       runsAfterClose: id === "focusRegion",

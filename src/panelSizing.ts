@@ -1,3 +1,4 @@
+import { readJsonSetting, saveSetting } from "./settingsStorage";
 /**
  * Pixel geometry of the docked panels, kept out of the store because it is
  * pure layout: the splitter drags write it, App reads it, and nothing else
@@ -88,18 +89,8 @@ export function fitSides(
 }
 
 function readStoredSizing(): Partial<PanelSizing> {
-  try {
-    const raw = localStorage.getItem(PANEL_SIZING_KEY);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed && typeof parsed === "object") {
-        return parsed as Partial<PanelSizing>;
-      }
-    }
-  } catch {
-    // A corrupt or blocked entry falls through to the defaults.
-  }
-  return {};
+  const parsed = readJsonSetting(PANEL_SIZING_KEY);
+  return parsed && typeof parsed === "object" ? (parsed as Partial<PanelSizing>) : {};
 }
 
 /** The dock widths the user actually arranged. */
@@ -145,9 +136,5 @@ export function loadPanelSizing(): PanelSizing {
 }
 
 export function savePanelSizing(sizing: PanelSizing): void {
-  try {
-    localStorage.setItem(PANEL_SIZING_KEY, JSON.stringify(sizing));
-  } catch {
-    // The layout still applies for this run when storage is unavailable.
-  }
+  saveSetting(PANEL_SIZING_KEY, sizing);
 }

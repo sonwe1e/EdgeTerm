@@ -28,8 +28,10 @@ import {
   loadProgramClipboard,
   loadRightClickAction,
   loadScrollback,
+  loadDefaultShell,
   loadSshAutoReuse,
   loadSuggestionsEnabled,
+  loadAgentControlsVisible,
   loadTheme,
 } from "./storePreferences";
 import { createProfileActions } from "./storeProfileActions";
@@ -90,8 +92,10 @@ export const useStore = create<AppStore>((set, get, store) => ({
   cursorStyle: loadCursorStyle(),
   cursorBlink: loadCursorBlink(),
   gpuRenderer: loadGpuRenderer(),
+  defaultShell: loadDefaultShell(),
   sshAutoReuse: loadSshAutoReuse(),
   suggestionsEnabled: loadSuggestionsEnabled(),
+  agentControlsVisible: loadAgentControlsVisible(),
   pasteWarning: loadPasteWarning(),
   copyOnSelect: loadCopyOnSelect(),
   pastePrompt: null,

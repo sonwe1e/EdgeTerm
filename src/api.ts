@@ -312,6 +312,7 @@ export const openSession = (
   onOutput: (bytes: Uint8Array, consumed: () => void) => void,
   reuseSessionId?: string,
   autoReuse = true,
+  defaultShell?: string,
 ) => {
   const output = new Channel<ArrayBuffer | number[]>();
   const outputToken = crypto.randomUUID();
@@ -332,6 +333,7 @@ export const openSession = (
     outputToken,
     reuseSessionId: reuseSessionId ?? null,
     autoReuse,
+    defaultShell: defaultShell ?? null,
   }).then(
     (outcome) => {
       if (outcome.status !== "connected") retireOutput(sessionId, outputToken);
@@ -354,8 +356,8 @@ function retireOutput(id: string, token?: string) {
 /** Records the key from a reported change as the host's only known key. */
 export const acceptHostKey = (change: HostKeyChange) =>
   invoke<void>("accept_host_key", {
-    host: change.host,
-    port: change.port,
+    host: change.hostKeyAlias ?? change.host,
+    port: change.hostKeyAlias ? 22 : change.port,
     publicKey: change.publicKey,
   });
 
@@ -443,7 +445,8 @@ export const readLogWindow = (
   encoding: string | null = null,
 ) => commands.projectReadLogWindow(id, path, anchor, before, encoding);
 
-export const sftpList = (id: string, path: string) => invoke<DirListing>("sftp_list", { id, path });
+export const sftpList = (id: string, path: string, limit?: number) =>
+  invoke<DirListing>("sftp_list", { id, path, limit });
 
 export const sftpMkdir = (id: string, path: string) => invoke<void>("sftp_mkdir", { id, path });
 
@@ -457,6 +460,8 @@ export const sftpCreateFile = (id: string, path: string) =>
  */
 export const sftpRemove = (id: string, path: string, isDir: boolean, recursive: boolean) =>
   invoke<void>("sftp_remove", { id, path, isDir, recursive });
+
+export const sftpChmod = commands.sftpChmod;
 
 export const sftpRename = (id: string, from: string, to: string) =>
   invoke<void>("sftp_rename", { id, from, to });
@@ -532,7 +537,8 @@ export const localHostname = () => invoke<string>("local_hostname");
  */
 export const LOCAL_DRIVES_ROOT = "This PC";
 
-export const localList = (path: string) => invoke<DirListing>("local_list", { path });
+export const localList = (path: string, limit?: number) =>
+  invoke<DirListing>("local_list", { path, limit });
 
 export const localParent = (path: string) => invoke<string>("local_parent", { path });
 
@@ -541,6 +547,9 @@ export const localMkdir = (path: string) => invoke<void>("local_mkdir", { path }
 export const localCreateFile = (path: string) => invoke<void>("local_create_file", { path });
 
 export const localRename = (from: string, to: string) => invoke<void>("local_rename", { from, to });
+
+export const localMoveNoReplace = (from: string, to: string) =>
+  invoke<void>("local_move_no_replace", { from, to });
 
 /** Deletes one local entry; `recursive` has the same contract as `sftpRemove`. */
 export const localRemove = (path: string, isDir: boolean, recursive: boolean) =>

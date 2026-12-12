@@ -5,14 +5,15 @@ import { useStore } from "../../store";
 import { isConnectionClosing } from "../../sessionConnectionLifecycle";
 import { errorInfo, errorText } from "../../errorInfo";
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { type MouseEvent, useRef } from "react";
+import { type MouseEvent, useRef, useState } from "react";
 import * as api from "../../api";
 import type { Translate } from "../../i18n";
 import { open as openDialog } from "../../nativeDialog";
 import { IS_MAC, IS_WINDOWS } from "../../platform";
 import type { FileEntry } from "../../types";
 import { imagePreviewMime } from "../../imagePreview";
-import { sameFileName as sameName } from "../../fileNames";
+import { DIRECTORY_PREVIEW_LIMIT } from "../../directoryListing";
+import { namesTaken, sameFileName as sameName } from "../../fileNames";
 import { type MenuItem } from "../ContextMenu";
 import { appDisplayName, joinLocal, joinRemote, rememberOpenWithApp } from "./filerPresentation";
 import type { MenuState, NewEntryDraft, RenameDraft, TransferState } from "./filerTypes";
@@ -60,6 +61,7 @@ interface Options {
   entries: FileEntry[];
   previewImage: (entry: FileEntry) => void;
   /** Opens a bounded read-only viewer; never creates an editable temp copy. */
+  onProperties: (entry: FileEntry) => void;
   onViewLog: (entry: FileEntry) => void;
 }
 
@@ -104,8 +106,15 @@ export function useFilerActions({
   creating,
   entries,
   previewImage,
+  onProperties,
   onViewLog,
 }: Options) {
+  const [pendingMove, setPendingMove] = useState<{
+    entries: readonly FileEntry[];
+    folder: string;
+    current: () => boolean;
+    confirm: () => Promise<void>;
+  } | null>(null);
   const actionContext = useRef({ remoteId, path });
   if (actionContext.current.remoteId !== remoteId || actionContext.current.path !== path) {
     actionContext.current = { remoteId, path };
@@ -386,6 +395,12 @@ export function useFilerActions({
                 openWithMenu(entry),
               ]),
           {
+            label: t("filer.properties"),
+            icon: "info" as const,
+            disabled: busy,
+            action: () => onProperties(entry),
+          },
+          {
             label: t("filer.rename"),
             icon: "edit" as const,
             disabled: busy || atDrivesRoot,
@@ -600,71 +615,53 @@ export function useFilerActions({
   };
 
   /**
-   * Moves `chosen` into `folder`, the target of a drag onto that row. A name
-   * already taken in the target stops the whole move: the one outcome a drag
-   * must not produce is a file silently replaced by whatever landed on it.
+   * Preflight the batch before committing any rename. The individual moves
+   * also refuse replacement if a destination appears after the check.
    */
-  const moveEntries = async (chosen: readonly FileEntry[], folder: string) => {
-    // "This PC" is a virtual listing: its rows are whole drives, and a
-    // rename of one volume into a folder on another is not a move. The
-    // neighbouring gestures already refuse here (see useFilerDrag).
-    if (atDrivesRoot) return;
+  const performMove = async (
+    moving: readonly FileEntry[],
+    folder: string,
+    current: () => boolean,
+  ) => {
+    if (!current() || busyRef.current) return;
+    const ownsBusy = captureNavigationContext();
     const sessionId = remoteId;
     const destination = path;
-    const separator = remoteId ? "/" : "\\";
-    // A path may arrive with either separator: the backend lists local files
-    // with backslashes, but the address bar accepts a typed "C:/dir" and every
-    // listing under it then carries forward slashes. Reading the parent from
-    // the path itself keeps "already in that folder" true either way, instead
-    // of turning a no-op into a name-collision error.
-    const withoutTrailing = (value: string) => value.replace(/[\\/]+$/, "");
-    const parentOf = (entryPath: string) => {
-      const cut = Math.max(entryPath.lastIndexOf("/"), entryPath.lastIndexOf("\\"));
-      return cut > 0 ? entryPath.slice(0, cut) : separator;
-    };
-    const destinationPath = withoutTrailing(folder);
-    const moving = chosen.filter((entry) => {
-      const ownPath = withoutTrailing(entry.path);
-      // Onto itself is the same refusal as already being there: a folder
-      // dragged a few pixels inside its own row resolves to itself, and
-      // renaming it onto its own path is an error on every platform. The
-      // parent crumb already behaves this way (see filerDragMove's case).
-      if (ownPath === destinationPath) return false;
-      if (parentOf(entry.path) === destinationPath) return false;
-      return (
-        !destinationPath.startsWith(`${ownPath}/`) && !destinationPath.startsWith(`${ownPath}\\`)
-      );
-    });
-    if (!moving.length) return;
     busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      const existing = (await (remoteId ? api.sftpList(remoteId, folder) : api.localList(folder)))
-        .entries;
-      // The volume decides whether two names are the same name: a case-insensitive
-      // local volume would accept the rename and replace the file already there,
-      // so "A.txt" next to "a.txt" is a collision, not a free name.
-      const fold = foldForLocal(remoteId);
-      const collision = moving.find((entry) =>
-        existing.some((other) => sameName(other.name, entry.name, fold)),
+      const listing = remoteId
+        ? await api.sftpList(remoteId, folder, DIRECTORY_PREVIEW_LIMIT)
+        : await api.localList(folder, DIRECTORY_PREVIEW_LIMIT);
+      if (!current()) return;
+      const [collision] = namesTaken(
+        moving.map((entry) => entry.name),
+        listing.entries.map((entry) => entry.name),
+        foldForLocal(remoteId),
       );
-      if (collision) {
-        setError(t("filer.moveExists", { name: collision.name }));
+      if (collision !== undefined) {
+        setError(t("filer.moveExists", { name: collision }));
+        return;
+      }
+      // A single exclusive rename also checks unseen entries. For a batch the
+      // entire preflight must pass before any member is moved.
+      if (listing.truncated && moving.length > 1) {
+        setError(t("filer.moveBatchUnverified"));
         return;
       }
       const failed: { entry: FileEntry; error: unknown }[] = [];
       for (const entry of moving) {
+        if (!current()) break;
         try {
           const to = remoteId ? joinRemote(folder, entry.name) : joinLocal(folder, entry.name);
           if (remoteId) await api.sftpRename(remoteId, entry.path, to);
-          else await api.localRename(entry.path, to);
+          else await api.localMoveNoReplace(entry.path, to);
         } catch (error) {
           failed.push({ entry, error });
         }
       }
-      if (remoteIdRef.current === sessionId && pathRef.current === destination)
-        await load(destination);
+      if (current()) await load(destination);
       if (remoteIdRef.current === sessionId && pathRef.current === destination && failed.length) {
         selection.replace(failed.map(({ entry }) => entry.path));
         setError(failed.map(({ entry, error }) => `${entry.name}: ${errorText(error)}`).join("\n"));
@@ -700,9 +697,36 @@ export function useFilerActions({
           errorInfo(error).requestId ?? undefined,
         );
     } finally {
-      busyRef.current = false;
-      setBusy(false);
+      if (ownsBusy()) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
+  };
+
+  const moveEntries = (chosen: readonly FileEntry[], folder: string, current: () => boolean) => {
+    if (!current() || busyRef.current || atDrivesRoot || !chosen.length) return;
+    const comparePath = (value: string) => {
+      const normalized = (!remoteId && IS_WINDOWS ? value.replace(/\\/g, "/") : value).replace(
+        /\/+$/,
+        "",
+      );
+      return foldForLocal(remoteId) ? normalized.toLowerCase() : normalized;
+    };
+    const target = comparePath(folder);
+    if (target === comparePath(path)) return;
+    // Reject the whole selection when its destination is one of its own children.
+    if (
+      chosen.some((entry) => {
+        const source = comparePath(entry.path);
+        return entry.isDir && (target === source || target.startsWith(source + "/"));
+      })
+    )
+      return;
+    const confirm = () => performMove(chosen, folder, current);
+    if (chosen.some((entry) => entry.isDir))
+      setPendingMove({ entries: chosen, folder, current, confirm });
+    else void confirm();
   };
 
   return {
@@ -714,5 +738,7 @@ export function useFilerActions({
     commitRename,
     removeEntries,
     moveEntries,
+    pendingMove,
+    setPendingMove,
   };
 }

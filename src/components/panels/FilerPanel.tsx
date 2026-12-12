@@ -15,6 +15,7 @@ import { errorText } from "../../errorInfo";
 import { connectionIdentity } from "../../connectionIdentity";
 import { FilerBookmarks } from "./FilerBookmarks";
 import {
+  filerOptionId,
   FilerEntryIcon,
   FilerRow,
   formatBytes,
@@ -25,6 +26,7 @@ import {
 import { MenuState, NewEntryDraft, type RenameDraft } from "./filerTypes";
 import { useFilerActions } from "./useFilerActions";
 import { useFilerDirectory } from "./useFilerDirectory";
+import { DirectoryLimitNotice } from "../DirectoryLimitNotice";
 import { useFilerDrag } from "./useFilerDrag";
 import { useFilerTransfer } from "./useFilerTransfer";
 import { useFilerUpload } from "./useFilerUpload";
@@ -37,9 +39,10 @@ import { followMode } from "../../filerFollow";
 import { openGitWorkspace } from "../../gitWorkspace";
 import { cdCommand } from "../../filerShellPath";
 import { opensFilter } from "../../filterKey";
-import { sortFileEntries, toggleFileSort, type SortKey } from "../../fileSort";
+import { toggleFileSort, type SortKey } from "../../fileSort";
 import { sendCommandText } from "../../snippetActions";
-import { typeToSelect, type TypeRun } from "../../fileTypeSelect";
+import { rowPitch, useFileCursor, useVisibleFiles } from "../useFileListKeyboard";
+import { fileIndex } from "../../fileBatch";
 import { IS_MAC } from "../../platform";
 import { chordLabel } from "../../shortcuts";
 import { tabTitle, useActiveTab, useStore } from "../../store";
@@ -51,31 +54,13 @@ import { useStableCallback } from "../../useStableCallback";
 import { useT } from "../../useT";
 import { ContextMenu, type MenuItem } from "../ContextMenu";
 import { DeleteEntryDialog } from "../DeleteEntryDialog";
+import { MoveEntriesDialog } from "../MoveEntriesDialog";
 import { FilerTransferSummary } from "../FilerTransferSummary";
 import { Icon } from "../icons";
+import { FilePropertiesDialog } from "../FilePropertiesDialog";
 import { ImagePreviewDialog } from "../ImagePreviewDialog";
 import { LogViewerDialog, type LogViewerTarget } from "../LogViewerDialog";
 import { VirtualFileRows } from "../VirtualFileRows";
-
-/**
- * Stable id of a rendered option. A path may hold spaces or slashes, which are
- * not allowed in an id, so it is percent-encoded.
- */
-const filerOptionId = (path: string): string => `filer-option-${encodeURIComponent(path)}`;
-
-/**
- * How the keyboard cursor scrolls a row into view. Smooth is the default
- * because walking a long list with the arrow keys reads as travel and an
- * instant jump loses where the cursor came from; the platform's reduced-motion
- * setting turns it off. Deliberately not `scroll-behavior: smooth` on the
- * scroller: that would also glide the scroll-to-top a directory or sort change
- * performs, and the drag's edge auto-scroll, neither of which wants it.
- */
-const revealBehavior = (): ScrollBehavior =>
-  typeof window.matchMedia === "function" &&
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ? "auto"
-    : "smooth";
 
 function FilerPanelBase() {
   const t = useT();
@@ -97,7 +82,9 @@ function FilerPanelBase() {
   // count as a source change and reset where the user was browsing.
   const remoteId = remote ? (tab?.info.id ?? null) : null;
   const remoteConnection =
-    remoteId && tab?.profile.kind === "ssh" ? connectionIdentity(tab.profile) : null;
+    remoteId && tab?.profile.kind === "ssh" && !tab.profile.askUsername
+      ? connectionIdentity(tab.profile)
+      : null;
   const revealKey = useStore((s) => chordLabel(s.shortcuts.revealCwd));
   // Shell and SSH sessions have a working directory to reveal (⌘J); file
   // sessions bring their own pane and serial lines have no shell.
@@ -125,6 +112,9 @@ function FilerPanelBase() {
 
   const [path, setPath] = useState("");
   const atDrivesRoot = !remoteId && path === api.LOCAL_DRIVES_ROOT;
+  const displayedPath = atDrivesRoot
+    ? t("filer.drivesRoot")
+    : path || t(sshFiles ? "filer.remote" : "filer.local");
   const [draft, setDraft] = useState("");
   const [entries, setEntries] = useState<FileEntry[]>([]);
   // The sort lives in the store so the Filer and both dual-pane browsers
@@ -144,13 +134,7 @@ function FilerPanelBase() {
   useEffect(() => {
     setFilter("");
   }, [path, remoteId]);
-  const sortedEntries = useMemo(() => {
-    const sorted = sortFileEntries(entries, sort);
-    const needle = filter.trim().toLowerCase();
-    return needle === ""
-      ? sorted
-      : sorted.filter((entry) => entry.name.toLowerCase().includes(needle));
-  }, [entries, sort, filter]);
+  const sortedEntries = useVisibleFiles(entries, sort, filter);
   // The images the preview can step through: the folder's own listing order,
   // so "next" means the next row on screen rather than a second sort.
   const previewSiblings = useMemo(
@@ -184,6 +168,7 @@ function FilerPanelBase() {
   const collapseSelection = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [properties, setProperties] = useState<FileEntry | null>(null);
   const [imagePreview, setImagePreview] = useState<ImagePreviewTarget | null>(null);
   // The preview belongs to the Filer's source, not to whichever tab becomes
   // active while an SSH read is still in flight.
@@ -244,6 +229,7 @@ function FilerPanelBase() {
   useEffect(() => setPendingDelete(null), [remoteId, path]);
   const [logTarget, setLogTarget] = useState<LogViewerTarget | null>(null);
   const sourceTabId = tab?.info.id ?? "";
+  useLayoutEffect(() => setProperties(null), [sourceTabId, remoteId, remoteConnection, path]);
   useEffect(() => setLogTarget(null), [sourceTabId, offline]);
   const [openWithApps, setOpenWithApps] = useState<string[]>(loadOpenWithApps);
   useEffect(() => setOpenWithApps(loadOpenWithApps()), [preferencesRevision]);
@@ -265,15 +251,18 @@ function FilerPanelBase() {
     inlineEditorWasOpen.current = inlineEditorOpen;
   }, [inlineEditorOpen]);
 
-  /**
-   * The row the keyboard acts on. It rides alongside the selection instead of
-   * replacing it, so Ctrl/Cmd+Arrow can move without changing the choice.
-   */
-  const activePathRef = useRef<string | null>(null);
-  /** Letters typed into the list since the last pause; see `typeToSelect`. */
-  const typeRun = useRef<TypeRun | null>(null);
-  /** Id of the active row, but only while that row is actually mounted. */
-  const [activeDescendant, setActiveDescendant] = useState<string | null>(null);
+  const rowHeight = rowPitch(panelFontSize);
+  const { activePathRef, activeDescendant, setActiveDescendant, mark, typeRun, navigate } =
+    useFileCursor({
+      entries: sortedEntries,
+      rowHeight,
+      listRef,
+      optionId: filerOptionId,
+      onSelect(path, mode) {
+        collapseSelection.current = null;
+        selectEntry(path, { range: mode === "range" });
+      },
+    });
 
   remoteIdRef.current = remoteId;
   offlineReasonRef.current = offlineReason;
@@ -294,20 +283,28 @@ function FilerPanelBase() {
     // stop pointing at it.
     setActiveDescendant(null);
   });
-  const { load, goUp, goHome, refresh, captureNavigationContext, confirmedPath } =
-    useFilerDirectory({
-      offline,
-      remoteId,
-      remoteConnection,
-      clearSelection: resetSelection,
-      setBusy,
-      setError: reportError,
-      setPath,
-      setDraft,
-      setEntries,
-      setCreating,
-      path,
-    });
+  const {
+    load,
+    goUp,
+    openParent,
+    choice,
+    goHome,
+    refresh,
+    captureNavigationContext,
+    confirmedPath,
+  } = useFilerDirectory({
+    offline,
+    remoteId,
+    remoteConnection,
+    clearSelection: resetSelection,
+    setBusy,
+    setError: reportError,
+    setPath,
+    setDraft,
+    setEntries,
+    setCreating,
+    path,
+  });
   const bookmarkablePath = !busy && confirmedPath?.startsWith("/") ? confirmedPath : null;
   const { upload, uploadFolder, uploadPaths, copyPaths, choosingUpload } = useFilerUpload({
     remoteId,
@@ -336,6 +333,8 @@ function FilerPanelBase() {
     commitRename,
     removeEntries,
     moveEntries,
+    pendingMove,
+    setPendingMove,
   } = useFilerActions({
     setPendingDelete,
     remoteId,
@@ -379,10 +378,16 @@ function FilerPanelBase() {
         path: entry.path,
         name: entry.name,
       }),
+    onProperties: setProperties,
     onViewLog: (entry) => {
       setLogTarget({ sessionId: remoteId, path: entry.path, name: entry.name, sourceTabId });
     },
   });
+
+  useLayoutEffect(
+    () => setPendingMove(null),
+    [sourceTabId, remoteConnection, path, offline, setPendingMove],
+  );
 
   const {
     onEntryPointerDown,
@@ -395,6 +400,7 @@ function FilerPanelBase() {
     moveOver,
   } = useFilerDrag({
     moveInto: moveEntries,
+    captureNavigationContext,
     remoteId,
     uploadPaths,
     copyPaths,
@@ -421,10 +427,6 @@ function FilerPanelBase() {
   });
 
   const remoteTitle = (label: string) => (remote ? label : `${label}${t("filer.sshOnly")}`);
-  // The Windows drive list is virtual: drives can be opened but not created,
-  // deleted or navigated above.
-  /** Row pitch of the virtual list; also the step for scroll-into-view. */
-  const rowHeight = Math.max(24, panelFontSize + 10) + 2;
   // The footer walks every entry; a large directory must not pay that on
   // each of the app's re-renders.
   // `t` is a dependency, not a detail: it is memoised on the language, so a
@@ -459,8 +461,7 @@ function FilerPanelBase() {
   const rowSelect = useStableCallback((path: string, event: MouseEvent) => {
     if (event.button !== 0 || busy) return;
     event.currentTarget.closest<HTMLElement>(".filer-list")?.focus({ preventScroll: true });
-    activePathRef.current = path;
-    setActiveDescendant(filerOptionId(path));
+    mark(path);
     const toggle = IS_MAC ? event.metaKey : event.ctrlKey;
     if (!toggle && !event.shiftKey && selected.size > 1 && selected.has(path)) {
       collapseSelection.current = path;
@@ -470,7 +471,9 @@ function FilerPanelBase() {
     selectEntry(path, { toggle, range: event.shiftKey });
   });
   const rowActivate = useStableCallback((entry: FileEntry) => activate(entry));
-  const rowPointerUp = useStableCallback(() => onEntryPointerUp());
+  const rowPointerUp = useStableCallback((event: ReactPointerEvent<HTMLDivElement>) =>
+    onEntryPointerUp(event),
+  );
   const rowPointerDown = useStableCallback(
     (entry: FileEntry, event: ReactPointerEvent<HTMLDivElement>) =>
       onEntryPointerDown(entry, event),
@@ -485,116 +488,13 @@ function FilerPanelBase() {
     openMenu(event, entryMenu(entry, chosen));
   });
 
-  // The rows are memoised components that take no id, so the listbox stamps
-  // one on every option it has mounted. Only the virtual window is mounted,
-  // so this is a handful of writes — and it keeps the ids out of the row
-  // props, which would defeat the memo comparison.
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    if (!list) return;
-    for (const slot of list.querySelectorAll<HTMLElement>("[data-file-path]")) {
-      const path = slot.dataset.filePath;
-      const option = slot.firstElementChild;
-      if (path && option instanceof HTMLElement) option.id = filerOptionId(path);
-    }
-  });
-
-  // A new listing drops the active row together with the old rows, and the
-  // type-to-select run with it: letters typed into one folder must not extend
-  // into names they never matched.
-  useEffect(() => {
-    typeRun.current = null;
-    const path = activePathRef.current;
-    if (path !== null && !sortedEntries.some((entry) => entry.path === path)) {
-      activePathRef.current = null;
-      setActiveDescendant(null);
-    }
-  }, [sortedEntries]);
-
-  // Scrolling the window can unmount the active row; the listbox must not
-  // keep pointing at an id that is no longer in the document.
-  useEffect(() => {
-    const list = listRef.current;
-    if (!list) return;
-    let frame = 0;
-    const check = () => {
-      frame = 0;
-      const path = activePathRef.current;
-      if (path !== null && !document.getElementById(filerOptionId(path))) {
-        setActiveDescendant(null);
-      }
-    };
-    const onScroll = () => {
-      if (frame === 0) frame = requestAnimationFrame(check);
-    };
-    list.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      if (frame !== 0) cancelAnimationFrame(frame);
-      list.removeEventListener("scroll", onScroll);
-    };
-  }, []);
-
-  /**
-   * Scrolls the row at `index` into view and points aria at it, but only once
-   * it is mounted. A row outside the virtual window is reached by moving the
-   * scroller first and waiting for the window to render it; until then the
-   * listbox itself holds the focus, never a dangling id.
-   */
-  const revealActiveRow = (index: number, path: string) => {
-    const id = filerOptionId(path);
-    const mounted = document.getElementById(id);
-    if (mounted) {
-      // Smooth, unless the platform has been asked for less motion: a keyboard
-      // walk through a long list is exactly the gesture that reads as travel,
-      // and the one a reduced-motion user asked not to be made to watch.
-      mounted.scrollIntoView({ block: "nearest", behavior: revealBehavior() });
-      setActiveDescendant(id);
-      return;
-    }
-    const rows = listRef.current?.querySelector<HTMLElement>(".virtual-file-rows");
-    const scroller = rows?.parentElement;
-    setActiveDescendant(null);
-    if (!rows || !scroller) return;
-    // Same origin VirtualFileRows measures from: anything above the rows (the
-    // inline create row) shifts them down in the scroller.
-    const offset =
-      rows.getBoundingClientRect().top -
-      scroller.getBoundingClientRect().top +
-      scroller.scrollTop -
-      scroller.clientTop;
-    const top = offset + index * rowHeight;
-    // Instant, unlike the branch above: the row is not in the document yet, so
-    // there is nothing to glide towards — only a scroll that puts it there.
-    if (top < scroller.scrollTop) scroller.scrollTop = top;
-    else if (top + rowHeight > scroller.scrollTop + scroller.clientHeight) {
-      scroller.scrollTop = top + rowHeight - scroller.clientHeight;
-    }
-    let attempts = 0;
-    const settle = () => {
-      const rendered = document.getElementById(id);
-      if (rendered) {
-        rendered.scrollIntoView({ block: "nearest", behavior: revealBehavior() });
-        setActiveDescendant(id);
-        return;
-      }
-      if (attempts++ < 4) requestAnimationFrame(settle);
-    };
-    requestAnimationFrame(settle);
-  };
-
-  /** Moves the keyboard cursor and applies the selection mode it came with. */
-  const moveActive = (next: number, mode: "select" | "extend" | "move") => {
-    if (sortedEntries.length === 0) return;
-    const index = Math.max(0, Math.min(sortedEntries.length - 1, next));
-    const entry = sortedEntries[index];
-    if (!entry) return;
-    activePathRef.current = entry.path;
-    if (mode !== "move") {
-      collapseSelection.current = null;
-      selectEntry(entry.path, { range: mode === "extend" });
-    }
-    revealActiveRow(index, entry.path);
-  };
+  const focusedEntry = () =>
+    sortedEntries[
+      fileIndex(
+        sortedEntries,
+        activePathRef.current ?? (selected.size === 1 ? selectedEntries[0]?.path : null),
+      )
+    ];
 
   const onListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if ((event.target as HTMLElement).closest("input, textarea, [contenteditable=true]")) return;
@@ -633,10 +533,7 @@ function FilerPanelBase() {
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       event.preventDefault();
       event.stopPropagation();
-      const focused =
-        activePathRef.current ?? (selected.size === 1 ? selectedEntries[0]?.path : null);
-      const entry =
-        focused === null ? undefined : sortedEntries.find((item) => item.path === focused);
+      const entry = focusedEntry();
       const target = entry ? document.getElementById(filerOptionId(entry.path)) : listRef.current;
       const rect = target?.getBoundingClientRect();
       // A real contextmenu on the row (or the list) so the one handler that
@@ -669,7 +566,7 @@ function FilerPanelBase() {
     // would otherwise read it as a continuation of a typed name.
     if (event.key === " " || event.code === "Space") {
       const path = activePathRef.current;
-      const entry = path === null ? undefined : sortedEntries.find((item) => item.path === path);
+      const entry = sortedEntries[fileIndex(sortedEntries, path)];
       if (!entry) return;
       event.preventDefault();
       typeRun.current = null;
@@ -677,70 +574,14 @@ function FilerPanelBase() {
       selectEntry(entry.path, { toggle: true });
       return;
     }
-    // Typing the start of a name jumps to it (upstream issue #108); see
-    // `typeToSelect`. The run lives in a ref so a second letter a moment later
-    // extends the first ("do" goes past Desktop to docs). Keys with a shortcut
-    // modifier, named keys and IME composition answer null and fall through to
-    // the handling below, so every existing shortcut keeps working.
-    const typed = typeToSelect(
-      sortedEntries,
-      activePathRef.current,
-      typeRun.current,
-      event.nativeEvent,
-      performance.now(),
-    );
-    if (typed) {
-      // Consumed even when nothing matched: the key was typing, and it must
-      // not also trigger the platform's own find-as-you-type.
-      event.preventDefault();
-      typeRun.current = typed.run;
-      const entry = sortedEntries[typed.index];
-      // No match leaves the selection on the row it was on.
-      if (!entry) return;
-      collapseSelection.current = null;
-      selectEntry(entry.path);
-      activePathRef.current = entry.path;
-      revealActiveRow(typed.index, entry.path);
-      return;
-    }
-    const active =
-      activePathRef.current === null
-        ? -1
-        : sortedEntries.findIndex((entry) => entry.path === activePathRef.current);
-    const mode = event.shiftKey ? "extend" : ctrl ? "move" : "select";
+    if (navigate(event, event.shiftKey ? "range" : ctrl ? null : "replace", true)) return;
     switch (event.key) {
-      case "ArrowDown":
-        event.preventDefault();
-        moveActive(active < 0 ? 0 : active + 1, mode);
-        return;
-      case "ArrowUp":
-        event.preventDefault();
-        moveActive(active < 0 ? sortedEntries.length - 1 : active - 1, mode);
-        return;
-      case "Home":
-        event.preventDefault();
-        moveActive(0, mode);
-        return;
-      case "End":
-        event.preventDefault();
-        moveActive(sortedEntries.length - 1, mode);
-        return;
-      case "PageUp":
-      case "PageDown": {
-        event.preventDefault();
-        const page = Math.max(1, Math.floor((listRef.current?.clientHeight ?? 0) / rowHeight));
-        moveActive((active < 0 ? 0 : active) + (event.key === "PageDown" ? page : -page), mode);
-        return;
-      }
       case "F2": {
         if (event.ctrlKey || event.altKey || event.metaKey) return;
         event.preventDefault();
         // The keyboard cursor, or the one selected entry, is what gets
         // renamed; a group cannot be, so a wider selection does nothing.
-        const focused =
-          activePathRef.current ?? (selected.size === 1 ? selectedEntries[0]?.path : null);
-        const entry =
-          focused === null ? undefined : sortedEntries.find((item) => item.path === focused);
+        const entry = focusedEntry();
         if (entry) startRename(entry);
         return;
       }
@@ -760,14 +601,7 @@ function FilerPanelBase() {
         // single entry made without one (a right-click, Ctrl+A) — that entry:
         // the same row F2 and the toolbar act on, so a lone selection answers
         // Enter whichever way it was made.
-        const focused =
-          active >= 0
-            ? activePathRef.current
-            : selected.size === 1
-              ? (selectedEntries[0]?.path ?? null)
-              : null;
-        const entry =
-          focused === null ? undefined : sortedEntries.find((item) => item.path === focused);
+        const entry = focusedEntry();
         if (entry) activate(entry);
         return;
       }
@@ -1104,7 +938,7 @@ function FilerPanelBase() {
           <nav
             ref={trailRef}
             className="filer-crumbs"
-            aria-label={atDrivesRoot ? t("filer.drivesRoot") : path || t("filer.local")}
+            aria-label={displayedPath}
             onDoubleClick={startPathEdit}
           >
             {breadcrumbs.length > 0 ? (
@@ -1139,7 +973,7 @@ function FilerPanelBase() {
               ])
             ) : (
               <span className="filer-path-placeholder" aria-current="location">
-                {atDrivesRoot ? t("filer.drivesRoot") : path || t("filer.local")}
+                {displayedPath}
               </span>
             )}
           </nav>
@@ -1215,6 +1049,7 @@ function FilerPanelBase() {
           sits above the scroller instead of in it, so a long directory
           scrolled to the middle still shows why the last action failed, and
           the rows below stay readable and selectable. */}
+      <DirectoryLimitNotice choice={choice} openParent={path ? undefined : openParent} />
       {error && (
         <div className="panel-empty is-error filer-error-banner" role="alert">
           <Icon name="error" className="panel-empty-icon" />
@@ -1324,19 +1159,24 @@ function FilerPanelBase() {
               </button>
             </div>
           )}
-        {!offlineReason && !error && entries.length === 0 && creating === null && (
+        {!offlineReason && !error && !choice && entries.length === 0 && creating === null && (
           // Offline, error and filtered-empty all pair a message with an action,
           // and all are announced; an empty folder is the one state a reader
           // reaches with nothing to do, so it gets both too.
           <div className="panel-empty" role="status">
-            <span>{busy ? t("filer.loading") : t("filer.emptyFolder")}</span>
-            {!busy && (
+            {(busy || path) && <span>{busy ? t("filer.loading") : t("filer.emptyFolder")}</span>}
+            {!busy && path && (
               <button
                 type="button"
                 className="panel-empty-action"
                 onClick={() => setCreating({ kind: "file", name: "" })}
               >
                 {t("filer.newFileBtn")}
+              </button>
+            )}
+            {!busy && !path && (
+              <button type="button" className="panel-empty-action" onClick={startPathEdit}>
+                {t("filer.editPath")}
               </button>
             )}
           </div>
@@ -1412,6 +1252,16 @@ function FilerPanelBase() {
         </VirtualFileRows>
       </div>
 
+      {properties && !offline && (
+        <FilePropertiesDialog
+          entry={properties}
+          sessionId={remoteId}
+          onClose={() => setProperties(null)}
+          onChanged={() => {
+            if (remoteId) void refresh(remoteId, path);
+          }}
+        />
+      )}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
       {imagePreview && (
         <ImagePreviewDialog
@@ -1435,6 +1285,18 @@ function FilerPanelBase() {
           key={`${logTarget.sourceTabId}:${logTarget.path}`}
           target={logTarget}
           onClose={() => setLogTarget(null)}
+        />
+      )}
+      {pendingMove?.current() && (
+        <MoveEntriesDialog
+          entries={pendingMove.entries}
+          folder={pendingMove.folder}
+          location={remote && tab ? tabTitle(tab) : t("filer.local")}
+          onCancel={() => setPendingMove(null)}
+          onConfirm={() => {
+            setPendingMove(null);
+            void pendingMove.confirm();
+          }}
         />
       )}
       {pendingDelete && (
@@ -1563,11 +1425,11 @@ function FilerPanelBase() {
           <span className="filer-drop-blocked">{dragOver.reason}</span>
         ) : (
           <>
-            <span>{entrySummary}</span>
+            {path && <span>{entrySummary}</span>}
             {selectedEntries.length > 0 && (
               <span>{t("filer.selectedCount", { count: selectedEntries.length })}</span>
             )}
-            {busy && <span>{t("filer.working")}</span>}
+            {busy && !choice && <span>{t("filer.working")}</span>}
           </>
         )}
       </div>

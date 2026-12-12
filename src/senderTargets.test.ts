@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { senderTargetIds } from "./components/panels/useSenderSend";
+import { senderTargetIds } from "./senderSend";
 import type { Tab } from "./store";
 
-const tab = (id: string, state: Tab["state"], kind: "ssh" | "sftp" = "ssh"): Tab =>
+const tab = (id: string, state: Tab["state"], kind: Tab["info"]["kind"] = "ssh"): Tab =>
   ({
     info: { id, name: id, kind, address: id, color: null },
     state,
@@ -13,21 +13,16 @@ const tab = (id: string, state: Tab["state"], kind: "ssh" | "sftp" = "ssh"): Tab
 // banner or a password prompt, and a closed one only answers with the
 // backend's error. Only a connected terminal is a target.
 describe("senderTargetIds", () => {
-  it("skips a current tab that is still connecting", () => {
-    expect(senderTargetIds([tab("a", "connecting")], "a", "current")).toEqual([]);
-  });
-
-  it("skips a current tab that has closed", () => {
-    expect(senderTargetIds([tab("a", "closed")], "a", "current")).toEqual([]);
-  });
-
-  it("takes the current tab once it is connected", () => {
-    expect(senderTargetIds([tab("a", "connected")], "a", "current")).toEqual(["a"]);
-  });
-
-  it("never targets a file session", () => {
-    expect(senderTargetIds([tab("f", "connected", "sftp")], "f", "current")).toEqual([]);
-    expect(senderTargetIds([tab("f", "connected", "sftp")], "f", "all")).toEqual([]);
+  // Regression 84ffde1
+  it("only targets connected terminals for every kind, state and target mode", () => {
+    for (const kind of ["ssh", "local", "telnet", "serial", "ftp", "sftp"] as const) {
+      for (const state of ["connected", "connecting", "error", "closed"] as const) {
+        const tabs = [tab("a", state, kind), tab("b", "connected")];
+        const eligible = state === "connected" && kind !== "ftp" && kind !== "sftp";
+        expect(senderTargetIds(tabs, "a", "current")).toEqual(eligible ? ["a"] : []);
+        expect(senderTargetIds(tabs, "a", "all")).toEqual(eligible ? ["a", "b"] : ["b"]);
+      }
+    }
   });
 
   it("has nothing to send to without an active tab", () => {

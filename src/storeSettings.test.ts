@@ -10,12 +10,53 @@ vi.mock(import("./persistKeys"), async (importOriginal) => ({
 
 import { detectLanguage } from "./i18n";
 import { scrollbackMegabytes, TERMINAL_SCROLLBACK, useStore } from "./store";
+import {
+  loadAgentControlsVisible,
+  loadPanels,
+  loadPasteWarning,
+  loadProgramClipboard,
+  loadScrollback,
+} from "./storePreferences";
 
 const initialState = useStore.getState();
 
 beforeEach(() => {
   localStorage.clear();
   useStore.setState({ ...initialState }, true);
+});
+
+it("keeps protective defaults when storage reads are blocked", () => {
+  const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("storage unavailable");
+  });
+  try {
+    expect(loadPasteWarning()).toBe(true);
+    expect(loadProgramClipboard()).toBe("ask");
+    expect(loadScrollback()).toBe(10_000);
+    expect(loadPanels()).toEqual({ filer: false, sessions: true, sender: false });
+  } finally {
+    read.mockRestore();
+  }
+});
+
+it("keeps Coding Agents hidden by default and restores an explicit choice", () => {
+  const store = useStore.getState();
+  expect(store.agentControlsVisible).toBe(false);
+  expect(loadAgentControlsVisible()).toBe(false);
+  store.setAgentControlsVisible(true);
+  expect(loadAgentControlsVisible()).toBe(true);
+  const exported = useStore.getState().exportSettings();
+  expect(exported.agentControlsVisible).toBe(true);
+  store.resetSettings();
+  expect(useStore.getState().agentControlsVisible).toBe(false);
+  expect(loadAgentControlsVisible()).toBe(false);
+  store.applySettings(exported);
+  store.applySettings({});
+  store.applySettings({ agentControlsVisible: "yes" });
+  expect(loadAgentControlsVisible()).toBe(true);
+  expect(useStore.getState().agentControlsVisible).toBe(true);
+  store.setAgentControlsVisible(false);
+  expect(loadAgentControlsVisible()).toBe(false);
 });
 
 describe("cursor settings", () => {

@@ -1,3 +1,4 @@
+import { DIRECTORY_PREVIEW_LIMIT } from "./directoryListing";
 import { act, createElement as h } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -582,7 +583,7 @@ describe("the Filer's follow button and manual browsing", () => {
 
     followButton().click();
     await settle();
-    expect(api.localList).toHaveBeenCalledWith("/work");
+    expect(api.localList).toHaveBeenCalledWith("/work", DIRECTORY_PREVIEW_LIMIT);
     expect(currentPath()).toBe("/work");
   });
 
@@ -593,7 +594,7 @@ describe("the Filer's follow button and manual browsing", () => {
     await mount();
     await settle();
     expect(api.localHome).not.toHaveBeenCalled();
-    expect(api.localList).toHaveBeenCalledWith("/work");
+    expect(api.localList).toHaveBeenCalledWith("/work", DIRECTORY_PREVIEW_LIMIT);
     expect(currentPath()).toBe("/work");
   });
 

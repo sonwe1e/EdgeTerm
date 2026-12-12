@@ -243,6 +243,10 @@ export function ContextMenu({ x, y, items, onClose, align = "left", className }:
     });
   });
 
+  // StrictMode replays layout effects before passive listeners detach.
+  // Focus returned by our own cleanup must not dismiss the reopened menu.
+  const restoringFocus = useRef(false);
+
   // Right-clicking a tab does not blur xterm. Own focus before the next key
   // can reach the terminal; only return it if no other control took focus.
   useLayoutEffect(() => {
@@ -256,7 +260,9 @@ export function ContextMenu({ x, y, items, onClose, align = "left", className }:
         opener?.isConnected &&
         (owns(document.activeElement) || document.activeElement === document.body)
       ) {
+        restoringFocus.current = true;
         opener.focus({ preventScroll: true });
+        restoringFocus.current = false;
       }
     };
   }, []);
@@ -348,7 +354,7 @@ export function ContextMenu({ x, y, items, onClose, align = "left", className }:
       if (!owns(event.target as Node)) onClose();
     };
     const onFocus = (event: FocusEvent) => {
-      if (!owns(event.target as Node)) onClose();
+      if (!restoringFocus.current && !owns(event.target as Node)) onClose();
     };
     const onScroll = (event: Event) => {
       // Long tab lists and group submenus own their scrolling. Only a scroll

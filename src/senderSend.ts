@@ -1,7 +1,24 @@
 import * as api from "./api";
 import type { SendUnit } from "./senderUnits";
 import { getController } from "./terminalRegistry";
-import type { LineEnding } from "./types";
+import type { Tab } from "./storeTypes";
+import { isFileSession, type LineEnding } from "./types";
+
+/** Manual sends and scheduled ticks can only reach connected terminals. */
+export function senderTargetIds(
+  tabs: readonly Tab[],
+  activeId: string | null,
+  target: "all" | "current",
+): string[] {
+  return tabs
+    .filter(
+      (tab) =>
+        (target === "all" || (!!activeId && tab.info.id === activeId)) &&
+        tab.state === "connected" &&
+        !isFileSession(tab.info.kind),
+    )
+    .map((tab) => tab.info.id);
+}
 
 // The Sender's write path, shared by the panel's Run button and the repeat
 // schedule (`senderSchedule.ts`). A script goes to a session one line at a
@@ -105,8 +122,12 @@ function startSend(
   stop: StopSignal,
   onProgress?: (sent: number, total: number) => void,
 ) {
-  const sent = ids.filter((id) => !busy.has(id) && !getController(id)?.isTransferActive());
-  const skipped = ids.filter((id) => !sent.includes(id));
+  const sent: string[] = [];
+  const skipped: string[] = [];
+  for (const id of new Set(ids)) {
+    if (busy.has(id) || getController(id)?.isTransferActive()) skipped.push(id);
+    else sent.push(id);
+  }
   for (const id of sent) busy.add(id);
   let reached = 0;
   const pending = sent.map((id) =>

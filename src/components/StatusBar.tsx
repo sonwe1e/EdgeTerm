@@ -38,6 +38,7 @@ function StatusBarBase({
   // The grid lives beside the tabs, not on the tab: see `AppStore.tabSizes`.
   const size = useStore((s) => (s.activeId ? s.tabSizes[s.activeId] : undefined));
   const status = useStore((s) => s.status);
+  const agentControlsVisible = useStore((s) => s.agentControlsVisible);
   const broadcastInput = useStore((s) => s.broadcastInput);
   const setBroadcastInput = useStore((s) => s.setBroadcastInput);
   const [targetsOpen, setTargetsOpen] = useState(false);
@@ -246,15 +247,17 @@ function StatusBarBase({
       )}
       <ResourceMonitorBar tab={tab} />
       <ForwardCenter onSaveSession={onSaveSession} />
-      <button
-        type="button"
-        className="status-item status-agent"
-        title={t("agent.title")}
-        onClick={() => openAgentView("compose")}
-      >
-        <Icon name="terminal" />
-        {t("agent.title")}
-      </button>
+      {agentControlsVisible && (
+        <button
+          type="button"
+          className="status-item status-agent"
+          title={t("agent.title")}
+          onClick={() => openAgentView("compose")}
+        >
+          <Icon name="terminal" />
+          {t("agent.title")}
+        </button>
+      )}
       <TransferCenter />
       {tab && (
         /* The session's own details read as one cluster at the right end of

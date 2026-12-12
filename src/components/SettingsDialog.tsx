@@ -7,7 +7,7 @@ import { commandHistory } from "../history";
 import { LANGUAGES, LANGUAGE_LABELS, type Language } from "../i18n";
 import { ask } from "../nativeDialog";
 import { programClipboardLabels, type ProgramClipboardMode } from "../osc52";
-import { HAS_TRAY, IS_MAC } from "../platform";
+import { HAS_TRAY, IS_MAC, IS_WINDOWS } from "../platform";
 import { DOCK_NAMES, dockLabels, dockOf, panelLabels, PANEL_NAMES } from "../panelDock";
 import { useStore } from "../store";
 import type { GutterMode, RightClickAction } from "../terminal";
@@ -142,6 +142,8 @@ function SettingsChoices<T extends string>({
  */
 export function SettingsDialog({ onClose, onDisplaySettings }: Props) {
   const t = useT();
+  const defaultShell = useStore((s) => s.defaultShell);
+  const setDefaultShell = useStore((s) => s.setDefaultShell);
   const copyOnSelect = useStore((s) => s.copyOnSelect);
   const setCopyOnSelect = useStore((s) => s.setCopyOnSelect);
   const pasteWarning = useStore((s) => s.pasteWarning);
@@ -154,6 +156,8 @@ export function SettingsDialog({ onClose, onDisplaySettings }: Props) {
   const setCloseAction = useStore((s) => s.setCloseAction);
   const suggestionsEnabled = useStore((s) => s.suggestionsEnabled);
   const setSuggestionsEnabled = useStore((s) => s.setSuggestionsEnabled);
+  const agentControlsVisible = useStore((s) => s.agentControlsVisible);
+  const setAgentControlsVisible = useStore((s) => s.setAgentControlsVisible);
   const gutterMode = useStore((s) => s.gutterMode);
   const setGutterMode = useStore((s) => s.setGutterMode);
   const theme = useStore((s) => s.theme);
@@ -300,9 +304,33 @@ export function SettingsDialog({ onClose, onDisplaySettings }: Props) {
               onChange={setGutterMode}
             />
           </SettingsRow>
+          <SettingsCheck
+            label={t("settings.showAgentControls")}
+            checked={agentControlsVisible}
+            onChange={setAgentControlsVisible}
+          />
         </SettingsGroup>
 
         <SettingsGroup icon="terminal" title={t("settings.groupTerminal")}>
+          <SettingsRow label={t("settings.defaultShell")} hint={t("settings.defaultShellHint")}>
+            <input
+              aria-label={t("settings.defaultShell")}
+              className="settings-shell"
+              spellCheck={false}
+              placeholder={IS_WINDOWS ? "%COMSPEC%" : "$SHELL"}
+              list="default-shell-options"
+              value={defaultShell}
+              onChange={(e) => setDefaultShell(e.target.value)}
+            />
+            <datalist id="default-shell-options">
+              {(IS_WINDOWS
+                ? ["pwsh.exe", "powershell.exe", "cmd.exe", "wsl.exe"]
+                : ["/bin/bash", "/bin/zsh", "fish"]
+              ).map((shell) => (
+                <option key={shell} value={shell} />
+              ))}
+            </datalist>
+          </SettingsRow>
           <SettingsCheck
             label={t("menu.copyOnSelect")}
             checked={copyOnSelect}

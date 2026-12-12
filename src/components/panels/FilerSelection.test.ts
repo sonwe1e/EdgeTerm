@@ -53,6 +53,7 @@ vi.mock("../../api", async (original) => ({
   dragStagingPath: vi.fn(),
   cancelTransfer: vi.fn(),
   localRename: vi.fn(),
+  localMoveNoReplace: vi.fn(async () => {}),
   localCopyInto: vi.fn(),
   localCreateFile: vi.fn(),
   sftpRename: vi.fn(),
@@ -262,6 +263,84 @@ afterEach(() => {
 });
 const mount = () => act(async () => root.render(h(FilerPanel)));
 
+describe("folder drops over SSH", () => {
+  const target = "/selection/target";
+  let finish: (listing: DirListing) => void;
+  const confirm = () => host.querySelector<HTMLButtonElement>(".confirm-dialog .is-primary");
+  const switchToLocal = () => act(async () => useStore.setState({ tabs: [], activeId: null }));
+
+  beforeEach(async () => {
+    useRemote();
+    const targetEntry = { ...entries.find((entry) => entry.isDir)!, name: "target", path: target };
+    vi.mocked(api.sftpList).mockImplementation(async (_id, path) => {
+      if (path === target) return new Promise<DirListing>((done) => (finish = done));
+      return { path, entries: [...entries, targetEntry] };
+    });
+    await mount();
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true,
+      value: () => row("target"),
+    });
+  });
+
+  afterEach(() => {
+    delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+  });
+
+  async function releaseFolder(type = "pointerup") {
+    await drag("folder");
+    await act(async () => row("folder").dispatchEvent(new MouseEvent(type, { bubbles: true })));
+    expect(vi.mocked(api.sftpList).mock.calls.some(([, path]) => path === target)).toBe(false);
+    expect(api.sftpRename).not.toHaveBeenCalled();
+  }
+
+  it("drops a cancelled pointer gesture without opening a confirmation", async () => {
+    await releaseFolder("pointercancel");
+    expect(confirm()).toBeNull();
+  });
+
+  it("dismisses a pending confirmation when the user changes tabs", async () => {
+    await releaseFolder();
+    const button = confirm()!;
+    expect(button).not.toBeNull();
+    await switchToLocal();
+    expect(confirm()).toBeNull();
+    button.click();
+    expect(api.sftpRename).not.toHaveBeenCalled();
+    expect(api.localMoveNoReplace).not.toHaveBeenCalled();
+  });
+
+  it("discards a confirmed drop if the user changes tabs during the collision check", async () => {
+    await releaseFolder();
+    await act(async () => confirm()!.click());
+    await switchToLocal();
+    await act(async () => finish({ path: target, entries: [] }));
+    expect(api.sftpRename).not.toHaveBeenCalled();
+    expect(api.localMoveNoReplace).not.toHaveBeenCalled();
+  });
+
+  it("moves a confirmed single folder even when the destination listing is truncated", async () => {
+    await releaseFolder();
+    await act(async () => confirm()!.click());
+    await act(async () => finish({ path: target, entries: [], truncated: true }));
+    expect(api.sftpRename).toHaveBeenCalledExactlyOnceWith(
+      "selection-ssh",
+      "/selection/folder",
+      "/selection/target/folder",
+    );
+  });
+
+  it("keeps the entire selection when a truncated listing cannot check every collision", async () => {
+    press("file2.txt");
+    press("folder", { ctrlKey: true });
+    await releaseFolder();
+    await act(async () => confirm()!.click());
+    await act(async () => finish({ path: target, entries: [], truncated: true }));
+    expect(host.textContent).toContain("Move one item at a time");
+    expect(api.sftpRename).not.toHaveBeenCalled();
+  });
+});
+
 it("moves a file dragged onto a folder in a remote listing too", async () => {
   // The same gesture has to work through the SSH/SFTP transport, and its
   // rename call is a different command from the local one.
@@ -297,7 +376,7 @@ it("moves a file dragged onto a folder in a remote listing too", async () => {
     "/selection/file2.txt",
     "/selection/folder/file2.txt",
   );
-  expect(api.localRename).not.toHaveBeenCalled();
+  expect(api.localMoveNoReplace).not.toHaveBeenCalled();
   delete (document as unknown as Record<string, unknown>).elementFromPoint;
 });
 
@@ -342,7 +421,7 @@ it("moves a file dragged onto a parent folder in the path bar", async () => {
     file.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
     await Promise.resolve();
   });
-  expect(api.localRename).toHaveBeenCalledWith(
+  expect(api.localMoveNoReplace).toHaveBeenCalledWith(
     "/selection/folder/file2.txt",
     "/selection/file2.txt",
   );
@@ -382,7 +461,7 @@ it("hands the dragged rows to the system when the drag leaves the panel", async 
     );
   });
   expect(api.startFileDrag).toHaveBeenCalledWith(["/selection/file2.txt"], expect.any(Function));
-  expect(api.localRename).not.toHaveBeenCalled();
+  expect(api.localMoveNoReplace).not.toHaveBeenCalled();
   expect(folderRow.classList.contains("is-drop-target")).toBe(false);
   delete (document as unknown as Record<string, unknown>).elementFromPoint;
 });
@@ -418,7 +497,7 @@ it("moves a file dragged onto a folder into it", async () => {
     file.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
     await Promise.resolve();
   });
-  expect(api.localRename).toHaveBeenCalledWith(
+  expect(api.localMoveNoReplace).toHaveBeenCalledWith(
     "/selection/file2.txt",
     "/selection/folder/file2.txt",
   );

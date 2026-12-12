@@ -1,3 +1,4 @@
+import { readJsonSetting, saveSetting } from "./settingsStorage";
 import type { TransferOptions } from "./api";
 import { TRANSFER_OPTIONS_KEY } from "./persistKeys";
 
@@ -21,47 +22,37 @@ export function validRateLimitBps(value: unknown): value is number {
 }
 
 export function readTransferOptions(): TransferOptions {
-  try {
-    const value = JSON.parse(
-      localStorage.getItem(KEY) ?? "null",
-    ) as Partial<TransferOptions> | null;
-    if (
-      value &&
-      typeof value.requests === "number" &&
-      Number.isInteger(value.requests) &&
-      value.requests >= 1 &&
-      value.requests <= 32 &&
-      typeof value.chunkKib === "number" &&
-      Number.isInteger(value.chunkKib) &&
-      value.chunkKib >= 16 &&
-      value.chunkKib <= 256 &&
-      typeof value.files === "number" &&
-      Number.isInteger(value.files) &&
-      value.files >= 1 &&
-      value.files <= 32
-    ) {
-      // Saved preferences predate `durable`, `tar` and `rateLimitBps`; they
-      // keep their concurrency and pick up the defaults instead of being
-      // discarded whole. A rate limit outside the backend's range is
-      // dropped to unlimited, not clamped to a speed nobody chose.
-      return {
-        ...DEFAULT_TRANSFER_OPTIONS,
-        ...value,
-        durable: value.durable === true,
-        tar: value.tar === true,
-        rateLimitBps: validRateLimitBps(value.rateLimitBps) ? value.rateLimitBps : 0,
-      };
-    }
-  } catch {
-    /* A missing or damaged preference uses the bounded default. */
+  const value = readJsonSetting(KEY) as Partial<TransferOptions> | null;
+  if (
+    value &&
+    typeof value.requests === "number" &&
+    Number.isInteger(value.requests) &&
+    value.requests >= 1 &&
+    value.requests <= 32 &&
+    typeof value.chunkKib === "number" &&
+    Number.isInteger(value.chunkKib) &&
+    value.chunkKib >= 16 &&
+    value.chunkKib <= 256 &&
+    typeof value.files === "number" &&
+    Number.isInteger(value.files) &&
+    value.files >= 1 &&
+    value.files <= 32
+  ) {
+    // Saved preferences predate `durable`, `tar` and `rateLimitBps`; they
+    // keep their concurrency and pick up the defaults instead of being
+    // discarded whole. A rate limit outside the backend's range is
+    // dropped to unlimited, not clamped to a speed nobody chose.
+    return {
+      ...DEFAULT_TRANSFER_OPTIONS,
+      ...value,
+      durable: value.durable === true,
+      tar: value.tar === true,
+      rateLimitBps: validRateLimitBps(value.rateLimitBps) ? value.rateLimitBps : 0,
+    };
   }
   return { ...DEFAULT_TRANSFER_OPTIONS };
 }
 
 export function saveTransferOptions(options: TransferOptions): void {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(options));
-  } catch {
-    /* The choice still applies for this run when storage is unavailable. */
-  }
+  saveSetting(KEY, options);
 }

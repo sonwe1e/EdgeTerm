@@ -319,13 +319,18 @@ export default function App() {
   const [rightWidth, setRightWidth] = useState(initialSizing.right);
   const [bottomHeight, setBottomHeight] = useState(initialSizing.bottom);
   const [senderExpanded, setSenderExpanded] = useState(initialSizing.senderExpanded);
+  const agentControlsVisible = useStore((s) => s.agentControlsVisible);
   const agentComposeRequest = useAgents((s) => s.composeRequest);
   useEffect(() => {
+    if (!agentControlsVisible) {
+      useAgents.setState({ open: false, senderAgentMode: false, composeRequest: 0 });
+      return;
+    }
     if (!agentComposeRequest) return;
     if (!useStore.getState().panels.sender) useStore.getState().togglePanel("sender");
     setSenderExpanded(true);
     setBottomHeight((height) => Math.max(height, 250));
-  }, [agentComposeRequest]);
+  }, [agentControlsVisible, agentComposeRequest]);
   const panelPreferencesRevision = useStore((s) => s.panelPreferencesRevision);
   const widthRefs = useRef({ left: leftWidth, right: rightWidth });
   widthRefs.current = { left: leftWidth, right: rightWidth };

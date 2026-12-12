@@ -1,3 +1,4 @@
+import { validProxyEndpoint, validHostKeyAlias } from "./connectionIdentity";
 import { LOCALE_NAME } from "./encodings";
 import { t } from "./i18n";
 import { isSshTransport, type SessionProfile } from "./types";
@@ -16,6 +17,8 @@ import { isSshTransport, type SessionProfile } from "./types";
  * by the backend (`authentication.rs` needs the path to load the key).
  */
 export type InvalidSessionField =
+  | "proxy"
+  | "hostKeyAlias"
   | "locale"
   | "baudRate"
   | "host"
@@ -47,6 +50,9 @@ export function invalidField(profile: SessionProfile): InvalidSessionField | nul
   if (port != null && (!Number.isInteger(port) || port < 1 || port > 65535)) {
     return "port";
   }
+  if (profile.proxy && (!validProxyEndpoint(profile.proxy) || profile.jumpProfileIds?.length))
+    return "proxy";
+  if (profile.hostKeyAlias && !validHostKeyAlias(profile.hostKeyAlias)) return "hostKeyAlias";
   if (profile.auth === "publicKey" && isSshTransport(profile.kind)) {
     if (!profile.privateKeyPath?.trim()) return "privateKey";
   }
@@ -55,6 +61,10 @@ export function invalidField(profile: SessionProfile): InvalidSessionField | nul
 
 export function validateProfile(profile: SessionProfile): string | null {
   switch (invalidField(profile)) {
+    case "proxy":
+      return t(profile.jumpProfileIds?.length ? "session.proxyJumpError" : "session.proxyError");
+    case "hostKeyAlias":
+      return t("session.aliasError");
     case "locale":
       return t("session.localeError");
     case "baudRate":

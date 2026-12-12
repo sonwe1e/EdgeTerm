@@ -27,6 +27,29 @@ beforeEach(() => {
   useStore.setState({ filerBookmarks: [] });
 });
 
+// Regression 2a801d2
+it("canonicalizes the same target across all bookmark operations without changing its neighbours", () => {
+  const actions = useStore.getState();
+  for (const port of [1, 22, 65535])
+    for (const jumps of [[], ["j", "k"]])
+      for (const path of ["/", "/tmp", "/资料"]) {
+        const target = connectionIdentity({ ...saved, port, jumpProfileIds: jumps });
+        const alias = JSON.stringify(["ssh", " NPU-01 ", port, "root", jumps], null, 2);
+        const other = connectionIdentity({ ...saved, username: "guest" });
+        actions.addFilerBookmark(other, path);
+        actions.addFilerBookmark(target, path);
+        actions.addFilerBookmark(alias, path);
+        actions.renameFilerBookmark(alias, path, "mine");
+        expect(loadFilerBookmarks()).toEqual([
+          { connection: target, path, name: "mine" },
+          expect.objectContaining({ connection: other, path }),
+        ]);
+        actions.removeFilerBookmark(alias, path);
+        expect(loadFilerBookmarks().map((b) => b.connection)).toEqual([other]);
+        actions.removeFilerBookmark(other, path);
+      }
+});
+
 it("shares changes between a saved session and a quick connection to the same target", () => {
   const quick = quickConnectProfile({ host: "NPU-01", username: "root", port: 22 }, saved);
   expect(quick.id).toBe("");
@@ -57,6 +80,17 @@ it("keeps account, address, port, protocol and the order of SSH hops in the iden
     expect(sameConnectionIdentity(via, other)).toBe(false);
     expect(pathsFor(other)).toEqual([]);
   }
+});
+
+it("keeps proxy and trust alias separate across reloads and never assumes a prompted account", () => {
+  const routed = { ...saved, proxy: "socks5://proxy:1080", hostKeyAlias: "a" };
+  useStore.getState().addFilerBookmark(connectionIdentity(routed), "/data");
+  useStore.setState({ filerBookmarks: loadFilerBookmarks() });
+  expect(pathsFor(routed)).toEqual(["/data"]);
+  expect(pathsFor({ ...routed, proxy: null })).toEqual([]);
+  expect(pathsFor({ ...routed, hostKeyAlias: "b" })).toEqual([]);
+  const dynamic = { ...routed, askUsername: true };
+  expect(sameConnectionIdentity(dynamic, dynamic)).toBe(false);
 });
 
 it("renames and removes using the same serialized identities accepted by add", () => {

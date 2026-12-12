@@ -3,6 +3,21 @@ import { describe, expect, it } from "vitest";
 import { buildUnits, firstLine, splitLines } from "./senderUnits";
 
 describe("Sender units", () => {
+  // Regression 15f693d
+  it("round-trips blank lines in every position with each line ending", () => {
+    for (let mask = 0; mask < 64; mask++) {
+      const lines = Array.from({ length: 6 }, (_, i) =>
+        mask & (1 << i) ? "" : i % 2 ? "  " : "command",
+      );
+      for (const separator of ["\n", "\r\n"]) {
+        const text = lines.join(separator) + separator;
+        for (const ending of ["none", "lf", "crlf"] as const) {
+          const suffix = { none: "", lf: "\n", crlf: "\r\n" }[ending];
+          expect(buildUnits(text, ending)).toEqual(lines.map((l) => l + suffix));
+        }
+      }
+    }
+  });
   it("sends a multi-line command one line at a time, each with the ending", () => {
     expect(buildUnits("cd /var/log\n\ntail -n 5 syslog\r\n", "lf")).toEqual([
       "cd /var/log\n",

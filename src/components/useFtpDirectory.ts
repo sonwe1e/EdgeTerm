@@ -6,6 +6,8 @@ import { useStore, type Tab } from "../store";
 import { rememberWorkspaceDirectory } from "../workspaceDirectories";
 import type { FileEntry } from "../types";
 import { friendlyFtpError } from "./ftpPresentation";
+import { useDirectoryLimit } from "./DirectoryLimitNotice";
+import { DIRECTORY_PREVIEW_LIMIT } from "../directoryListing";
 
 interface Options {
   sessionId: string;
@@ -60,6 +62,12 @@ function retireDirectoryView(view: DirectoryView) {
 }
 
 export function useFtpDirectory({ sessionId, tab }: Options) {
+  const {
+    choice: remoteChoice,
+    complete: completeRemote,
+    cancel: cancelRemote,
+  } = useDirectoryLimit();
+  const { choice: localChoice, complete: completeLocal, cancel: cancelLocal } = useDirectoryLimit();
   const [remoteHome, setRemoteHome] = useState("");
   const [remotePath, setRemotePath] = useState("");
   const [remoteDraft, setRemoteDraft] = useState("");
@@ -85,6 +93,20 @@ export function useFtpDirectory({ sessionId, tab }: Options) {
   const [localNotice, setLocalNotice] = useState<string | null>(null);
   const localView = useRef<DirectoryView>({ path: "", epoch: 0, lifetime: 0, readGeneration: 0 });
   const remoteView = useRef<DirectoryView>({ path: "", epoch: 0, lifetime: 0, readGeneration: 0 });
+  const clearRemote = useCallback(() => {
+    commitDirectoryPath(remoteView.current, "");
+    setRemotePath("");
+    setRemoteDraft("");
+    setRemoteEntries([]);
+    setRemoteSelection(EMPTY_SELECTION);
+  }, []);
+  const clearLocal = useCallback(() => {
+    commitDirectoryPath(localView.current, "");
+    setLocalPath("");
+    setLocalDraft("");
+    setLocalEntries([]);
+    setLocalSelection(EMPTY_SELECTION);
+  }, []);
 
   const loadRemote = useCallback(
     async (
@@ -94,6 +116,7 @@ export function useFtpDirectory({ sessionId, tab }: Options) {
     ): Promise<boolean> => {
       const view = remoteView.current;
       const request = startDirectoryRead(view, target);
+      cancelRemote();
       setRemoteLoading(true);
       // A read starts the pane's message over: the directory's own error goes,
       // and an operation that has just finished hands its failure in here so
@@ -101,8 +124,19 @@ export function useFtpDirectory({ sessionId, tab }: Options) {
       setRemoteError(null);
       setRemoteNotice(operationError);
       try {
-        const listing = await api.sftpList(sessionId, target);
+        const listing = await completeRemote(
+          await api.sftpList(sessionId, target, DIRECTORY_PREVIEW_LIMIT),
+          (path) => api.sftpList(sessionId, path),
+          () => request === view.pending,
+          (canonical) => {
+            if (target === view.path || canonical === view.path) clearRemote();
+          },
+        );
         if (request !== view.pending) return false;
+        if (!listing) {
+          setRemoteDraft(view.path);
+          return true;
+        }
         commitDirectoryPath(view, listing.path);
         setRemotePath(listing.path);
         setRemoteDraft(listing.path);
@@ -121,7 +155,7 @@ export function useFtpDirectory({ sessionId, tab }: Options) {
         request.finish();
       }
     },
-    [sessionId],
+    [sessionId, completeRemote, cancelRemote, clearRemote],
   );
 
   const loadLocal = useCallback(
@@ -132,6 +166,7 @@ export function useFtpDirectory({ sessionId, tab }: Options) {
     ): Promise<boolean> => {
       const view = localView.current;
       const request = startDirectoryRead(view, typeof target === "string" ? target : null);
+      cancelLocal();
       setLocalLoading(true);
       // See `loadRemote`: the reload reports an operation's failure beside
       // the rows, while a read failure still takes the error line.
@@ -141,8 +176,19 @@ export function useFtpDirectory({ sessionId, tab }: Options) {
         const path = typeof target === "string" ? target : await target();
         if (request !== view.pending) return false;
         request.target = path;
-        const listing = await api.localList(path);
+        const listing = await completeLocal(
+          await api.localList(path, DIRECTORY_PREVIEW_LIMIT),
+          api.localList,
+          () => request === view.pending,
+          (canonical) => {
+            if (path === view.path || canonical === view.path) clearLocal();
+          },
+        );
         if (request !== view.pending) return false;
+        if (!listing) {
+          setLocalDraft(view.path);
+          return true;
+        }
         commitDirectoryPath(view, listing.path);
         setLocalPath(listing.path);
         setLocalDraft(listing.path);
@@ -161,11 +207,13 @@ export function useFtpDirectory({ sessionId, tab }: Options) {
         request.finish();
       }
     },
-    [sessionId],
+    [sessionId, completeLocal, cancelLocal, clearLocal],
   );
 
   useEffect(() => {
     if (tab.state !== "connected") return;
+    clearRemote();
+    clearLocal();
     let cancelled = false;
     const initialRemote = remoteView.current.readGeneration;
     const initialLocal = localView.current.readGeneration;
@@ -231,10 +279,21 @@ export function useFtpDirectory({ sessionId, tab }: Options) {
 
     return () => {
       cancelled = true;
+      cancelRemote();
+      cancelLocal();
       retireDirectoryView(remoteView.current);
       retireDirectoryView(localView.current);
     };
-  }, [loadLocal, loadRemote, sessionId, tab.state]);
+  }, [
+    loadLocal,
+    loadRemote,
+    cancelRemote,
+    cancelLocal,
+    clearRemote,
+    clearLocal,
+    sessionId,
+    tab.state,
+  ]);
 
   const beginDirectoryRefresh: BeginDirectoryRefresh = (side, originalPath, destination) => {
     const view = side === "remote" ? remoteView.current : localView.current;
@@ -289,6 +348,8 @@ export function useFtpDirectory({ sessionId, tab }: Options) {
 
   return {
     beginDirectoryRefresh,
+    remoteChoice,
+    localChoice,
     remotePath,
     remoteEntries,
     localPath,

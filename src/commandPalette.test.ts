@@ -80,6 +80,26 @@ const command = (
   ...over,
 });
 
+// Regression 218a569 ba2ffb3
+it("keeps quick connections separate from saved profiles and exact matches ahead of recent prefixes", () => {
+  for (const host of ["example.org", "[::1]"])
+    for (const port of [null, 1, 65535])
+      for (const username of [null, "me"]) {
+        const target = { host, port, username };
+        const label = quickConnectLabel(target);
+        const quick = quickConnectCommand(target, english, () => {});
+        expect(quick.group).toBe("actions");
+        expect(withoutTypedTarget([target, target], label)).toEqual([]);
+        const exact = command({ id: "exact", label });
+        const longer = command({ id: "longer", label: label + " backup" });
+        for (const rows of [
+          [exact, longer],
+          [longer, exact],
+        ])
+          expect(rankCommands(rows, label, ["longer"])[0]).toBe(exact);
+      }
+});
+
 describe("query normalisation", () => {
   it("ignores case and collapses the spaces a paste can bring", () => {
     expect(normalizeQuery("  New   Session ")).toBe("new session");

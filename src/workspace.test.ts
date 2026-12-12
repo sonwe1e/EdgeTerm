@@ -110,7 +110,7 @@ afterEach(() => {
 
 describe("workspace persistence", () => {
   it("restores duplicates, tab order, pane selection, numbers and separate directories with fresh IDs", () => {
-    useStore.setState({ profiles: [{ ...profile, password: "new-secret", host: "edited-host" }] });
+    useStore.setState({ profiles: [{ ...profile, password: "new-secret" }] });
     const tabs = restoreWorkspace(parseWorkspace(JSON.stringify(fixture()))!);
     expect(tabs.map((tab) => tab.number)).toEqual([2, 1, 3]);
     expect(tabs.map((tab) => tab.ordinal)).toEqual([1, 0, 0]);
@@ -118,7 +118,7 @@ describe("workspace persistence", () => {
       tabs.every((tab) => !tab.info.id.startsWith("old-") && tab.commandActivity === "idle"),
     ).toBe(true);
     expect(tabs[0].profile.password).toBe("new-secret");
-    expect(tabs[0].profile.host).toBe("edited-host");
+    expect(tabs[0].profile.host).toBe("server");
     expect(tabs[0].directories).toEqual({ terminal: "/srv/two", filer: "/data/files" });
     expect(useStore.getState().activeId).toBe(tabs[1].info.id);
     expect(useStore.getState().panes[1].activeTabId).toBe(tabs[2].info.id);
@@ -127,6 +127,21 @@ describe("workspace persistence", () => {
     expect(saved).not.toContain("secret");
     expect(saved).not.toContain("password");
     expect(saved).not.toContain("passphrase");
+  });
+
+  it("does not send an old working directory to a different account or server", () => {
+    for (const change of [
+      { host: "edited-host" },
+      { username: "bob" },
+      { askUsername: true },
+      { proxy: "http://gateway:8080" },
+    ]) {
+      useStore.setState({ profiles: [{ ...profile, ...change }] });
+      const tabs = restoreWorkspace(fixture());
+      expect(tabs[0].profile).toMatchObject(change);
+      expect(tabs[0].directories).toEqual({});
+      expect(tabs[2].directories).toEqual(fixture().tabs[2].directories);
+    }
   });
 
   it("ignores corrupted storage and repairs missing layout and duplicate tab numbers", () => {
@@ -268,24 +283,79 @@ describe("reading the saved workspace", () => {
   const storage = (raw: string | null) => ({ getItem: () => raw });
 
   it("treats an empty slot as a fresh install, not a failure", () => {
-    expect(readSavedWorkspace(storage(null))).toEqual({ snapshot: null, unreadable: false });
+    expect(readSavedWorkspace(storage(null))).toMatchObject({ snapshot: null, unreadable: false });
   });
 
   it("reports a saved workspace that cannot be read", () => {
-    expect(readSavedWorkspace(storage("{ not json"))).toEqual({ snapshot: null, unreadable: true });
+    expect(readSavedWorkspace(storage("{ not json"))).toMatchObject({
+      snapshot: null,
+      unreadable: true,
+    });
     // Valid JSON that is not a snapshot is the same state to the user: the
     // sessions are gone, not absent.
-    expect(readSavedWorkspace(storage("[]"))).toEqual({ snapshot: null, unreadable: true });
+    expect(readSavedWorkspace(storage("[]"))).toMatchObject({ snapshot: null, unreadable: true });
   });
 
-  it("treats storage that refuses to answer as nothing saved", () => {
-    const blocked = {
-      getItem: () => {
-        throw new Error("storage blocked");
-      },
-    };
-    expect(readSavedWorkspace(blocked)).toEqual({ snapshot: null, unreadable: false });
+  // Regression 2eebeb4 7f5a61e
+  it.each(["read", "backup"])("preserves the original when %s fails", async (failure) => {
+    const raw = failure === "read" ? JSON.stringify(fixture()) : "{broken";
+    localStorage.setItem(WORKSPACE_STORAGE_KEY, raw);
+    const original = Storage.prototype.setItem;
+    const blocked =
+      failure === "read"
+        ? vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+            throw new Error("denied");
+          })
+        : vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+            this: Storage,
+            key,
+            value,
+          ) {
+            if (key === WORKSPACE_UNREADABLE_KEY) throw new Error("denied");
+            original.call(this, key, value);
+          });
+    try {
+      const stop = start();
+      await vi.waitFor(() => expect(useStore.getState().status).toContain("denied"));
+      stop();
+    } finally {
+      blocked.mockRestore();
+    }
+    expect(localStorage.getItem(WORKSPACE_STORAGE_KEY)).toBe(raw);
   });
+});
+
+it("restores ad-hoc routes and account prompts without storing credentials", () => {
+  for (const route of [{ proxy: "socks5://[::1]:1080" }, { jumpProfileIds: ["first", "second"] }]) {
+    const saved = fixture();
+    saved.tabs[0].profile = {
+      ...profile,
+      ...route,
+      id: "",
+      askUsername: true,
+      hostKeyAlias: "lab",
+    };
+    restoreWorkspace(saved);
+    const raw = JSON.stringify(snapshotWorkspace(useStore.getState()));
+    expect(raw).not.toContain("secret");
+    const restored = restoreWorkspace(parseWorkspace(raw)!)[0].profile;
+    expect(restored).toMatchObject({ ...route, askUsername: true, hostKeyAlias: "lab" });
+    expect(restored.username).toBeUndefined();
+  }
+});
+
+it("does not turn a malformed route into a direct connection", () => {
+  for (const route of [
+    { proxy: "http://user:secret@gateway:80" },
+    { jumpProfileIds: "hop" },
+    { hostKeyAlias: "bad\u0007alias" },
+    { askUsername: "true" },
+  ]) {
+    const saved = fixture();
+    saved.tabs[0].profile = Object.assign({ ...profile }, route);
+    const parsed = parseWorkspace(JSON.stringify(saved))!;
+    expect(parsed.tabs.map((tab) => tab.id)).toEqual(["old-a", "old-c"]);
+  }
 });
 
 it("keeps the bytes of a snapshot it could not read", async () => {

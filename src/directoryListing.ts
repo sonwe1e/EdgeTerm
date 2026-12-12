@@ -1,0 +1,1 @@
+export const DIRECTORY_PREVIEW_LIMIT = 2_000;

@@ -21,6 +21,11 @@ interface Props {
  * typed here is saved.
  */
 export function AuthPromptDialog({ prompt, onDone }: Props) {
+  const asksUser =
+    !prompt.username &&
+    prompt.prompts.length === 1 &&
+    prompt.prompts[0].echo &&
+    !prompt.prompts[0].prompt;
   const firstField = useRef<HTMLInputElement>(null);
   const t = useT();
   const [answers, setAnswers] = useState<string[]>(() => prompt.prompts.map(() => ""));
@@ -36,7 +41,7 @@ export function AuthPromptDialog({ prompt, onDone }: Props) {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || (asksUser && !answers[0]?.trim())) return;
     setBusy(true);
     setError(null);
     try {
@@ -68,8 +73,12 @@ export function AuthPromptDialog({ prompt, onDone }: Props) {
           <span>
             {t("auth.signingInTo")}
             <strong>{prompt.address}</strong>
-            {t("auth.as")}
-            <strong>{prompt.username}</strong>
+            {!asksUser && (
+              <>
+                {t("auth.as")}
+                <strong>{prompt.username}</strong>
+              </>
+            )}
             {t("auth.period")}
           </span>
           {prompt.instructions.trim() && (
@@ -77,11 +86,14 @@ export function AuthPromptDialog({ prompt, onDone }: Props) {
           )}
           {prompt.prompts.map((field, index) => (
             <label className="auth-prompt-field" key={index}>
-              <span>{field.prompt.trim() || t("auth.response")}</span>
+              <span>
+                {asksUser ? t("session.username") : field.prompt.trim() || t("auth.response")}
+              </span>
               <input
                 ref={index === 0 ? firstField : undefined}
                 autoFocus={index === 0}
                 type={field.echo ? "text" : "password"}
+                required={asksUser}
                 value={answers[index]}
                 autoComplete="off"
                 autoCorrect="off"

@@ -58,6 +58,11 @@
   padding: var(--sp-6) 0;
 }
 
+.settings-shell {
+  width: min(42%, 18em);
+  min-width: 0;
+}
+
 .settings-row + .settings-row {
   border-top: 1px solid var(--border);
 }

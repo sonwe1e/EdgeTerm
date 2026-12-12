@@ -1,3 +1,4 @@
+import { readJsonSetting, saveSetting } from "./settingsStorage";
 import type { FileEntry } from "./types";
 
 export const SORT_STORAGE_KEY = "edgeterm.filerSort";
@@ -112,19 +113,9 @@ export function parseFileSort(value: unknown): FileSort | null {
 }
 
 export function loadFileSort(): FileSort {
-  try {
-    const parsed = parseFileSort(JSON.parse(localStorage.getItem(SORT_STORAGE_KEY) ?? "null"));
-    if (parsed) return parsed;
-  } catch {
-    // A corrupt or blocked entry falls through to the default.
-  }
-  return DEFAULT_FILE_SORT;
+  return parseFileSort(readJsonSetting(SORT_STORAGE_KEY)) ?? DEFAULT_FILE_SORT;
 }
 
 export function saveFileSort(sort: FileSort): void {
-  try {
-    localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(sort));
-  } catch {
-    // Storage full or blocked; the in-memory sort still applies.
-  }
+  saveSetting(SORT_STORAGE_KEY, sort);
 }

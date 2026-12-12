@@ -368,6 +368,26 @@
 .filer-error-banner .panel-empty-action {
   margin: 0;
 }
+
+.directory-limit-notice {
+  flex: 0 0 auto;
+  padding: var(--sp-8) var(--sp-12);
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.directory-limit-notice > [role="status"] {
+  display: block;
+  max-height: 5lh;
+  overflow: auto;
+}
+
+.directory-limit-notice > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  margin-top: var(--sp-6);
+}
 /* --- rows ----------------------------------------------------------------- */
 
 /* One row is a list row: a 16px type icon, the name, and one quiet cluster of
@@ -771,6 +791,10 @@
 }
 .ssh-connection-options summary::-webkit-details-marker {
   display: none;
+}
+.ssh-connection-options summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .ssh-connection-options summary::before {
   content: "";

@@ -42,6 +42,7 @@ export function SenderPanel({ compact, canCompact, onExpandedChange }: SenderPan
   const activeId = useStore((s) => s.activeId);
   const t = useT();
   const agentMode = useAgents((s) => s.senderAgentMode);
+  const agentControlsVisible = useStore((s) => s.agentControlsVisible);
 
   const [text, setText] = useState("");
   const [tagName, setTagName] = useState("");
@@ -276,13 +277,14 @@ export function SenderPanel({ compact, canCompact, onExpandedChange }: SenderPan
     }, 200);
   };
 
-  if (agentMode && !compact)
+  if (agentControlsVisible && agentMode && !compact)
     return <AgentComposer onCollapse={canCompact ? () => onExpandedChange(false) : undefined} />;
   return (
     <>
       {compact ? (
         <SenderQuickbar
           t={t}
+          agentControlsVisible={agentControlsVisible}
           visibleCommands={visibleCommands}
           emptyMessage={emptyMessage}
           running={running}
@@ -313,14 +315,16 @@ export function SenderPanel({ compact, canCompact, onExpandedChange }: SenderPan
               <Icon name="send" />
               {t("panel.sender")}
             </div>
-            <div className="agent-inline-tabs">
-              <button type="button" className="is-active" aria-pressed="true">
-                {t("agent.commands")}
-              </button>
-              <button type="button" onClick={showAgentComposer}>
-                {t("agent.prompt")}
-              </button>
-            </div>
+            {agentControlsVisible && (
+              <div className="agent-inline-tabs">
+                <button type="button" className="is-active" aria-pressed="true">
+                  {t("agent.commands")}
+                </button>
+                <button type="button" onClick={showAgentComposer}>
+                  {t("agent.prompt")}
+                </button>
+              </div>
+            )}
             <div className="sender-options">
               <label className="sender-field">
                 <span>{t("sender.ending")}</span>

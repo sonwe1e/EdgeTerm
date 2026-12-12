@@ -29,6 +29,26 @@ const entry = (name: string, overrides: Partial<FileEntry> = {}): FileEntry => (
 const names = (entries: FileEntry[]): string[] => entries.map((e) => e.name);
 
 describe("sortFileEntries", () => {
+  // Regression 2d0b5a0 81202a2 6033e9f
+  it("keeps a deterministic order across refreshes, case ties and equal metadata", () => {
+    const names = ["file2", "file10", "File2", "É", "E\u0301", "file02"];
+    const rows = names.map((name) => entry(name));
+    for (const key of ["name", "modified", "size"] as const)
+      for (const direction of ["asc", "desc"] as const) {
+        const sort = { key, direction, explicit: true as const };
+        const sorted = sortFileEntries(rows, sort);
+        const result = sorted.map((row) => row.name);
+        expect(result.indexOf("file2") < result.indexOf("file10")).toBe(
+          key !== "name" || direction === "asc",
+        );
+        for (let i = 0; i < rows.length; i++) {
+          const rotated = [...rows.slice(i), ...rows.slice(0, i)];
+          expect(sortFileEntries(rotated, sort)).toEqual(sorted);
+          expect(sortFileEntries(rotated.reverse(), sort)).toEqual(sorted);
+        }
+      }
+  });
+
   it("sorts naturally by default, the way Explorer and Finder do", () => {
     const entries = [entry("file10"), entry("file2"), entry("a-dir", { isDir: true })];
     const sorted = sortFileEntries(entries, DEFAULT_FILE_SORT);

@@ -178,6 +178,7 @@ export interface AppSettings {
   gpuRenderer: boolean;
   sshAutoReuse: boolean;
   suggestionsEnabled: boolean;
+  agentControlsVisible: boolean;
   /** Confirm a paste that would submit more than one command. */
   pasteWarning: boolean;
   /** Put a mouse selection on the clipboard as soon as it is made. */
@@ -272,8 +273,10 @@ export interface AppStore {
   /** Whether the terminal renders on the GPU (WebGL) or the DOM. */
   gpuRenderer: boolean;
   sshAutoReuse: boolean;
+  defaultShell: string;
   /** Command history recording + fish-style inline suggestions. */
   suggestionsEnabled: boolean;
+  agentControlsVisible: boolean;
   /** Whether a multi-line paste is confirmed first; see `pastePrompt`. */
   pasteWarning: boolean;
   /** Whether a mouse selection is copied without a Copy; see the terminal. */
@@ -526,8 +529,10 @@ export interface AppStore {
   setCursorStyle: (style: CursorStyle) => void;
   setCursorBlink: (blink: boolean) => void;
   setGpuRenderer: (enabled: boolean) => void;
+  setDefaultShell: (command: string) => void;
   setSshAutoReuse: (enabled: boolean) => void;
   setSuggestionsEnabled: (enabled: boolean) => void;
+  setAgentControlsVisible: (visible: boolean) => void;
   setPasteWarning: (enabled: boolean) => void;
   setPastePrompt: (prompt: PastePrompt | null) => void;
   setCopyOnSelect: (enabled: boolean) => void;

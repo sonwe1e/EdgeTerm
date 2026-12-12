@@ -37,13 +37,12 @@ import { LANGUAGES, LANGUAGE_LABELS, type Language } from "../i18n";
 import { ask } from "../nativeDialog";
 import { programClipboardLabels, type ProgramClipboardMode } from "../osc52";
 import { DOCK_NAMES, dockLabels, dockOf, panelLabels, PANEL_NAMES } from "../panelDock";
-import { HAS_TRAY, IS_MAC } from "../platform";
+import { IS_MAC } from "../platform";
 import { chordLabel, type ShortcutCommand } from "../shortcuts";
 import { tabTitle, useActiveTab, useStore } from "../store";
 import type { GutterMode, RightClickAction, TerminalController } from "../terminal";
 import { getController } from "../terminalRegistry";
 import { jumpInActiveTab } from "../terminalJump";
-import type { CloseAction } from "../storeTypes";
 import { THEME_MODES, themeLabels, type ThemeMode } from "../types";
 import { useStableCallback } from "../useStableCallback";
 import { useT } from "../useT";
@@ -348,8 +347,6 @@ export function MenuBar(props: Props) {
   const setSuggestionsEnabled = useStore((s) => s.setSuggestionsEnabled);
   const rightClickAction = useStore((s) => s.rightClickAction);
   const setRightClickAction = useStore((s) => s.setRightClickAction);
-  const closeAction = useStore((s) => s.closeAction);
-  const setCloseAction = useStore((s) => s.setCloseAction);
   const pasteWarning = useStore((s) => s.pasteWarning);
   const copyOnSelect = useStore((s) => s.copyOnSelect);
   const setPasteWarning = useStore((s) => s.setPasteWarning);
@@ -430,13 +427,6 @@ export function MenuBar(props: Props) {
     checked: rightClickAction === action,
     mark: "radio",
     action: () => setRightClickAction(action),
-  });
-
-  const closeEntry = (label: string, action: CloseAction): Entry => ({
-    label,
-    checked: closeAction === action,
-    mark: "radio",
-    action: () => setCloseAction(action),
   });
 
   // One radio group per panel: each sits in exactly one dock.
@@ -560,17 +550,6 @@ export function MenuBar(props: Props) {
         },
         "separator",
         {
-          label: t("menu.timestampLine"),
-          icon: "clockface",
-          children: [
-            gutterEntry(t("menu.gutterBoth"), "both"),
-            gutterEntry(t("menu.gutterLine"), "line"),
-            gutterEntry(t("menu.gutterTime"), "time"),
-            gutterEntry(t("menu.gutterOff"), "off"),
-          ],
-        },
-        "separator",
-        {
           label: t("menu.exportData"),
           icon: "export",
           action: () => void exportAppData(),
@@ -666,21 +645,6 @@ export function MenuBar(props: Props) {
                 ],
               },
             ]),
-        // What the window ✕ does. The tray rides Windows / macOS only (see
-        // HAS_TRAY); without it the choices degrade to close's old behaviour.
-        ...(HAS_TRAY
-          ? [
-              "separator" as const,
-              {
-                label: t("menu.closeWindow"),
-                children: [
-                  closeEntry(t("menu.closeAsk"), "ask"),
-                  closeEntry(t("menu.closeTray"), "tray"),
-                  closeEntry(t("menu.closeExit"), "exit"),
-                ],
-              },
-            ]
-          : []),
         "separator",
         {
           label: t("menu.clearBuffer"),
@@ -732,26 +696,6 @@ export function MenuBar(props: Props) {
           shortcut: accel("findNext"),
           action: props.onFindNext,
         },
-      ],
-    },
-    {
-      title: t("menu.view"),
-      entries: [
-        {
-          // The palette is the index of everything, so it opens the View menu
-          // rather than living only on a chord nobody is told about.
-          label: t("sc.commandPalette.label"),
-          icon: "search",
-          shortcut: accel("commandPalette"),
-          action: props.onCommandPalette,
-        },
-        "separator",
-        {
-          label: t("menu.snippets"),
-          icon: "book",
-          shortcut: accel("snippets"),
-          action: props.onSnippets,
-        },
         "separator",
         {
           label: t("menu.prevCommand"),
@@ -792,6 +736,26 @@ export function MenuBar(props: Props) {
           icon: "arrow-down",
           shortcut: accel("nextWatch"),
           action: () => jumpInActiveTab("watch", 1),
+        },
+      ],
+    },
+    {
+      title: t("menu.view"),
+      entries: [
+        {
+          // The palette is the index of everything, so it opens the View menu
+          // rather than living only on a chord nobody is told about.
+          label: t("sc.commandPalette.label"),
+          icon: "search",
+          shortcut: accel("commandPalette"),
+          action: props.onCommandPalette,
+        },
+        "separator",
+        {
+          label: t("menu.snippets"),
+          icon: "book",
+          shortcut: accel("snippets"),
+          action: props.onSnippets,
         },
         "separator",
         {
@@ -878,6 +842,16 @@ export function MenuBar(props: Props) {
           action: () => void openSessionGit(activeTab?.info.id),
         },
         "separator",
+        {
+          label: t("menu.timestampLine"),
+          icon: "clockface",
+          children: [
+            gutterEntry(t("menu.gutterBoth"), "both"),
+            gutterEntry(t("menu.gutterLine"), "line"),
+            gutterEntry(t("menu.gutterTime"), "time"),
+            gutterEntry(t("menu.gutterOff"), "off"),
+          ],
+        },
         {
           label: t("menu.theme"),
           icon: "symbol-color",

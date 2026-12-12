@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -21,7 +22,7 @@ import {
   LOCALE_SUGGESTIONS,
   TERMINAL_ENCODINGS,
 } from "../encodings";
-import type { MessageKey, Translate } from "../i18n";
+import type { MessageKey } from "../i18n";
 import { ask, open as openDialog } from "../nativeDialog";
 import { IS_WINDOWS } from "../platform";
 import { blamedRecordingFolder } from "../recordingFolder";
@@ -32,7 +33,13 @@ import { defaultSessionPort, newSessionProfile } from "../sessionDefaults";
 // Kept here for the callers that already import it from the dialog.
 export { newSessionProfile };
 import { validateProfile, invalidField, type InvalidSessionField } from "../sessionValidation";
-import { flattenGroups, groupCategory, groupPath, sectionLabel } from "../sessionGroups";
+import {
+  appendMember,
+  flattenGroups,
+  groupCategory,
+  groupPath,
+  sectionLabel,
+} from "../sessionGroups";
 import { useStore } from "../store";
 import { useT } from "../useT";
 import { ComboBox } from "./ComboBox";
@@ -73,13 +80,6 @@ const RAW_TEXT_INPUT = {
 const defaultPort = defaultSessionPort;
 
 /**
- * A new session's starting profile. With a group, the group decides the kind
- * and is preselected; a file-session group is stored under the canonical
- * "ftp" kind, so a session created in it starts on the encrypted protocol the
- * way picking (S)FTP by hand does.
- */
-
-/**
  * Protocol picker entries. FTP and SFTP share one "(S)FTP" choice, and SSH
  * and Telnet one "SSH / Telnet" choice, mirroring the Session panel's merged
  * sections; a sub-toggle inside the connection section picks the actual
@@ -87,46 +87,53 @@ const defaultPort = defaultSessionPort;
  * encrypted one (SFTP, SSH). The icon and the one-word hint are what the
  * picker cards show under the name.
  */
-const PROTOCOL_KINDS: { icon: IconName; kinds: SessionKind[] }[] = [
-  { icon: "server", kinds: ["ssh", "telnet"] },
-  { icon: "folder", kinds: ["sftp", "ftp"] },
-  { icon: "terminal", kinds: ["local"] },
-  { icon: "circuit-board", kinds: ["serial"] },
-];
-
-/** The picker icon of the choice a kind belongs to; also the dialog's badge. */
-const protocolIcon = (kind: SessionKind): IconName =>
-  PROTOCOL_KINDS.find((option) => option.kinds.includes(kind))?.icon ?? "server";
-
-/** The picker cards, with their labels and hints in the current language. */
-const protocolOptions = (
-  t: Translate,
-): { label: string; hint: string; icon: IconName; kinds: SessionKind[] }[] => [
+const PROTOCOLS: { icon: IconName; kinds: SessionKind[]; label: MessageKey; hint: MessageKey }[] = [
   {
-    label: t("protocol.sshTelnet.label"),
-    hint: t("protocol.sshTelnet.hint"),
+    label: "protocol.sshTelnet.label",
+    hint: "protocol.sshTelnet.hint",
     icon: "server",
     kinds: ["ssh", "telnet"],
   },
   {
-    label: t("protocol.sftp.label"),
-    hint: t("protocol.sftp.hint"),
+    label: "protocol.sftp.label",
+    hint: "protocol.sftp.hint",
     icon: "folder",
     kinds: ["sftp", "ftp"],
   },
   {
-    label: t("protocol.shell.label"),
-    hint: t("protocol.shell.hint"),
+    label: "protocol.shell.label",
+    hint: "protocol.shell.hint",
     icon: "terminal",
     kinds: ["local"],
   },
   {
-    label: t("protocol.serial.label"),
-    hint: t("protocol.serial.hint"),
+    label: "protocol.serial.label",
+    hint: "protocol.serial.hint",
     icon: "circuit-board",
     kinds: ["serial"],
   },
 ];
+
+const CONNECTIONS: Partial<
+  Record<SessionKind, { title: MessageKey; subtitle: MessageKey; host: string }>
+> = {
+  ssh: { title: "session.sshConnection", subtitle: "session.serverAndAuth", host: "example.com" },
+  telnet: {
+    title: "session.telnetConnection",
+    subtitle: "session.telnetSubtitle",
+    host: "192.168.1.1",
+  },
+  sftp: {
+    title: "session.sftpConnection",
+    subtitle: "session.sftpSubtitle",
+    host: "sftp.example.com",
+  },
+  ftp: {
+    title: "session.sftpConnection",
+    subtitle: "session.ftpSubtitle",
+    host: "ftp.example.com",
+  },
+};
 
 /** How a kind is named in the header line, where the protocol is spelled out. */
 const PROTOCOL_NAMES: Record<SessionKind, string> = {
@@ -182,27 +189,17 @@ const BAUD_RATE_OPTIONS = COMMON_BAUD_RATES.map(String);
  * it, which would loop. Mirrors the cycle check in the backend's
  * `Store::save`, so the menu never offers a choice that save would refuse.
  */
-function jumpHostChoices(profile: SessionProfile, profiles: SessionProfile[]): SessionProfile[] {
-  const byId = new Map(profiles.map((p) => [p.id, p]));
-  // A candidate whose own chain (in any order) already passes through this
-  // session would close a loop, so it is not offered.
-  const leadsBackHere = (candidate: SessionProfile): boolean => {
-    const seen = new Set<string>();
-    const queue: string[] = [candidate.id];
-    while (queue.length > 0) {
-      const id = queue.shift()!;
-      if (id === profile.id) return true;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      const hop = byId.get(id);
-      if (hop) queue.push(...(hop.jumpProfileIds ?? []));
-    }
-    return false;
-  };
-  return profiles.filter(
-    (p) =>
-      p.id && p.id !== profile.id && isSshTransport(p.kind) && !(profile.id && leadsBackHere(p)),
-  );
+function jumpHostChoices(id: string, profiles: SessionProfile[]): SessionProfile[] {
+  // Walk reverse edges once to exclude every profile that depends on this one.
+  const dependents = new Map<string, string[]>();
+  for (const profile of profiles) {
+    for (const hop of profile.jumpProfileIds ?? []) appendMember(dependents, hop, profile.id);
+  }
+  const excluded = new Set(id ? [id] : []);
+  for (const hop of excluded) {
+    for (const dependent of dependents.get(hop) ?? []) excluded.add(dependent);
+  }
+  return profiles.filter((p) => p.id && isSshTransport(p.kind) && !excluded.has(p.id));
 }
 
 const describeJumpHost = (p: SessionProfile) =>
@@ -320,12 +317,22 @@ export function SessionDialog({
   const saveTabProfile = useStore((s) => s.saveTabProfile);
   const groups = useStore((s) => s.groups);
   const profiles = useStore((s) => s.profiles);
-  const groupChoices = flattenGroups(groups, profile.kind);
-  const jumpChoices = jumpHostChoices(profile, profiles);
+  const groupChoices = useMemo(
+    () =>
+      flattenGroups(groups, profile.kind).map(({ group }) => (
+        <option key={group.id} value={group.id}>
+          {groupPath(groups, group.id).join(" / ")}
+        </option>
+      )),
+    [groups, profile.kind],
+  );
   // A hop that was deleted (or now loops back here) stays visible so the user
   // sees what is wrong; saving drops it.
   const jumpChain = profile.jumpProfileIds ?? [];
-  const jumpNames = new Map(jumpChoices.map((p) => [p.id, describeJumpHost(p)]));
+  const jumpNames = useMemo(
+    () => new Map(jumpHostChoices(profile.id, profiles).map((p) => [p.id, describeJumpHost(p)])),
+    [profile.id, profiles],
+  );
 
   useEffect(() => {
     if (profile.kind !== "serial") return;
@@ -423,6 +430,15 @@ export function SessionDialog({
     name: profile.name.trim() || defaultName(),
     // Jump hosts only mean something on an SSH transport; drop any left over
     // from before the protocol was switched.
+    hostKeyAlias: isSshTransport(profile.kind) ? profile.hostKeyAlias?.trim() || null : null,
+    proxy:
+      isSshTransport(profile.kind) || profile.kind === "telnet" || profile.kind === "ftp"
+        ? profile.proxy?.trim() || null
+        : null,
+    askUsername: isSshTransport(profile.kind) && !!profile.askUsername,
+    ...(isSshTransport(profile.kind) && profile.askUsername
+      ? { username: null, password: null }
+      : {}),
     jumpProfileIds: isSshTransport(profile.kind) ? jumpChain : [],
     // Encoding and locale belong to terminal sessions; UTF-8 and "automatic"
     // are stored as nothing, so an untouched profile stays as it was.
@@ -604,11 +620,28 @@ export function SessionDialog({
     </section>
   );
 
+  const proxyField = (
+    <label className="session-field is-wide">
+      <span className="session-field-label">{t("session.proxy")}</span>
+      <input
+        {...RAW_TEXT_INPUT}
+        data-field="proxy"
+        ref={(element) => {
+          fieldRefs.current.proxy = element;
+        }}
+        value={profile.proxy ?? ""}
+        placeholder="http://proxy:8080 · socks5://127.0.0.1:1080"
+        onChange={(e) => patch({ proxy: e.target.value })}
+      />
+      <small>{t("session.proxyHint")}</small>
+    </label>
+  );
+
   // ProxyJump: tunnel this session through saved SSH sessions, first hop
   // first — the order is the path, so it is a list rather than one select.
   // Offered for SSH and SFTP alike, since both ride the same transport.
   const renderJumpHostField = () => {
-    const unused = jumpChoices.filter((p) => !jumpChain.includes(p.id));
+    const used = new Set(jumpChain);
     return (
       <>
         <div className="session-field is-wide">
@@ -646,11 +679,13 @@ export function SessionDialog({
             }}
           >
             <option value="">{t("session.jumpAdd")}</option>
-            {unused.map((p) => (
-              <option key={p.id} value={p.id}>
-                {describeJumpHost(p)}
-              </option>
-            ))}
+            {Array.from(jumpNames, ([id, name]) =>
+              used.has(id) ? null : (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ),
+            )}
           </select>
         </div>
         <div className="session-note is-wide">
@@ -863,36 +898,49 @@ export function SessionDialog({
   /** Editing a session that may already hold a secret the backend never sends back. */
   const editingSaved = Boolean(initial?.id);
 
-  /**
-   * What an empty secret box means. A new session's blank box means "ask me
-   * when connecting" (issue #88); an edited one's means "leave whatever is
-   * stored alone" — the backend reads `None` as keep. Neither the dialog nor
-   * the profile listing says whether anything is stored (saved secrets never
-   * reach the webview), so the wording must not claim one is.
-   */
-  const secretPlaceholder = (): string =>
-    editingSaved ? t("session.secretKept") : t("session.askOnConnect");
-
-  /**
-   * A way out of a stored secret: the backend reads an empty string as "clear
-   * this", but only a change event can send one, and a blank box cannot be
-   * emptied again. Shown for an edited session only, and phrased as an action
-   * plus "if any" because the dialog cannot tell whether one is stored.
-   */
-  const secretClearButton = (value: string | null | undefined, clear: () => void) => {
-    if (!editingSaved || value === "") return null;
+  // An untouched saved secret stays undefined. Clearing it explicitly sends
+  // the empty string, even though the field looked blank to begin with.
+  const renderSecret = (field: "password" | "passphrase") => {
+    const wide = isSshTransport(profile.kind);
+    const id = wide ? `session-${field}` : `session-${profile.kind}-password`;
+    const value = profile[field];
+    const update = (text: string) => patch({ [field]: text });
+    const placeholder = editingSaved
+      ? "session.secretKept"
+      : wide
+        ? "session.askOnConnect"
+        : profile.kind === "ftp"
+          ? "session.optionalAnonFtp"
+          : "session.optional";
     return (
-      <button type="button" className="btn" onClick={clear}>
-        {t("session.clearSecret")}
-      </button>
+      <>
+        <div className={wide ? "session-field is-wide" : "session-field"}>
+          <label className="session-field-label" htmlFor={id}>
+            {t(field === "password" ? "session.password" : "session.passphrase")}
+          </label>
+          <div className="serial-port-row">
+            <input
+              {...RAW_TEXT_INPUT}
+              id={id}
+              type="password"
+              value={value ?? ""}
+              placeholder={t(placeholder)}
+              onChange={(event) => update(event.target.value)}
+            />
+            {editingSaved && value !== "" && (
+              <button type="button" className="btn" onClick={() => update("")}>
+                {t("session.clearSecret")}
+              </button>
+            )}
+          </div>
+          {editingSaved && value === "" && (
+            <small className="session-field-hint">{t("session.secretWillClear")}</small>
+          )}
+        </div>
+        {renderSecretsHint()}
+      </>
     );
   };
-
-  /** Confirms that the clear is queued, because the blank box looks unchanged. */
-  const secretClearNote = (value: string | null | undefined) =>
-    editingSaved && value === "" ? (
-      <small className="session-field-hint">{t("session.secretWillClear")}</small>
-    ) : null;
 
   const browsePrivateKey = async () => {
     try {
@@ -924,32 +972,9 @@ export function SessionDialog({
         </select>
       </label>
 
-      {profile.auth === "password" && (
-        <>
-          <div className="session-field is-wide">
-            <label className="session-field-label" htmlFor="session-password">
-              {t("session.password")}
-            </label>
-            <div className="serial-port-row">
-              <input
-                {...RAW_TEXT_INPUT}
-                id="session-password"
-                type="password"
-                value={profile.password ?? ""}
-                // Left empty, the password is asked for at each connection
-                // (issue #88). Only a new session can say so: a saved password
-                // never reaches this dialog, so an existing one's empty field
-                // may hold one.
-                placeholder={secretPlaceholder()}
-                onChange={(event) => patch({ password: event.target.value })}
-              />
-              {secretClearButton(profile.password, () => patch({ password: "" }))}
-            </div>
-            {secretClearNote(profile.password)}
-          </div>
-          {renderSecretsHint()}
-        </>
-      )}
+      {(profile.auth ?? "password") === "password" &&
+        !profile.askUsername &&
+        renderSecret("password")}
 
       {profile.auth === "publicKey" && (
         <>
@@ -980,27 +1005,7 @@ export function SessionDialog({
               </button>
             </div>
           </div>
-          <div className="session-field is-wide">
-            <label className="session-field-label" htmlFor="session-passphrase">
-              {t("session.passphrase")}
-            </label>
-            <div className="serial-port-row">
-              <input
-                {...RAW_TEXT_INPUT}
-                id="session-passphrase"
-                type="password"
-                value={profile.passphrase ?? ""}
-                // An encrypted key asks for its passphrase during the
-                // handshake when this is left empty; that prompt is the
-                // authentication dialog, not this form.
-                placeholder={secretPlaceholder()}
-                onChange={(event) => patch({ passphrase: event.target.value })}
-              />
-              {secretClearButton(profile.passphrase, () => patch({ passphrase: "" }))}
-            </div>
-            {secretClearNote(profile.passphrase)}
-          </div>
-          {renderSecretsHint()}
+          {renderSecret("passphrase")}
         </>
       )}
     </>
@@ -1177,6 +1182,8 @@ export function SessionDialog({
     primaryAction();
   };
 
+  const connection = CONNECTIONS[profile.kind];
+  const protocol = PROTOCOLS.find((item) => item.kinds.includes(profile.kind)) ?? PROTOCOLS[0];
   const selectedPort = ports.find((port) => port.portName === profile.portName);
   const parityCode = profile.parity === "odd" ? "O" : profile.parity === "even" ? "E" : "N";
 
@@ -1209,7 +1216,7 @@ export function SessionDialog({
             }
             aria-hidden="true"
           >
-            <Icon name={protocolIcon(profile.kind)} />
+            <Icon name={protocol.icon} />
           </span>
           <div className="session-dialog-heading">
             <div className="session-dialog-title" id="session-dialog-title">
@@ -1246,9 +1253,8 @@ export function SessionDialog({
           <div className="session-form-grid">
             <div className="session-field is-wide">
               <div className="protocol-picker" role="radiogroup" aria-label={t("session.protocol")}>
-                {protocolOptions(t)
-                  .filter((option) => !sshOnly || option.kinds.includes("ssh"))
-                  .map((option) => {
+                {PROTOCOLS.filter((option) => !sshOnly || option.kinds.includes("ssh")).map(
+                  (option) => {
                     const active = option.kinds.includes(profile.kind);
                     // Keep the current sub-choice when the group already
                     // matches; otherwise select the option's default kind.
@@ -1280,53 +1286,52 @@ export function SessionDialog({
                         <span className="protocol-option-icon">
                           <Icon name={option.icon} />
                         </span>
-                        <span className="protocol-option-label">{option.label}</span>
-                        <small className="protocol-option-hint">{option.hint}</small>
+                        <span className="protocol-option-label">{t(option.label)}</span>
+                        <small className="protocol-option-hint">{t(option.hint)}</small>
                       </button>
                     );
-                  })}
+                  },
+                )}
               </div>
             </div>
           </div>
         </section>
 
-        {(profile.kind === "ssh" || profile.kind === "telnet") && (
-          <section className="session-section">
+        {connection && (
+          <section className="session-section" key={protocol.icon}>
             <div className="session-section-heading">
-              <Icon name="server" />
-              <span>
-                {profile.kind === "ssh"
-                  ? t("session.sshConnection")
-                  : t("session.telnetConnection")}
-              </span>
-              <small>
-                {profile.kind === "ssh" ? t("session.serverAndAuth") : t("session.telnetSubtitle")}
-              </small>
+              <Icon name={protocol.icon} />
+              <span>{t(connection.title)}</span>
+              <small>{t(connection.subtitle)}</small>
             </div>
             <div className="session-form-grid">
               <div className="session-field is-wide">
                 <span className="session-field-label">{t("session.protocol")}</span>
                 <div className="kind-picker">
-                  {(sshOnly ? ["ssh"] : (["ssh", "telnet"] as SessionKind[])).map((sub) => (
-                    <button
-                      key={sub}
-                      className={`kind-option${profile.kind === sub ? " is-active" : ""}`}
-                      onClick={() =>
-                        patch({
-                          kind: sub as SessionKind,
-                          // Swap the default port when it is still the old
-                          // default; keep a custom port untouched. The group
-                          // survives — SSH and Telnet share one category.
-                          port:
-                            profile.port === defaultPort(profile.kind)
-                              ? defaultPort(sub as SessionKind)
-                              : profile.port,
-                        })
-                      }
-                    >
-                      {sub === "ssh" ? "SSH" : "Telnet"}
-                    </button>
-                  ))}
+                  {protocol.kinds
+                    .filter((kind) => !sshOnly || kind === "ssh")
+                    .map((kind) => (
+                      <button
+                        key={kind}
+                        className={`kind-option${profile.kind === kind ? " is-active" : ""}`}
+                        onClick={() =>
+                          patch({
+                            kind,
+                            // Keep custom ports and groups within a category.
+                            port:
+                              profile.port === defaultPort(profile.kind)
+                                ? defaultPort(kind)
+                                : profile.port,
+                          })
+                        }
+                      >
+                        {kind === "sftp"
+                          ? t("session.sftpOverSsh")
+                          : kind === "ftp"
+                            ? t("session.ftp")
+                            : PROTOCOL_NAMES[kind]}
+                      </button>
+                    ))}
                 </div>
               </div>
 
@@ -1339,137 +1344,7 @@ export function SessionDialog({
                     fieldRefs.current.host = element;
                   }}
                   value={profile.host ?? ""}
-                  placeholder={profile.kind === "ssh" ? "example.com" : "192.168.1.1"}
-                  onChange={(event) => patch({ host: event.target.value })}
-                />
-              </label>
-
-              <label className="session-field">
-                <span className="session-field-label">{t("session.port")}</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={65535}
-                  data-field="port"
-                  ref={(element) => {
-                    fieldRefs.current.port = element;
-                  }}
-                  value={portText}
-                  placeholder={String(defaultPort(profile.kind) ?? "")}
-                  onChange={(event) => changePort(event.target.value)}
-                />
-              </label>
-
-              {profile.kind === "ssh" ? (
-                <>
-                  <label className="session-field">
-                    <span className="session-field-label">{t("session.username")}</span>
-                    <input
-                      {...RAW_TEXT_INPUT}
-                      value={profile.username ?? ""}
-                      placeholder="user"
-                      onChange={(event) => patch({ username: event.target.value })}
-                    />
-                  </label>
-
-                  {renderServerAuthFields()}
-                </>
-              ) : (
-                <>
-                  <label className="session-field">
-                    <span className="session-field-label">{t("session.username")}</span>
-                    <input
-                      {...RAW_TEXT_INPUT}
-                      value={profile.username ?? ""}
-                      placeholder={t("session.optional")}
-                      onChange={(event) => patch({ username: event.target.value })}
-                    />
-                  </label>
-                  <div className="session-field">
-                    <label className="session-field-label" htmlFor="session-telnet-password">
-                      {t("session.password")}
-                    </label>
-                    <div className="serial-port-row">
-                      <input
-                        {...RAW_TEXT_INPUT}
-                        id="session-telnet-password"
-                        type="password"
-                        value={profile.password ?? ""}
-                        // As for SSH, a saved password never reaches this
-                        // dialog, so only a new session can say "optional".
-                        placeholder={editingSaved ? t("session.secretKept") : t("session.optional")}
-                        onChange={(event) => patch({ password: event.target.value })}
-                      />
-                      {secretClearButton(profile.password, () => patch({ password: "" }))}
-                    </div>
-                    {secretClearNote(profile.password)}
-                  </div>
-                  {renderSecretsHint()}
-                  <div className="session-note is-wide">
-                    <Icon name="info" />
-                    <span>{t("session.telnetLoginNote")}</span>
-                  </div>
-                  {renderTextFields(false)}
-                  <div className="session-note is-wide">
-                    <Icon name="info" />
-                    <span>{t("session.telnetPortNote")}</span>
-                  </div>
-                  <div className="session-note is-warning is-wide">
-                    <Icon name="warning" />
-                    <span>{t("session.telnetWarning")}</span>
-                  </div>
-                </>
-              )}
-            </div>
-          </section>
-        )}
-
-        {(profile.kind === "sftp" || profile.kind === "ftp") && (
-          <section className="session-section">
-            <div className="session-section-heading">
-              <Icon name="folder" />
-              <span>{t("session.sftpConnection")}</span>
-              <small>
-                {profile.kind === "sftp" ? t("session.sftpSubtitle") : t("session.ftpSubtitle")}
-              </small>
-            </div>
-            <div className="session-form-grid">
-              <div className="session-field is-wide">
-                <span className="session-field-label">{t("session.protocol")}</span>
-                <div className="kind-picker">
-                  {(["sftp", "ftp"] as SessionKind[]).map((sub) => (
-                    <button
-                      key={sub}
-                      className={`kind-option${profile.kind === sub ? " is-active" : ""}`}
-                      onClick={() =>
-                        patch({
-                          kind: sub,
-                          // Swap the default port when it is still the old
-                          // default; keep a custom port untouched. The group
-                          // survives — FTP and SFTP share one category.
-                          port:
-                            profile.port === defaultPort(profile.kind)
-                              ? defaultPort(sub)
-                              : profile.port,
-                        })
-                      }
-                    >
-                      {sub === "sftp" ? t("session.sftpOverSsh") : t("session.ftp")}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <label className="session-field">
-                <span className="session-field-label">{t("session.host")}</span>
-                <input
-                  {...RAW_TEXT_INPUT}
-                  data-field="host"
-                  ref={(element) => {
-                    fieldRefs.current.host = element;
-                  }}
-                  value={profile.host ?? ""}
-                  placeholder={profile.kind === "sftp" ? "sftp.example.com" : "ftp.example.com"}
+                  placeholder={connection.host}
                   onChange={(event) => patch({ host: event.target.value })}
                 />
               </label>
@@ -1494,48 +1369,43 @@ export function SessionDialog({
                 <span className="session-field-label">{t("session.username")}</span>
                 <input
                   {...RAW_TEXT_INPUT}
+                  disabled={isSshTransport(profile.kind) && profile.askUsername}
                   value={profile.username ?? ""}
-                  placeholder={profile.kind === "sftp" ? "user" : "anonymous"}
+                  placeholder={
+                    profile.kind === "telnet"
+                      ? t("session.optional")
+                      : profile.kind === "ftp"
+                        ? "anonymous"
+                        : "user"
+                  }
                   onChange={(event) => patch({ username: event.target.value })}
                 />
               </label>
 
-              {profile.kind === "sftp" ? (
+              {isSshTransport(profile.kind) ? renderServerAuthFields() : renderSecret("password")}
+              {profile.kind === "ftp" && proxyField}
+              {profile.kind === "sftp" && renderJumpHostField()}
+              {profile.kind === "telnet" && (
                 <>
-                  {renderServerAuthFields()}
-                  {renderJumpHostField()}
-                </>
-              ) : (
-                <>
-                  <div className="session-field">
-                    <label className="session-field-label" htmlFor="session-ftp-password">
-                      {t("session.password")}
-                    </label>
-                    <div className="serial-port-row">
-                      <input
-                        {...RAW_TEXT_INPUT}
-                        id="session-ftp-password"
-                        type="password"
-                        value={profile.password ?? ""}
-                        // "Optional for anonymous FTP" is only true of a profile
-                        // with nothing saved; an edited one may hold a password
-                        // the backend will not send back.
-                        placeholder={
-                          editingSaved ? t("session.secretKept") : t("session.optionalAnonFtp")
-                        }
-                        onChange={(event) => patch({ password: event.target.value })}
-                      />
-                      {secretClearButton(profile.password, () => patch({ password: "" }))}
-                    </div>
-                    {secretClearNote(profile.password)}
+                  {proxyField}
+                  <div className="session-note is-wide">
+                    <Icon name="info" />
+                    <span>{t("session.telnetLoginNote")}</span>
                   </div>
-                  {renderSecretsHint()}
-
-                  <div className="session-note is-warning is-wide">
-                    <Icon name="warning" />
-                    <span>{t("session.ftpWarning")}</span>
+                  {renderTextFields(false)}
+                  <div className="session-note is-wide">
+                    <Icon name="info" />
+                    <span>{t("session.telnetPortNote")}</span>
                   </div>
                 </>
+              )}
+              {!isSshTransport(profile.kind) && (
+                <div className="session-note is-warning is-wide">
+                  <Icon name="warning" />
+                  <span>
+                    {t(profile.kind === "ftp" ? "session.ftpWarning" : "session.telnetWarning")}
+                  </span>
+                </div>
               )}
             </div>
           </section>
@@ -1547,6 +1417,9 @@ export function SessionDialog({
             open={Boolean(
               initial?.jumpProfileIds?.length ||
                 initial?.forwards?.length ||
+                initial?.hostKeyAlias ||
+                initial?.askUsername ||
+                initial?.proxy ||
                 initial?.locale ||
                 (initial?.encoding && initial.encoding !== "UTF-8") ||
                 initial?.backspace === "controlH",
@@ -1556,6 +1429,31 @@ export function SessionDialog({
               <Icon name="chevron-right" />
               {t("session.advanced")}
             </summary>
+            <div className="session-form-grid">
+              <label className="session-check is-wide">
+                <input
+                  type="checkbox"
+                  data-field="askUsername"
+                  checked={!!profile.askUsername}
+                  onChange={(e) => patch({ askUsername: e.target.checked })}
+                />
+                <span>{t("session.askUsername")}</span>
+              </label>
+              <label className="session-field is-wide">
+                <span className="session-field-label">{t("session.hostKeyAlias")}</span>
+                <input
+                  {...RAW_TEXT_INPUT}
+                  data-field="hostKeyAlias"
+                  ref={(element) => {
+                    fieldRefs.current.hostKeyAlias = element;
+                  }}
+                  value={profile.hostKeyAlias ?? ""}
+                  placeholder={profile.host || "HostKeyAlias"}
+                  onChange={(e) => patch({ hostKeyAlias: e.target.value })}
+                />
+              </label>
+              {proxyField}
+            </div>
             {profile.kind === "ssh" && (
               <div className="session-form-grid">
                 {renderJumpHostField()}
@@ -1829,11 +1727,7 @@ export function SessionDialog({
                 <option value="">
                   {t("session.noGroup", { section: sectionLabel(profile.kind, t) })}
                 </option>
-                {groupChoices.map(({ group }) => (
-                  <option key={group.id} value={group.id}>
-                    {groupPath(groups, group.id).join(" / ")}
-                  </option>
-                ))}
+                {groupChoices}
               </select>
               {groupChoices.length === 0 && (
                 <small className="session-field-hint">{t("session.groupHint")}</small>

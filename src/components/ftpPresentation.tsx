@@ -21,7 +21,7 @@ import {
   type FileSelection,
   type SelectMode,
 } from "../fileBatch";
-import { sortFileEntries, toggleFileSort, type SortKey } from "../fileSort";
+import { toggleFileSort, type SortKey } from "../fileSort";
 import { type PaneSide } from "../paneDrop";
 import { IS_MAC } from "../platform";
 import { useStore, type Tab } from "../store";
@@ -39,21 +39,13 @@ import {
 } from "./panels/filerPresentation";
 import { Icon } from "./icons";
 import { SortIndicator } from "./SortIndicator";
-import { useFileListKeyboard } from "./useFileListKeyboard";
+import { rowPitch, useFileListKeyboard, useVisibleFiles } from "./useFileListKeyboard";
 import { VirtualFileRows } from "./VirtualFileRows";
 
 /** Pointer travel before a press on a row turns into a drag. */
 export const DRAG_THRESHOLD = 5;
 
-/**
- * Row pitch of the dual-pane lists, from the panel font size. This is the
- * stylesheet's `--list-row-pitch` written out in JS — max(24px, panel font +
- * 10px) plus the 2px gap — because the virtualiser positions rows with this
- * number while the CSS sizes them with that token. The Filer's own
- * virtualiser uses the same formula (see FilerPanel); the two numbers have to
- * agree or a listing over the virtualization threshold scatters its rows.
- */
-export const rowPitch = (panelFontSize: number): number => Math.max(24, panelFontSize + 10) + 2;
+export { rowPitch };
 
 /**
  * Whether the filter removed every row of a listing that does have rows. The
@@ -109,6 +101,7 @@ export interface FileBrowserProps {
    * harnesses that mount the browser without a pane behind it.
    */
   notice?: string | null;
+  directoryNotice?: ReactNode;
   actions?: ReactNode;
   side: PaneSide;
   /** The scrolling row list, for the drag's edge auto-scroll; see FtpPane. */
@@ -157,6 +150,7 @@ export function FileBrowser({
   loading,
   error,
   notice,
+  directoryNotice,
   actions,
   side,
   listRef,
@@ -193,13 +187,8 @@ export function FileBrowser({
   useEffect(() => {
     setFilter("");
   }, [path]);
-  const sortedEntries = useMemo(() => {
-    const sorted = sortFileEntries(entries, sort);
-    const needle = filter.trim().toLowerCase();
-    return needle === ""
-      ? sorted
-      : sorted.filter((entry) => entry.name.toLowerCase().includes(needle));
-  }, [entries, sort, filter]);
+  const sortedEntries = useVisibleFiles(entries, sort, filter);
+  const picked = useMemo(() => new Set(selection.paths), [selection.paths]);
   // The listing as shown, which is what a Shift-click range spans.
   const order = useMemo(() => sortedEntries.map((entry) => entry.path), [sortedEntries]);
   // The virtualiser and the keyboard's scroll maths both need the same pitch
@@ -327,6 +316,7 @@ export function FileBrowser({
         />
       </div>
 
+      {directoryNotice}
       {entries.length > 0 && (
         <div className="filer-filter-row">
           <Icon name="search" className="filer-filter-icon" aria-hidden="true" />
@@ -376,49 +366,28 @@ export function FileBrowser({
           says what a click will do. `data-sort-key` is the stable handle a
           caller selects a caption by, the way FilerPanel's captions carry. */}
       <div className="ftp-browser-columns" ref={columnsRef}>
-        <button
-          type="button"
-          className={sort.key === "name" ? "is-sorted" : undefined}
-          data-sort-key="name"
-          onClick={() => sortBy("name")}
-          aria-sort={
-            sort.key === "name" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"
-          }
-        >
-          {t("session.name")}
-          <SortIndicator sort={sort} column="name" />
-          <span className="sr-only">{t("filer.sortByName")}</span>
-        </button>
-        <button
-          type="button"
-          className={sort.key === "size" ? "is-sorted" : undefined}
-          data-sort-key="size"
-          onClick={() => sortBy("size")}
-          aria-sort={
-            sort.key === "size" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"
-          }
-        >
-          {t("filer.size")}
-          <SortIndicator sort={sort} column="size" />
-          <span className="sr-only">{t("filer.sortBySize")}</span>
-        </button>
-        <button
-          type="button"
-          className={sort.key === "modified" ? "is-sorted" : undefined}
-          data-sort-key="modified"
-          onClick={() => sortBy("modified")}
-          aria-sort={
-            sort.key === "modified"
-              ? sort.direction === "asc"
-                ? "ascending"
-                : "descending"
-              : "none"
-          }
-        >
-          {t("filer.modified")}
-          <SortIndicator sort={sort} column="modified" />
-          <span className="sr-only">{t("filer.sortByModified")}</span>
-        </button>
+        {(
+          [
+            ["name", "session.name", "filer.sortByName"],
+            ["size", "filer.size", "filer.sortBySize"],
+            ["modified", "filer.modified", "filer.sortByModified"],
+          ] as const
+        ).map(([key, label, hint]) => (
+          <button
+            key={key}
+            type="button"
+            className={sort.key === key ? "is-sorted" : undefined}
+            data-sort-key={key}
+            onClick={() => sortBy(key)}
+            aria-sort={
+              sort.key === key ? (sort.direction === "asc" ? "ascending" : "descending") : "none"
+            }
+          >
+            {t(label)}
+            <SortIndicator sort={sort} column={key} />
+            <span className="sr-only">{t(hint)}</span>
+          </button>
+        ))}
       </div>
 
       {/* A failed operation keeps the listing it happened to: the message
@@ -455,8 +424,10 @@ export function FileBrowser({
         }}
       >
         {error && <div className="ftp-browser-message is-error">{error}</div>}
-        {!error && loading && <div className="ftp-browser-message">{t("ftp.loading")}</div>}
-        {!error && !loading && entries.length === 0 && (
+        {!error && loading && !directoryNotice && (
+          <div className="ftp-browser-message">{t("ftp.loading")}</div>
+        )}
+        {!error && !loading && path && entries.length === 0 && (
           <div className="ftp-browser-message">{t("ftp.emptyFolder")}</div>
         )}
         {filteredEmpty && (
@@ -487,7 +458,7 @@ export function FileBrowser({
                 position={index + 1}
                 total={sortedEntries.length}
                 side={side}
-                selected={selection.paths.includes(entry.path)}
+                selected={picked.has(entry.path)}
                 dragSource={draggingPath === entry.path}
                 dropTarget={
                   dropHover != null && dropHover.side === side && dropHover.dir === entry.path
@@ -507,11 +478,11 @@ export function FileBrowser({
       </div>
       <div className="ftp-browser-footer">
         <span>
-          {t("ftp.items", { count: entries.length })}
+          {path && t("ftp.items", { count: entries.length })}
           {selection.paths.length > 1 &&
             ` · ${t("filer.selectedCount", { count: selection.paths.length })}`}
         </span>
-        <span>{loading ? t("ftp.loading") : path}</span>
+        <span>{loading && !directoryNotice ? t("ftp.loading") : path}</span>
       </div>
     </section>
   );

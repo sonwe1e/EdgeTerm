@@ -7,6 +7,8 @@ import type { FileEntry, ThemeMode } from "../../types";
 import { FileIcon } from "../FileIcon";
 import { FilerEntryKind, TransferState } from "./filerTypes";
 
+export const filerOptionId = (path: string) => `filer-option-${encodeURIComponent(path)}`;
+
 /** Pointer travel before a press on an entry turns into a drag out. */
 export const DRAG_OUT_THRESHOLD = 5;
 
@@ -141,6 +143,7 @@ export const FilerRow = memo(function FilerRow({
         cursor ? " is-cursor" : ""
       }${draggingOut ? " is-dragging-out" : ""}${dropTarget ? " is-drop-target" : ""}`}
       role="option"
+      id={filerOptionId(entry.path)}
       // Where a drag of other rows may land. Only a folder can take one; the
       // drag hook reads this attribute from the element under the pointer.
       {...(entry.isDir ? { "data-drop-folder": entry.path } : {})}

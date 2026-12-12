@@ -148,10 +148,11 @@ export const commands = {
 	zmodemCreateFile: (path: string) => __TAURI_INVOKE<null>("zmodem_create_file", { path }),
 	zmodemFinishFile: (path: string, size: number) => __TAURI_INVOKE<null>("zmodem_finish_file", { path, size }),
 	sftpHome: (id: string) => __TAURI_INVOKE<string>("sftp_home", { id }),
-	sftpList: (id: string, path: string) => __TAURI_INVOKE<DirListing>("sftp_list", { id, path }),
+	sftpList: (id: string, path: string, limit: number | null) => __TAURI_INVOKE<DirListing_Serialize>("sftp_list", { id, path, limit }),
 	sftpMkdir: (id: string, path: string) => __TAURI_INVOKE<null>("sftp_mkdir", { id, path }),
 	sftpCreateFile: (id: string, path: string) => __TAURI_INVOKE<null>("sftp_create_file", { id, path }),
 	sftpRemove: (id: string, path: string, isDir: boolean, recursive: boolean) => __TAURI_INVOKE<null>("sftp_remove", { id, path, isDir, recursive }),
+	sftpChmod: (id: string, path: string, mode: number) => __TAURI_INVOKE<null>("sftp_chmod", { id, path, mode }),
 	sftpRename: (id: string, from: string, to: string) => __TAURI_INVOKE<null>("sftp_rename", { id, from, to }),
 	/**
 	 *  Interrupts pending I/O and asks the background worker to remove its owned
@@ -276,7 +277,7 @@ export const commands = {
 	 *  directory report from one a remote shell sent through a hand-typed ssh.
 	 */
 	localHostname: () => __TAURI_INVOKE<string>("local_hostname"),
-	localList: (path: string) => __TAURI_INVOKE<DirListing>("local_list", { path }),
+	localList: (path: string, limit: number | null) => __TAURI_INVOKE<DirListing_Serialize>("local_list", { path, limit }),
 	localParent: (path: string) => __TAURI_INVOKE<string>("local_parent", { path }),
 	localMkdir: (path: string) => __TAURI_INVOKE<null>("local_mkdir", { path }),
 	localCreateFile: (path: string) => __TAURI_INVOKE<null>("local_create_file", { path }),
@@ -438,6 +439,7 @@ export const commands = {
 	 */
 	localCopyInto: (source: string, destination: string, onProgress: Channel<TransferProgress>) => __TAURI_INVOKE<LocalCopySummary>("local_copy_into", { source, destination, onProgress }),
 	localRename: (from: string, to: string) => __TAURI_INVOKE<null>("local_rename", { from, to }),
+	localMoveNoReplace: (from: string, to: string) => __TAURI_INVOKE<null>("local_move_no_replace", { from, to }),
 	/**
 	 *  Deletes one local entry. `recursive` is set only after the user confirmed
 	 *  that a folder's contents go with it; moving the walk off the async runtime
@@ -711,9 +713,18 @@ export type DiffRow = {
 	rightEnding: string | null,
 };
 
-export type DirListing = {
+export type DirListing = DirListing_Serialize | DirListing_Deserialize;
+
+export type DirListing_Deserialize = {
 	path: string,
 	entries: FileEntry[],
+	truncated?: boolean,
+};
+
+export type DirListing_Serialize = {
+	path: string,
+	entries: FileEntry[],
+	truncated?: boolean,
 };
 
 export type Direction = "local" | "remote" |
@@ -981,7 +992,41 @@ export type HistoryStats = {
  *  `known_hosts`. The frontend shows this to the user, who may accept the new
  *  key (see `accept_host_key`) and reconnect.
  */
-export type HostKeyChange = {
+export type HostKeyChange = HostKeyChange_Serialize | HostKeyChange_Deserialize;
+
+/**
+ *  An SSH host whose key no longer matches the one recorded for it in
+ *  `known_hosts`. The frontend shows this to the user, who may accept the new
+ *  key (see `accept_host_key`) and reconnect.
+ */
+export type HostKeyChange_Deserialize = {
+	hostKeyAlias: string | null,
+	host: string,
+	port: number,
+	/**  Algorithm name of the key the server presented, e.g. `ssh-ed25519`. */
+	keyType: string,
+	/**  `SHA256:…` fingerprint of that key, for the user to verify. */
+	fingerprint: string,
+	/**
+	 *  The presented key as an OpenSSH public key line; accepting records
+	 *  exactly this key, not whatever the server sends next time.
+	 */
+	publicKey: string,
+	/**  Path of the `known_hosts` file holding the conflicting entry. */
+	knownHosts: string,
+	/**  Line of the conflicting entry in that file. */
+	line: number,
+	/**  One-line explanation for the terminal and status bar. */
+	message: string,
+};
+
+/**
+ *  An SSH host whose key no longer matches the one recorded for it in
+ *  `known_hosts`. The frontend shows this to the user, who may accept the new
+ *  key (see `accept_host_key`) and reconnect.
+ */
+export type HostKeyChange_Serialize = {
+	hostKeyAlias?: string | null,
 	host: string,
 	port: number,
 	/**  Algorithm name of the key the server presented, e.g. `ssh-ed25519`. */
@@ -1094,7 +1139,7 @@ export type KeyCheck_Deserialize = {
 	 *  The host-key decision to put to the user, when the outcome is
 	 *  `hostKeyChanged`.
 	 */
-	change: HostKeyChange | null,
+	change: HostKeyChange_Deserialize | null,
 };
 
 /**  A check's conclusion with the detail the dialog shows next to it. */
@@ -1106,7 +1151,7 @@ export type KeyCheck_Serialize = {
 	 *  The host-key decision to put to the user, when the outcome is
 	 *  `hostKeyChanged`.
 	 */
-	change?: HostKeyChange | null,
+	change?: HostKeyChange_Serialize | null,
 };
 
 /**
@@ -1254,7 +1299,19 @@ export type Npu = {
  *  What `open_session` produced: a live session, or a decision the user has
  *  to make before one can be opened.
  */
-export type OpenSessionOutcome = { status: "connected"; info: SessionInfo } | { status: "hostKeyChanged"; change: HostKeyChange };
+export type OpenSessionOutcome = OpenSessionOutcome_Serialize | OpenSessionOutcome_Deserialize;
+
+/**
+ *  What `open_session` produced: a live session, or a decision the user has
+ *  to make before one can be opened.
+ */
+export type OpenSessionOutcome_Deserialize = ({ status: "connected"; info: SessionInfo }) & { change?: never } | ({ status: "hostKeyChanged"; change: HostKeyChange_Deserialize }) & { info?: never };
+
+/**
+ *  What `open_session` produced: a live session, or a decision the user has
+ *  to make before one can be opened.
+ */
+export type OpenSessionOutcome_Serialize = ({ status: "connected"; info: SessionInfo }) & { change?: never } | ({ status: "hostKeyChanged"; change: HostKeyChange_Serialize }) & { info?: never };
 
 export type PortDiscovery = {
 	status: string,
@@ -1524,6 +1581,10 @@ export type SessionProfile_Deserialize = {
 	password?: string | null,
 	privateKeyPath?: string | null,
 	passphrase?: string | null,
+	/**  An outbound HTTP CONNECT or SOCKS5 endpoint, without credentials. */
+	proxy?: string | null,
+	hostKeyAlias?: string | null,
+	askUsername?: boolean,
 	/**
 	 *  Saved SSH / SFTP profiles to tunnel through (OpenSSH's `ProxyJump`),
 	 *  **first hop first**: each is opened inside a `direct-tcpip` channel of
@@ -1614,6 +1675,10 @@ export type SessionProfile_Serialize = {
 	password: string | null,
 	privateKeyPath: string | null,
 	passphrase: string | null,
+	/**  An outbound HTTP CONNECT or SOCKS5 endpoint, without credentials. */
+	proxy?: string | null,
+	hostKeyAlias?: string | null,
+	askUsername?: boolean,
 	/**
 	 *  Saved SSH / SFTP profiles to tunnel through (OpenSSH's `ProxyJump`),
 	 *  **first hop first**: each is opened inside a `direct-tcpip` channel of
@@ -1649,6 +1714,7 @@ export type SshConfigEntry_Deserialize = {
 	alias: string,
 	host: string,
 	port: number,
+	hostKeyAlias?: string | null,
 	username: string,
 	auth: AuthKind,
 	privateKeyPath?: string | null,
@@ -1677,6 +1743,7 @@ export type SshConfigEntry_Serialize = {
 	alias: string,
 	host: string,
 	port: number,
+	hostKeyAlias?: string | null,
 	username: string,
 	auth: AuthKind,
 	privateKeyPath?: string | null,

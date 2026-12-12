@@ -198,6 +198,9 @@ export function SshConfigImportDialog({ preview, onClose }: Props) {
               </span>
               <span className="ssh-import-target" title={target(entry)}>
                 {target(entry)}
+                {entry.hostKeyAlias && (
+                  <span className="ssh-import-via"> HostKeyAlias {entry.hostKeyAlias}</span>
+                )}
                 {entry.jumps.length === 1 && (
                   <span className="ssh-import-via">
                     {t("sshImport.viaJump", { jump: entry.jumps[0] })}

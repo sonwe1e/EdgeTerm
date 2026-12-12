@@ -1,3 +1,4 @@
+import { readJsonSetting, saveSetting } from "./settingsStorage";
 import { FILER_SIZE_VISIBLE_KEY } from "./persistKeys";
 
 /**
@@ -17,17 +18,9 @@ import { FILER_SIZE_VISIBLE_KEY } from "./persistKeys";
 
 /** Missing, malformed and old settings keep the size visible. */
 export function loadFilerSizeVisible(): boolean {
-  try {
-    return JSON.parse(localStorage.getItem(FILER_SIZE_VISIBLE_KEY) ?? "true") !== false;
-  } catch {
-    return true;
-  }
+  return readJsonSetting(FILER_SIZE_VISIBLE_KEY) !== false;
 }
 
 export function saveFilerSizeVisible(visible: boolean): void {
-  try {
-    localStorage.setItem(FILER_SIZE_VISIBLE_KEY, JSON.stringify(visible));
-  } catch {
-    // Storage full or blocked; the in-session choice still applies.
-  }
+  saveSetting(FILER_SIZE_VISIBLE_KEY, visible);
 }

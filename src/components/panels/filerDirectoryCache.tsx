@@ -1,4 +1,5 @@
 import { useStore } from "../../store";
+import { DIRECTORY_PREVIEW_LIMIT } from "../../directoryListing";
 import type { FileEntry } from "../../types";
 import { rememberLocalFilerPath, rememberWorkspaceDirectory } from "../../workspaceDirectories";
 
@@ -23,9 +24,17 @@ export const lastPaths = new Map<string, string>();
  */
 const LISTING_CACHE_LIMIT = 24;
 
-export const listingCache = new Map<string, FileEntry[]>();
+export const listingCache = new Map<string, { path: string; entries: FileEntry[] }>();
 
 export const listingKey = (source: string, path: string) => `${source}\u0000${path}`;
+
+export function forgetListing(source: string, requested: string, path: string) {
+  const requestedKey = listingKey(source, requested);
+  for (const [key, listing] of listingCache) {
+    if (key === requestedKey || (key.startsWith(source + "\u0000") && listing.path === path))
+      listingCache.delete(key);
+  }
+}
 
 export const rememberListing = (
   source: string,
@@ -35,7 +44,7 @@ export const rememberListing = (
 ) => {
   for (const key of new Set([listingKey(source, requested), listingKey(source, path)])) {
     listingCache.delete(key);
-    listingCache.set(key, entries);
+    if (entries.length <= DIRECTORY_PREVIEW_LIMIT) listingCache.set(key, { path, entries });
   }
   while (listingCache.size > LISTING_CACHE_LIMIT) {
     listingCache.delete(listingCache.keys().next().value as string);

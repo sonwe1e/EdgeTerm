@@ -1,3 +1,4 @@
+import { DIRECTORY_PREVIEW_LIMIT } from "../../directoryListing";
 import { act, createElement as h } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +15,7 @@ vi.mock("../../api", async (original) => ({
   localList: vi.fn(),
   localCreateFile: vi.fn(async () => {}),
   localRename: vi.fn(async () => {}),
+  localMoveNoReplace: vi.fn(async () => {}),
   onRemoteEditState: async () => () => {},
 }));
 
@@ -131,9 +133,9 @@ describe.each(["Enter", "Escape"])("Filer keeps IME %s inside the input method",
     type(input, "/ime/中文");
     await press(input, key, true);
     expect(host.querySelector(".filer-path-edit")).toBe(input);
-    expect(api.localList).not.toHaveBeenCalledWith("/ime/中文");
+    expect(api.localList).not.toHaveBeenCalledWith("/ime/中文", DIRECTORY_PREVIEW_LIMIT);
     await press(input, "Enter");
-    expect(api.localList).toHaveBeenCalledWith("/ime/中文");
+    expect(api.localList).toHaveBeenCalledWith("/ime/中文", DIRECTORY_PREVIEW_LIMIT);
   });
 
   it("does not create or discard a file name while composing", async () => {
@@ -218,7 +220,7 @@ describe("Filer inline create completion", () => {
       await submitNewFile("new.txt");
       expect(api.localCreateFile).toHaveBeenCalledExactlyOnceWith("/ime/sub/new.txt");
       await click(host.querySelector('.filer-crumb[title="/ime"]')!);
-      expect(api.localList).toHaveBeenLastCalledWith("/ime");
+      expect(api.localList).toHaveBeenLastCalledWith("/ime", DIRECTORY_PREVIEW_LIMIT);
 
       await act(async () => {
         if (fails) create.reject(new Error("obsolete create failure"));
@@ -355,11 +357,11 @@ describe("Filer inline move completion", () => {
   it("reports a move that finishes after navigation on the status line", async () => {
     useListing();
     const move = deferred<void>();
-    vi.mocked(api.localRename).mockReturnValueOnce(move.promise);
+    vi.mocked(api.localMoveNoReplace).mockReturnValueOnce(move.promise);
 
     await mount();
     await dragOnto("original.txt", "sub");
-    expect(api.localRename).toHaveBeenCalledExactlyOnceWith(
+    expect(api.localMoveNoReplace).toHaveBeenCalledExactlyOnceWith(
       "/ime/original.txt",
       "/ime/sub/original.txt",
     );
@@ -374,7 +376,7 @@ describe("Filer inline move completion", () => {
   it("keeps a same-folder move failure on the panel's error line", async () => {
     useListing();
     const move = deferred<void>();
-    vi.mocked(api.localRename).mockReturnValueOnce(move.promise);
+    vi.mocked(api.localMoveNoReplace).mockReturnValueOnce(move.promise);
 
     await mount();
     await dragOnto("original.txt", "sub");
