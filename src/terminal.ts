@@ -578,6 +578,11 @@ export class TerminalController {
     });
 
     this.commands = new TerminalCommands({
+      onCommandMarker: () => {
+        // An OSC exit report can arrive after the last visible cell was painted.
+        this.lineGutter.invalidateGutter();
+        this.queueViewportSync();
+      },
       get disposed() {
         return owner.disposed;
       },

@@ -23,6 +23,7 @@ vi.mock("./platform", () => ({
 
 import { TerminalController } from "./terminal";
 import { TerminalFind } from "./terminalFind";
+import { searchRegex } from "./terminalRegex";
 import {
   compileQuery,
   DEFAULT_FIND_OPTIONS,
@@ -47,6 +48,34 @@ const offsets = (text: string, query: string, opts = options()) =>
   findInText(text, compileQuery(query, opts), opts.wholeWord).map(([s]) => s);
 
 describe("matching a line", () => {
+  it("stops once highlights and the regex target are known, except for backward wrap", () => {
+    const tail = vi.fn(() => "x");
+    const request = {
+      source: "x",
+      flags: "g",
+      wholeWord: false,
+      incremental: false,
+      forward: false,
+      refresh: false,
+      lines: [
+        { row: 0, text: "x".repeat(1000), min: 0, max: 1000 },
+        {
+          row: 1,
+          get text() {
+            return tail();
+          },
+          min: 0,
+          max: 1,
+        },
+      ],
+      selection: { start: { row: 0, offset: 8 }, end: { row: 0, offset: 9 } },
+    };
+    expect(searchRegex(request).target?.start).toBe(7);
+    expect(searchRegex({ ...request, refresh: true }).target?.start).toBe(8);
+    expect(tail).not.toHaveBeenCalled();
+    expect(searchRegex({ ...request, selection: null }).target?.row).toBe(1);
+  });
+
   it("ignores case unless Match Case is on", () => {
     expect(matches("Error error ERROR", "error")).toEqual(["Error", "error", "ERROR"]);
     expect(matches("Error error ERROR", "error", options({ caseSensitive: true }))).toEqual([
@@ -143,9 +172,74 @@ describe("finding in the buffer", () => {
       find.find("x", options(), true, true);
       expect(last()).toEqual({ resultCount: 1000, resultIndex: 0 });
       expect(searched).toBeLessThanOrEqual(1001);
+      term.select(0, 35, 1);
+      searched = 0;
+      find.find("x", options(), true, false);
+      expect(term.getSelectionPosition()?.start).toEqual({ x: 2, y: 35 });
+      expect(searched).toBeLessThanOrEqual(2);
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it.each([false, true])(
+    "reuses unchanged hits and invalidates on output (regex %s)",
+    async (regex) => {
+      const { term, find, last } = setup();
+      await write(term, lines("one foo", "two", "foo foo"));
+      const opts = options({ regex });
+      await find.find("foo", opts, true, true);
+      const spy = vi.spyOn(find as unknown as { matchesIn: () => void }, "matchesIn");
+      const events: SearchResults[] = [];
+      const sub = find.onResults((result) => events.push(result));
+      term.select(0, 2, 3);
+      await find.find("foo", opts, true, false);
+      await find.find("foo", opts, false, false);
+      expect(events.map((event) => event.resultIndex)).toEqual([2, 1]);
+      expect(spy).not.toHaveBeenCalled();
+      sub.dispose();
+      spy.mockRestore();
+      await write(term, " foo");
+      find.bufferChanged();
+      await find.find("foo", opts, true, false);
+      expect(last().resultCount).toBe(4);
+    },
+  );
+
+  it("resumes beyond the highlight cap without changing overlapping match boundaries", async () => {
+    const { term, find } = setup(80);
+    await write(term, "a".repeat(2400));
+    find.find("aa", options(), true, true);
+    const spy = vi.spyOn(find as unknown as { toSpan: () => void }, "toSpan");
+    try {
+      term.select(0, 25, 1);
+      find.find("aa", options(), true, false);
+      expect(term.getSelectionPosition()?.start).toEqual({ x: 2, y: 25 });
+      find.find("aa", options(), true, false);
+      expect(term.getSelectionPosition()?.start).toEqual({ x: 4, y: 25 });
+      expect(spy.mock.calls.length).toBeLessThanOrEqual(3);
+      term.select(0, 25, 1);
+      find.find("aa", options(), true, false);
+      expect(term.getSelectionPosition()?.start).toEqual({ x: 2, y: 25 });
+      find.find("aaa", options(), true, true);
+      expect(term.getSelectionPosition()?.start).toEqual({ x: 4, y: 25 });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("steps outside the highlighted prefix and wraps backward on wrapped text", async () => {
+    const { term, find, last } = setup(80);
+    await write(term, "x ".repeat(1003));
+    find.find("x", options(), true, true);
+    find.find("x", options(), false, false);
+    expect(last()).toEqual({ resultCount: 1000, resultIndex: -1 });
+    expect(term.getSelectionPosition()?.start).toEqual({ x: 4, y: 25 });
+    find.find("x", options(), false, false);
+    expect(term.getSelectionPosition()?.start).toEqual({ x: 2, y: 25 });
+    find.find("x", options(), true, false);
+    find.find("x", options(), true, false);
+    expect(last().resultIndex).toBe(0);
   });
 
   it("counts the matches and selects the first", async () => {
@@ -198,6 +292,19 @@ describe("finding in the buffer", () => {
       start: { x: 2, y: 0 },
       end: { x: 4, y: 0 },
     });
+  });
+
+  it("resumes cell mapping across combined and wide text and resets after a rewrite", async () => {
+    const { term, find } = setup();
+    await write(term, "e\u0301中文x x");
+    find.find("x", options(), true, true);
+    expect(term.getSelectionPosition()?.start.x).toBe(5);
+    find.find("x", options(), true, false);
+    expect(term.getSelectionPosition()?.start.x).toBe(7);
+    await write(term, "\rabcdefghx");
+    find.bufferChanged();
+    find.find("x", options(), true, true);
+    expect(term.getSelectionPosition()?.start.x).toBe(8);
   });
 
   it("matches across a wrapped row", async () => {

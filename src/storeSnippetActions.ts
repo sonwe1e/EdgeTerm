@@ -1,23 +1,7 @@
 import type { StateCreator } from "zustand";
 
-import {
-  MAX_COMMAND_LENGTH,
-  MAX_NAME_LENGTH,
-  MAX_SNIPPETS,
-  loadSnippets,
-  saveSnippets,
-  type Snippet,
-} from "./snippets";
+import { cleanSnippet, MAX_SNIPPETS, loadSnippets, saveSnippets, type Snippet } from "./snippets";
 import type { AppStore } from "./storeTypes";
-
-/** The stored form of a name: no control characters, no padding, within the cap. */
-const cleanSnippetName = (name: string): string =>
-  name
-    .replace(/[\u0000-\u001f\u007f]/g, "")
-    .trim()
-    .slice(0, MAX_NAME_LENGTH);
-
-const cleanSnippetCommand = (command: string): string => command.slice(0, MAX_COMMAND_LENGTH);
 
 /** Why adding a command would not land, or null when it would. */
 export type SnippetAddProblem = "empty" | "nameTaken" | "limit";
@@ -33,9 +17,9 @@ export function snippetAddProblem(
   name: string,
   command: string,
 ): SnippetAddProblem | null {
-  const cleanedName = cleanSnippetName(name);
-  if (!cleanedName || !cleanSnippetCommand(command).trim()) return "empty";
-  if (snippets.some((item) => item.name === cleanedName)) return "nameTaken";
+  const entry = cleanSnippet({ name, command });
+  if (!entry) return "empty";
+  if (snippets.some((item) => item.name === entry.name)) return "nameTaken";
   if (snippets.length >= MAX_SNIPPETS) return "limit";
   return null;
 }
@@ -55,54 +39,37 @@ export const createSnippetActions: StateCreator<
   snippets: loadSnippets(),
 
   saveSnippet(name, command) {
-    const trimmedName = cleanSnippetName(name);
-    const trimmedCommand = cleanSnippetCommand(command);
-    if (!trimmedName || !trimmedCommand.trim()) return;
-    const snippets = get().snippets;
-    const index = snippets.findIndex((item) => item.name === trimmedName);
-    let next: Snippet[];
-    if (index >= 0) {
-      next = snippets.map((item, at) =>
-        at === index ? { ...item, command: trimmedCommand } : item,
-      );
-    } else {
-      if (snippets.length >= MAX_SNIPPETS) return;
-      next = [...snippets, { id: crypto.randomUUID(), name: trimmedName, command: trimmedCommand }];
-    }
-    saveSnippets(next);
-    set({ snippets: next });
+    get().importSnippets([{ name, command }]);
   },
 
   replaceSnippet(id, name, command) {
     const snippets = get().snippets;
-    const target = snippets.find((item) => item.id === id);
-    if (!target) return false;
-    const trimmedName = cleanSnippetName(name);
-    const trimmedCommand = cleanSnippetCommand(command);
-    if (!trimmedName || !trimmedCommand.trim()) return false;
-    if (snippets.some((item) => item.id !== id && item.name === trimmedName)) return false;
-    const next = snippets.map((item) =>
-      item.id === id ? { ...item, name: trimmedName, command: trimmedCommand } : item,
-    );
+    const entry = cleanSnippet({ name, command });
+    const index = snippets.findIndex((item) => item.id === id);
+    if (!entry || index < 0 || snippets.some((item) => item.id !== id && item.name === entry.name))
+      return false;
+    const next = [...snippets];
+    next[index] = { id, ...entry };
     saveSnippets(next);
     set({ snippets: next });
     return true;
   },
 
   importSnippets(entries) {
-    let next = [...get().snippets];
+    const next = [...get().snippets];
+    // Keep the first match even in legacy lists with duplicate names.
+    const byName = new Map<string, number>();
+    for (let i = next.length - 1; i >= 0; i--) byName.set(next[i].name, i);
     let landed = 0;
-    for (const entry of entries) {
-      const trimmedName = cleanSnippetName(entry.name);
-      const trimmedCommand = cleanSnippetCommand(entry.command);
-      if (!trimmedName || !trimmedCommand.trim()) continue;
-      const index = next.findIndex((item) => item.name === trimmedName);
-      if (index >= 0) {
-        next = next.map((item, at) => (at === index ? { ...item, command: trimmedCommand } : item));
-      } else if (next.length < MAX_SNIPPETS) {
-        next = [...next, { id: crypto.randomUUID(), name: trimmedName, command: trimmedCommand }];
-      } else {
-        continue;
+    for (const raw of entries) {
+      const entry = cleanSnippet(raw);
+      if (!entry) continue;
+      const index = byName.get(entry.name);
+      if (index !== undefined) next[index] = { ...next[index], ...entry };
+      else {
+        if (next.length >= MAX_SNIPPETS) continue;
+        byName.set(entry.name, next.length);
+        next.push({ id: crypto.randomUUID(), ...entry });
       }
       landed += 1;
     }

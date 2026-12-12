@@ -36,39 +36,32 @@ const compare = (match: RegexMatch, position: RegexPosition) =>
 export function searchRegex(request: RegexRequest): RegexResponse {
   const pattern = new RegExp(request.source, request.flags);
   const matches: RegexMatch[] = [];
-  let first: RegexMatch | null = null;
   let last: RegexMatch | null = null;
   let target: RegexMatch | null = null;
-  let atSelection: RegexMatch | null = null;
-  const selection = request.selection;
-  const from = request.incremental ? selection?.start : selection?.end;
+  const { selection, forward, incremental, refresh } = request;
+  const from = forward && !incremental && !refresh ? selection?.end : selection?.start;
   for (const line of request.lines) {
     for (const [start, end] of iterateMatches(line.text, pattern, request.wholeWord)) {
       if (start < line.min || end > line.max) continue;
       const match = { row: line.row, start, end };
-      first ??= match;
       last = match;
       if (matches.length < SEARCH_HIGHLIGHT_LIMIT) matches.push(match);
-      if (selection && compare(match, selection.start) === 0) atSelection = match;
-      if (request.forward) {
-        if (!target && (!from || compare(match, from) >= 0)) target = match;
-      } else if (!selection || compare(match, selection.start) < 0) {
+      const order = from ? compare(match, from) : 1;
+      if (refresh) {
+        if (order === 0 && selection?.end.row === line.row && selection.end.offset === end) {
+          target = match;
+        }
+      } else if (forward) {
+        if (order >= 0) target ??= match;
+      } else if (order < 0 || (incremental && order === 0)) {
         target = match;
+      }
+      // Past the boundary, only a backwards wrap still needs the last hit.
+      if (matches.length === SEARCH_HIGHLIGHT_LIMIT && order >= 0 && (refresh || target)) {
+        return { matches, target };
       }
     }
   }
-  if (request.refresh) {
-    target =
-      atSelection &&
-      selection &&
-      atSelection.row === selection.end.row &&
-      atSelection.end === selection.end.offset
-        ? atSelection
-        : null;
-  } else if (!request.forward) {
-    target = (request.incremental ? atSelection : null) ?? target ?? last;
-  } else {
-    target ??= first;
-  }
+  if (!refresh) target ??= forward ? (matches[0] ?? null) : last;
   return { matches, target };
 }

@@ -1,3 +1,4 @@
+import { readSetting, saveSetting } from "./settingsStorage";
 /**
  * Saved commands: the ones a reader runs over and over ("tail the app log",
  * "restart nginx"). A snippet is just a name and a line of shell text — it is
@@ -23,16 +24,19 @@ export const MAX_COMMAND_LENGTH = 4_000;
 
 export const MAX_NAME_LENGTH = 60;
 
-const isSnippet = (value: unknown): value is Snippet => {
-  if (!value || typeof value !== "object") return false;
-  const entry = value as Record<string, unknown>;
-  return (
-    typeof entry.id === "string" &&
-    entry.id.length > 0 &&
-    typeof entry.name === "string" &&
-    typeof entry.command === "string"
-  );
-};
+/** Normalize once at every input boundary, including persisted and imported entries. */
+export function cleanSnippet(value: unknown): Omit<Snippet, "id"> | null {
+  if (!value || typeof value !== "object") return null;
+  const { name, command } = value as Partial<Snippet>;
+  if (typeof name !== "string" || typeof command !== "string") return null;
+  const label = name
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trimStart()
+    .slice(0, MAX_NAME_LENGTH)
+    .trimEnd();
+  const text = command.slice(0, MAX_COMMAND_LENGTH);
+  return label && text.trim() ? { name: label, command: text } : null;
+}
 
 /**
  * Reads the stored list. Anything malformed is dropped rather than repaired:
@@ -51,34 +55,21 @@ export function parseSnippets(raw: string | null): Snippet[] {
   const seen = new Set<string>();
   const snippets: Snippet[] = [];
   for (const value of parsed) {
-    if (!isSnippet(value)) continue;
-    const name = value.name
-      .replace(/[\u0000-\u001f\u007f]/g, "")
-      .trim()
-      .slice(0, MAX_NAME_LENGTH);
-    const command = value.command.slice(0, MAX_COMMAND_LENGTH);
-    if (!name || !command.trim() || seen.has(value.id)) continue;
+    const item = cleanSnippet(value);
+    if (!item || typeof value.id !== "string" || !value.id || seen.has(value.id)) continue;
     seen.add(value.id);
-    snippets.push({ id: value.id, name, command });
+    snippets.push({ id: value.id, ...item });
     if (snippets.length >= MAX_SNIPPETS) break;
   }
   return snippets;
 }
 
 export function loadSnippets(): Snippet[] {
-  try {
-    return parseSnippets(localStorage.getItem(SNIPPETS_KEY));
-  } catch {
-    return [];
-  }
+  return parseSnippets(readSetting(SNIPPETS_KEY));
 }
 
 export function saveSnippets(snippets: readonly Snippet[]): void {
-  try {
-    localStorage.setItem(SNIPPETS_KEY, JSON.stringify(snippets));
-  } catch {
-    // Storage denied or full: the list still works for this session.
-  }
+  saveSetting(SNIPPETS_KEY, snippets);
 }
 
 /** A pending command as typed: no leading/trailing blanks, no stray CRs. */
@@ -113,8 +104,9 @@ export function templateNames(command: string): string[] {
 export function expandTemplate(command: string, values: Record<string, string>): string {
   return command.replace(PARAMETER, (whole, rawName: string) => {
     const name = rawName.trim();
-    const value = values[name];
-    return value === undefined || value === "" ? whole : value;
+    return Object.prototype.hasOwnProperty.call(values, name) && values[name]
+      ? values[name]
+      : whole;
   });
 }
 /**
@@ -136,13 +128,7 @@ export function copyName(name: string, taken: readonly Snippet[]): string {
 
   const first = withSuffix(" copy");
   if (free(first)) return first;
-  for (let count = 2; count <= taken.length + 2; count += 1) {
-    const candidate = withSuffix(` copy ${count}`);
-    if (free(candidate)) return candidate;
-  }
-  // Every counter below the list's length was taken; keep counting rather than
-  // hand back a name that is already in use.
-  for (let count = taken.length + 3; ; count += 1) {
+  for (let count = 2; ; count += 1) {
     const candidate = withSuffix(` copy ${count}`);
     if (free(candidate)) return candidate;
   }

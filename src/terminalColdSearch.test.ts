@@ -18,6 +18,35 @@ afterEach(() => {
 });
 
 describe("searchColdHistory", () => {
+  // Regression 0042b4b e60d5dd 89bc78a
+  it("only forwards supported queries and preserves the reason or truncation for every option combination", async () => {
+    for (let mask = 0; mask < 32; mask++) {
+      const options = { regex: !!(mask & 1), wholeWord: !!(mask & 2), caseSensitive: !!(mask & 4) };
+      const enabled = !!(mask & 8);
+      const truncated = !!(mask & 16);
+      localStorage.clear();
+      if (enabled) enableColdHistory();
+      historySearch.mockReset().mockResolvedValue({ hits: [{ absLine: 1, column: 0 }], truncated });
+      const result = await searchColdHistory("s", "a", options);
+      const skipped = options.regex
+        ? "regex"
+        : options.wholeWord
+          ? "wholeWord"
+          : !enabled
+            ? "off"
+            : !options.caseSensitive
+              ? "case"
+              : null;
+      expect(historySearch).toHaveBeenCalledTimes(skipped ? 0 : 1);
+      expect(result).toEqual({
+        skipped,
+        count: skipped ? 0 : 1,
+        newestAbsLine: skipped ? null : 1,
+        truncated: !skipped && truncated,
+      });
+    }
+  });
+
   it("queries the cold store with the contract shape, newest hit first", async () => {
     enableColdHistory();
     historySearch.mockResolvedValue({
@@ -36,49 +65,6 @@ describe("searchColdHistory", () => {
       COLD_SEARCH_BUDGET_MS,
     );
     expect(outcome).toEqual({ count: 2, newestAbsLine: 412, truncated: false, skipped: null });
-  });
-
-  it("carries the store's truncated flag so the count reads as a lower bound", async () => {
-    enableColdHistory();
-    // A spent budget leaves blocks unchecked: the count is not a total, and
-    // printing it as one would stop the reader looking for more.
-    historySearch.mockResolvedValue({
-      hits: [{ absLine: 90, column: 1 }],
-      truncated: true,
-    });
-    expect(await searchColdHistory("session-1", "needle", plain)).toEqual({
-      count: 1,
-      newestAbsLine: 90,
-      truncated: true,
-      skipped: null,
-    });
-  });
-
-  it("skips regex and whole-word queries rather than miscounting them", async () => {
-    enableColdHistory();
-    await searchColdHistory("session-1", "needle", {
-      regex: true,
-      wholeWord: false,
-      caseSensitive: true,
-    });
-    await searchColdHistory("session-1", "needle", {
-      regex: false,
-      wholeWord: true,
-      caseSensitive: true,
-    });
-    // The store matches case literally; an insensitive buffer search would
-    // count a different rule, so it stays out of the number.
-    await searchColdHistory("session-1", "needle", {
-      regex: false,
-      wholeWord: false,
-      caseSensitive: false,
-    });
-    expect(historySearch).not.toHaveBeenCalled();
-  });
-
-  it("stays quiet while the cold history preference is off", async () => {
-    await searchColdHistory("session-1", "needle", plain);
-    expect(historySearch).not.toHaveBeenCalled();
   });
 
   it("ignores an empty needle", async () => {
@@ -103,77 +89,5 @@ describe("searchColdHistory", () => {
       truncated: false,
       skipped: null,
     });
-  });
-
-  it("says why the store was left unasked, so a zero count is not read as none", async () => {
-    enableColdHistory();
-    // The box opens case-insensitive, which is the default and the common
-    // case: without the reason, "no results" looks like "the history has
-    // none" and the older-matches hint never appears.
-    expect(
-      await searchColdHistory("session-1", "needle", {
-        regex: false,
-        wholeWord: false,
-        caseSensitive: false,
-      }),
-    ).toEqual({
-      count: 0,
-      newestAbsLine: null,
-      truncated: false,
-      skipped: "case",
-    });
-    expect(
-      await searchColdHistory("session-1", "needle", {
-        regex: true,
-        wholeWord: false,
-        caseSensitive: true,
-      }),
-    ).toEqual({
-      count: 0,
-      newestAbsLine: null,
-      truncated: false,
-      skipped: "regex",
-    });
-    expect(
-      await searchColdHistory("session-1", "needle", {
-        regex: false,
-        wholeWord: true,
-        caseSensitive: true,
-      }),
-    ).toEqual({
-      count: 0,
-      newestAbsLine: null,
-      truncated: false,
-      skipped: "wholeWord",
-    });
-  });
-
-  it("reports the preference as the reason while cold history is off", async () => {
-    expect(await searchColdHistory("session-1", "needle", plain)).toEqual({
-      count: 0,
-      newestAbsLine: null,
-      truncated: false,
-      skipped: "off",
-    });
-  });
-
-  it("does not blame Match Case when cold history is off", async () => {
-    // The box opens case-insensitive, so this is what every default user hits.
-    // "Turn on Match Case to search the history file" is advice that cannot
-    // work while the store itself is switched off; the reason has to be the
-    // preference, or the hint sends the reader to a setting that does nothing.
-    expect(
-      await searchColdHistory("session-1", "needle", {
-        regex: false,
-        wholeWord: false,
-        caseSensitive: false,
-      }),
-    ).toEqual({
-      count: 0,
-      newestAbsLine: null,
-      truncated: false,
-      skipped: "off",
-    });
-    expect(historySearch).not.toHaveBeenCalled();
   });
 });

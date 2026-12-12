@@ -1,10 +1,35 @@
 import { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
+import { searchRegex } from "./terminalRegex";
+import { SEARCH_HIGHLIGHT_LIMIT } from "./terminalSearch";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Regression 9087a88
+it("caps highlights without losing next and previous hits beyond the cap", () => {
+  const cap = SEARCH_HIGHLIGHT_LIMIT;
+  for (const n of [1, cap - 1, cap, cap + 1, cap * 2 + 1]) {
+    const text = "x".repeat(n);
+    for (const start of [0, Math.floor(n / 2), n - 1])
+      for (const forward of [true, false]) {
+        const result = searchRegex({
+          source: "x",
+          flags: "g",
+          wholeWord: false,
+          forward,
+          incremental: false,
+          refresh: false,
+          lines: [{ row: 0, text, min: 0, max: n }],
+          selection: { start: { row: 0, offset: start }, end: { row: 0, offset: start + 1 } },
+        });
+        expect(result.matches.length).toBe(Math.min(n, cap));
+        expect(result.matches.every((m, i) => m.start === i && m.end === i + 1)).toBe(true);
+        expect(result.target?.start).toBe((start + (forward ? 1 : n - 1)) % n);
+      }
+  }
+});
+
 // jsdom boundary only; browser tests exercise the real worker lifecycle.
-vi.mock("./terminalRegexWorker", async () => {
-  const { searchRegex } = await import("./terminalRegex");
+vi.mock("./terminalRegexWorker", () => {
   return {
     TerminalRegexWorker: class {
       cancel() {}

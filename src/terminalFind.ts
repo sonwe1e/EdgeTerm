@@ -29,6 +29,8 @@ interface Position {
 interface Span {
   start: Position;
   end: Position;
+  /** Regex offsets can distinguish multiple matches in one xterm cell. */
+  regex?: RegexMatch;
 }
 
 /**
@@ -114,6 +116,10 @@ export class TerminalFind {
   private refreshTimer: number | null = null;
   private viewportSyncQueued = false;
   private cell: IBufferCell | undefined;
+  // Hits arrive in text order. Resume at the last cell's start so offsets
+  // inside one combined character still resolve to that same cell.
+  private cellCursor = { row: -1, offset: 0, col: 0 };
+  private lastHit: { row: number; start: Position; endOffset: number } | undefined;
   private readonly listeners = new Set<(results: SearchResults) => void>();
   private readonly subscriptions: IDisposable[];
   private readonly regexWorker = new TerminalRegexWorker();
@@ -176,21 +182,13 @@ export class TerminalFind {
       this.replaced = selection ? this.track(selection) : null;
     }
 
-    if (pattern && options.regex) {
-      return this.findRegex(selection, forward, incremental, false);
+    if (changed) {
+      if (pattern && options.regex) return this.findRegex(selection, forward, incremental, false);
+      this.collect();
     }
+    const target = this.target(selection, forward, incremental);
+    if (target === undefined) return this.findRegex(selection, forward, incremental, false);
 
-    if (changed) this.collect();
-    let target: Span | null = null;
-    if (pattern && this.matches.length > 0) {
-      if (forward) {
-        const from = incremental ? selection?.start : selection?.end;
-        target = this.matchFrom(from ?? null);
-      } else {
-        const here = incremental && selection ? this.matchAt(selection.start) : null;
-        target = here ?? this.matchBefore(selection?.start ?? null);
-      }
-    }
     if (changed) {
       this.setActive(target);
       this.redraw();
@@ -235,6 +233,7 @@ export class TerminalFind {
     this.cancelRegex();
     this.stale = true;
     this.lines.clear();
+    this.cellCursor.row = -1;
     if (!this.pattern || this.regexError) return;
     this.cancelRefresh();
     this.refreshTimer = window.setTimeout(() => this.refresh(), REFRESH_DELAY_MS);
@@ -255,6 +254,7 @@ export class TerminalFind {
     this.replaced = null;
     this.dropScopeDecorations();
     this.lines.clear();
+    this.cellCursor.row = -1;
     this.stale = true;
   }
 
@@ -304,14 +304,21 @@ export class TerminalFind {
 
   /** The cell holding `text[offset]`: its buffer row, column and width. */
   private cellAt(line: LogicalLine, offset: number) {
-    let index = line.starts.length - 1;
-    while (index > 0 && line.starts[index] > offset) index--;
+    let index = 0;
+    let high = line.starts.length;
+    while (index + 1 < high) {
+      const mid = (index + high) >>> 1;
+      if (line.starts[mid] <= offset) index = mid;
+      else high = mid;
+    }
     const row = line.row + index;
     const bufferLine = this.term.buffer.active.getLine(row);
     this.cell ??= this.term.buffer.active.getNullCell();
-    let rest = offset - line.starts[index];
+    const cursor = this.cellCursor;
+    const resume = cursor.row === row && offset >= cursor.offset;
+    let rest = offset - (resume ? cursor.offset : line.starts[index]);
     if (bufferLine) {
-      for (let col = 0; col < bufferLine.length; col++) {
+      for (let col = resume ? cursor.col : 0; col < bufferLine.length; col++) {
         const cell = bufferLine.getCell(col, this.cell);
         if (!cell) break;
         const width = cell.getWidth();
@@ -319,7 +326,12 @@ export class TerminalFind {
         if (width === 0) continue;
         // An empty cell reads as one space, as in translateToString.
         const length = cell.getChars().length || 1;
-        if (rest < length) return { row, col, width };
+        if (rest < length) {
+          cursor.row = row;
+          cursor.offset = offset - rest;
+          cursor.col = col;
+          return { row, col, width };
+        }
         rest -= length;
       }
     }
@@ -328,7 +340,7 @@ export class TerminalFind {
 
   private toSpan(line: LogicalLine, start: number, end: number): Span {
     const first = this.cellAt(line, start);
-    const last = this.cellAt(line, end - 1);
+    const last = end === start + 1 ? first : this.cellAt(line, end - 1);
     return {
       start: { row: first.row, col: first.col },
       end: { row: last.row, col: last.col + last.width },
@@ -349,17 +361,36 @@ export class TerminalFind {
   }
 
   /** The matches of one logical line that lie within `bounds`. */
-  private *matchesIn(line: LogicalLine, bounds: Span): Generator<Span> {
+  private *matchesIn(line: LogicalLine, bounds: Span, from?: Position): Generator<Span> {
     if (!this.pattern) return;
-    for (const [start, end] of iterateMatches(line.text, this.pattern, this.options.wholeWord)) {
+    // Resume only at a known match boundary. Starting at an arbitrary selection
+    // would change non-overlapping matches, e.g. searching for "aa" in "aaaa".
+    const last = this.lastHit;
+    const resume =
+      from && last?.row === line.row && compare(last.start, from) < 0 ? last.endOffset : 0;
+    // A one-unit literal cannot overlap itself. For longer queries we still
+    // scan preceding text, but skip cell mapping for all the earlier rows.
+    const firstRow = Math.max(bounds.start.row, from?.row ?? 0);
+    const minStart = line.starts[firstRow - line.row] ?? 0;
+    const offset = this.pattern.source.length === 1 ? Math.max(resume, minStart) : resume;
+    for (const [start, end] of iterateMatches(
+      line.text,
+      this.pattern,
+      this.options.wholeWord,
+      offset,
+    )) {
+      if (start < minStart) continue;
       const span = this.toSpan(line, start, end);
-      if (this.within(span, bounds)) yield span;
+      if (!this.within(span, bounds)) continue;
+      this.lastHit = { row: line.row, start: span.start, endOffset: end };
+      yield span;
     }
   }
 
   /** The matches from the top, as many as get highlighted. */
   private collect() {
     this.stale = false;
+    this.lastHit = undefined;
     this.matches = [];
     const bounds = this.bounds();
     if (!this.pattern || !bounds) return;
@@ -373,59 +404,63 @@ export class TerminalFind {
     }
   }
 
-  /**
-   * The first match at or after `from`, else the first of all. Scanned from
-   * the buffer rather than taken from `matches`, which stops at the
-   * highlight limit.
-   */
-  private matchFrom(from: Position | null): Span | null {
-    const bounds = this.bounds();
-    if (!bounds) return null;
-    if (from && compare(from, bounds.start) > 0) {
-      for (let row = this.lineStart(from.row); row <= bounds.end.row; ) {
-        const line = this.readLine(row);
-        for (const span of this.matchesIn(line, bounds)) {
-          if (compare(span.start, from) >= 0) return span;
-        }
-        row += line.starts.length;
-      }
+  /** Navigate the sorted prefix. Only the worker may search beyond it for regexes. */
+  private target(
+    selection: Span | null,
+    forward: boolean,
+    incremental: boolean,
+  ): Span | null | undefined {
+    const hits = this.matches;
+    if (!hits.length) return null;
+    const from = forward && !incremental ? selection?.end : selection?.start;
+    const offset = from && this.options.regex ? this.offsetOf(from) : null;
+    const order = (hit: Span) => {
+      if (offset && hit.regex) return hit.regex.row - offset.row || hit.regex.start - offset.offset;
+      return from ? compare(hit.start, from) : 1;
+    };
+
+    // First match starting at or after the selection boundary.
+    const index = hits.findIndex((hit) => order(hit) >= 0);
+    if (index >= 0) {
+      if (forward || (from && incremental && order(hits[index]) === 0)) return hits[index];
+      if (index > 0) return hits[index - 1];
     }
-    return this.matches[0] ?? null;
+    if (hits.length < SEARCH_HIGHLIGHT_LIMIT) return forward ? hits[0] : hits[hits.length - 1];
+    if (this.options.regex) return undefined;
+    return this.scanBeyondHighlights(index < 0 ? from : undefined, forward, incremental);
   }
 
-  /** The last match before `before`, else the last of all. */
-  private matchBefore(before: Position | null): Span | null {
+  private scanBeyondHighlights(
+    limit: Position | undefined,
+    forward: boolean,
+    incremental: boolean,
+  ) {
+    // Forward past the prefix, backward from beyond it, or backward wrap.
+    // Read one logical line at a time so a dense buffer stays bounded.
     const bounds = this.bounds();
     if (!bounds) return null;
-    const limit = before ?? { row: bounds.end.row + 1, col: 0 };
-    const scan = (until: Position) => {
-      let row = this.lineStart(Math.min(until.row, bounds.end.row));
-      for (;;) {
-        const line = this.readLine(row);
-        let found: Span | null = null;
-        for (const span of this.matchesIn(line, bounds)) {
-          if (compare(span.start, until) >= 0) break;
-          found = span;
+    let row = this.lineStart(Math.min(limit?.row ?? bounds.end.row, bounds.end.row));
+    while (row <= bounds.end.row) {
+      const line = this.readLine(row);
+      let previous: Span | null = null;
+      for (const span of this.matchesIn(line, bounds, forward ? limit : undefined)) {
+        const delta = limit ? compare(span.start, limit) : -1;
+        if (forward) {
+          if (delta >= 0) return span;
+        } else {
+          if (delta === 0 && incremental) return span;
+          if (delta >= 0) break;
+          previous = span;
         }
-        if (found) return found;
-        if (row <= bounds.start.row) return null;
+      }
+      if (forward) row += line.starts.length;
+      else {
+        if (previous) return previous;
+        if (row <= bounds.start.row) break;
         row = this.lineStart(row - 1);
       }
-    };
-    return scan(limit) ?? (before ? scan({ row: bounds.end.row + 1, col: 0 }) : null);
-  }
-
-  /** The match starting at `at`, if there is one. */
-  private matchAt(at: Position): Span | null {
-    const bounds = this.bounds();
-    if (!bounds || at.row >= this.term.buffer.active.length) return null;
-    const line = this.readLine(this.lineStart(at.row));
-    for (const span of this.matchesIn(line, bounds)) {
-      const order = compare(span.start, at);
-      if (order === 0) return span;
-      if (order > 0) break;
     }
-    return null;
+    return this.matches[0];
   }
 
   private cancelRegex() {
@@ -471,7 +506,6 @@ export class TerminalFind {
     }
     this.fire({ busy: true });
     const lines: RegexRequest["lines"] = [];
-    const snapshot = new Map<number, LogicalLine>();
     const start = this.offsetOf(bounds.start);
     const end = this.offsetOf(bounds.end);
     const selected = selection
@@ -480,7 +514,6 @@ export class TerminalFind {
     let sliceStart = performance.now();
     for (let row = start.row; row <= bounds.end.row; ) {
       const line = this.readLine(row);
-      snapshot.set(row, line);
       lines.push({
         row,
         text: line.text,
@@ -513,8 +546,11 @@ export class TerminalFind {
       this.fire({ error: response.error });
       return;
     }
-    const span = (match: RegexMatch) =>
-      this.toSpan(snapshot.get(match.row)!, match.start, match.end);
+    // The revision check guarantees the line cache is still this snapshot.
+    const span = (match: RegexMatch) => ({
+      ...this.toSpan(this.readLine(match.row), match.start, match.end),
+      regex: match,
+    });
     this.matches = response.matches.map(span);
     const target = response.target ? span(response.target) : null;
     this.stale = false;
@@ -534,7 +570,7 @@ export class TerminalFind {
     }
     this.collect();
     const current = this.spanOf(this.active);
-    const still = current && this.matchAt(current.start);
+    const still = current && this.target(current, true, true);
     this.setActive(still && sameSpan(still, current) ? current : null);
     this.redraw();
     this.fire();

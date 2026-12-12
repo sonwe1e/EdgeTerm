@@ -1,20 +1,64 @@
 import { expect, it } from "vitest";
 
-import { DEFAULT_SHORTCUTS, parseShortcuts, sameChord } from "./shortcuts";
+import {
+  DEFAULT_SHORTCUTS,
+  parseShortcuts,
+  sameChord,
+  SHORTCUT_COMMANDS,
+  shortcutOverrides,
+  type KeyChord,
+} from "./shortcuts";
+import { IS_MAC } from "./platform";
 
-// A chord one of the platform defaults already uses.
-const taken = DEFAULT_SHORTCUTS.findNext!;
+// Regression 50191ee bd264ea e52a3d0
+it("gives every usable explicit chord one owner, independent of object key order", () => {
+  for (const { id } of SHORTCUT_COMMANDS) {
+    const chord = DEFAULT_SHORTCUTS[id];
+    if (!chord || id === "focusRegion") continue;
+    for (const broken of [null, {}, { code: "broken" }, chord]) {
+      const raw = { find: broken, findNext: { ...chord } };
+      const parsed = parseShortcuts(raw, DEFAULT_SHORTCUTS)!;
+      expect(parseShortcuts({ findNext: chord, find: broken }, DEFAULT_SHORTCUTS)).toEqual(parsed);
+      const owners = SHORTCUT_COMMANDS.filter(({ id }) => sameChord(parsed[id], chord));
+      expect(owners.map((item) => item.id)).toEqual([broken === chord ? "find" : "findNext"]);
+      for (const { id: other } of SHORTCUT_COMMANDS) {
+        if (other !== id && other !== "find" && other !== "findNext") {
+          expect(parsed[other]).toEqual(DEFAULT_SHORTCUTS[other]);
+        }
+      }
+      expect(parseShortcuts(shortcutOverrides(parsed), DEFAULT_SHORTCUTS)).toEqual(parsed);
+    }
+  }
+});
 
-// A table the user imported or hand-edited mentions only the commands it
-// changes. Merging it over the defaults must not let a command it never
-// mentions take the chord an explicit entry asks for — that drops the user's
-// own binding and then saves the loss back to storage.
-it("lets an imported binding win over a default it collides with", () => {
-  const imported = parseShortcuts({ find: { ...taken } }, DEFAULT_SHORTCUTS)!;
-
-  expect(sameChord(imported.find, taken)).toBe(true);
-  // Whoever held the chord gives it up, the way a reassignment in the dialog does.
-  expect(imported.findNext).toBeNull();
+// Regression 057c369 26d6e5e 883e6ea 412eb83 97c214b
+it("rejects reserved imports for every command and modifier combination", () => {
+  const key = (code: string, mask = 0): KeyChord => ({
+    code,
+    ctrl: !!(mask & 1),
+    alt: !!(mask & 2),
+    shift: !!(mask & 4),
+    meta: !!(mask & 8),
+  });
+  const reserved = IS_MAC
+    ? ["KeyX", "KeyQ", "KeyH", "KeyM"].map((code) => key(code, 8))
+    : [
+        key("Tab", 2),
+        key("F4", 2),
+        key("Space", 2),
+        key("Escape", 1),
+        key("Delete", 3),
+        key("KeyR", 8),
+      ];
+  for (let mask = 0; mask < 16; mask++) {
+    reserved.push(key("ContextMenu", mask), key("F10", mask | 4));
+  }
+  for (const chord of [...reserved, key("F6"), key("F6", 4)]) {
+    const all = Object.fromEntries(SHORTCUT_COMMANDS.map(({ id }) => [id, chord]));
+    expect(parseShortcuts(all, DEFAULT_SHORTCUTS)).toEqual(
+      chord.code === "F6" ? { ...DEFAULT_SHORTCUTS, focusRegion: chord } : DEFAULT_SHORTCUTS,
+    );
+  }
 });
 
 it("drops a stored binding the dialog would have refused", () => {
@@ -31,32 +75,6 @@ it("drops a stored binding the dialog would have refused", () => {
   // entries are dropped, and the commands keep the bindings they already had.
   expect(imported.find).toEqual(DEFAULT_SHORTCUTS.find);
   expect(imported.findNext).toEqual(DEFAULT_SHORTCUTS.findNext);
-});
-
-it("leaves the defaults alone when the table mentions nothing that collides", () => {
-  const imported = parseShortcuts({ find: { ...taken } }, DEFAULT_SHORTCUTS)!;
-  const untouched = Object.entries(DEFAULT_SHORTCUTS).filter(
-    ([id, chord]) => id !== "find" && id !== "findNext" && chord !== null,
-  );
-  for (const [id, chord] of untouched) {
-    expect(sameChord((imported as Record<string, typeof chord>)[id], chord)).toBe(true);
-  }
-  expect(imported.findNext).toBeNull();
-  expect(sameChord(imported.find, taken)).toBe(true);
-});
-
-it("never lets an unusable entry take the chord a usable one asks for", () => {
-  // `find` is malformed (no modifiers) and keeps its default chord; `findNext`
-  // asks for that same chord. The broken entry must not claim anything, so the
-  // usable one gets the chord.
-  const claimed = DEFAULT_SHORTCUTS.find!;
-  const imported = parseShortcuts(
-    { find: { code: "KeyF" }, findNext: { ...claimed } },
-    DEFAULT_SHORTCUTS,
-  )!;
-
-  expect(sameChord(imported.findNext, claimed)).toBe(true);
-  expect(imported.find).toBeNull();
 });
 
 it.each([false, true])("reserves F6 for focus cycling in stored bindings (shift: %s)", (shift) => {

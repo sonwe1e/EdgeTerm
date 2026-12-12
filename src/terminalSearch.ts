@@ -82,8 +82,9 @@ export function* iterateMatches(
   text: string,
   pattern: RegExp,
   wholeWord: boolean,
+  resumeAt = 0,
 ): Generator<[number, number]> {
-  pattern.lastIndex = 0;
+  pattern.lastIndex = resumeAt;
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const start = match.index;
     const end = start + match[0].length;

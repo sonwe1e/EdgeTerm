@@ -1,6 +1,5 @@
 import { t as translateMsg, type MessageKey, type Translate } from "./i18n";
 import { IS_MAC, IS_WINDOWS } from "./platform";
-import type { PanelName } from "./store";
 
 /**
  * The keyboard-event fields the matchers read. Satisfied by both DOM and
@@ -31,201 +30,66 @@ export interface KeyChord {
   code: string;
 }
 
-/** Every action a user can put on a key. */
-export type ShortcutCommand =
-  | "commandPalette"
-  | "snippets"
-  | "newSession"
-  | "broadcast"
-  | "prevCommand"
-  | "nextCommand"
-  | "prevFailed"
-  | "nextFailed"
-  | "prevWatch"
-  | "nextWatch"
-  | "copyCommandOutput"
-  | "copyCommand"
-  | "closeSession"
-  | "reopenTab"
-  | "zoomPane"
-  | "fontSizeUp"
-  | "fontSizeDown"
-  | "fontSizeReset"
-  | "find"
-  | "findNext"
-  | "clear"
-  | "revealCwd"
-  | "prevTab"
-  | "nextTab"
-  | "splitRight"
-  | "splitDown"
-  | "prevPane"
-  | "nextPane"
-  | "copy"
-  | "paste"
-  | "selectAll"
-  | "panelSessions"
-  | "panelFiler"
-  | "panelSender"
-  | "focusRegion";
+const command = <T extends string>(id: T) => ({ id, action: { kind: id } });
 
-/** The chord bound to each command; null for a command left unassigned. */
-export type ShortcutBindings = Record<ShortcutCommand, KeyChord | null>;
-
-export type AppShortcut =
-  | { kind: "commandPalette" }
-  | { kind: "snippets" }
-  | { kind: "broadcast" }
-  | { kind: "prevCommand" }
-  | { kind: "nextCommand" }
-  | { kind: "prevFailed" }
-  | { kind: "nextFailed" }
-  | { kind: "prevWatch" }
-  | { kind: "nextWatch" }
-  | { kind: "copyCommandOutput" }
-  | { kind: "copyCommand" }
-  | { kind: "newSession" }
-  | { kind: "closeSession" }
-  | { kind: "reopenTab" }
-  | { kind: "zoomPane" }
-  | { kind: "fontSizeUp" }
-  | { kind: "fontSizeDown" }
-  | { kind: "fontSizeReset" }
-  | { kind: "find" }
-  | { kind: "findNext" }
-  | { kind: "clear" }
-  | { kind: "revealCwd" }
-  | { kind: "tabStep"; step: -1 | 1 }
-  | { kind: "tab"; number: number }
-  | { kind: "splitPane"; side: "right" | "down" }
-  | { kind: "paneStep"; step: -1 | 1 }
-  | { kind: "copy" }
-  | { kind: "paste" }
-  | { kind: "selectAll" }
-  | { kind: "togglePanel"; panel: PanelName }
-  | { kind: "focusRegion" };
-
-/** Every action a user can put on a key, in the order the settings dialog lists them. */
-export const SHORTCUT_COMMANDS: {
-  id: ShortcutCommand;
-  action: AppShortcut;
-}[] = [
-  { id: "commandPalette", action: { kind: "commandPalette" } },
-  { id: "snippets", action: { kind: "snippets" } },
-  { id: "newSession", action: { kind: "newSession" } },
-  { id: "broadcast", action: { kind: "broadcast" } },
-  { id: "prevCommand", action: { kind: "prevCommand" } },
-  { id: "nextCommand", action: { kind: "nextCommand" } },
-  { id: "prevFailed", action: { kind: "prevFailed" } },
-  { id: "nextFailed", action: { kind: "nextFailed" } },
-  { id: "prevWatch", action: { kind: "prevWatch" } },
-  { id: "nextWatch", action: { kind: "nextWatch" } },
-  { id: "copyCommandOutput", action: { kind: "copyCommandOutput" } },
-  { id: "copyCommand", action: { kind: "copyCommand" } },
-  { id: "closeSession", action: { kind: "closeSession" } },
-  { id: "reopenTab", action: { kind: "reopenTab" } },
-  { id: "zoomPane", action: { kind: "zoomPane" } },
-  { id: "fontSizeUp", action: { kind: "fontSizeUp" } },
-  { id: "fontSizeDown", action: { kind: "fontSizeDown" } },
-  { id: "fontSizeReset", action: { kind: "fontSizeReset" } },
+/** Binding ids, actions and settings display order share one definition. */
+export const SHORTCUT_COMMANDS = [
+  command("commandPalette"),
+  command("snippets"),
+  command("newSession"),
+  command("broadcast"),
+  command("prevCommand"),
+  command("nextCommand"),
+  command("prevFailed"),
+  command("nextFailed"),
+  command("prevWatch"),
+  command("nextWatch"),
+  command("copyCommandOutput"),
+  command("copyCommand"),
+  command("closeSession"),
+  command("reopenTab"),
+  command("zoomPane"),
+  command("fontSizeUp"),
+  command("fontSizeDown"),
+  command("fontSizeReset"),
   { id: "prevTab", action: { kind: "tabStep", step: -1 } },
   { id: "nextTab", action: { kind: "tabStep", step: 1 } },
   { id: "splitRight", action: { kind: "splitPane", side: "right" } },
   { id: "splitDown", action: { kind: "splitPane", side: "down" } },
   { id: "prevPane", action: { kind: "paneStep", step: -1 } },
   { id: "nextPane", action: { kind: "paneStep", step: 1 } },
-  { id: "copy", action: { kind: "copy" } },
-  { id: "paste", action: { kind: "paste" } },
-  { id: "selectAll", action: { kind: "selectAll" } },
-  { id: "find", action: { kind: "find" } },
-  { id: "findNext", action: { kind: "findNext" } },
-  { id: "clear", action: { kind: "clear" } },
-  { id: "revealCwd", action: { kind: "revealCwd" } },
+  command("copy"),
+  command("paste"),
+  command("selectAll"),
+  command("find"),
+  command("findNext"),
+  command("clear"),
+  command("revealCwd"),
   { id: "panelSessions", action: { kind: "togglePanel", panel: "sessions" } },
   { id: "panelFiler", action: { kind: "togglePanel", panel: "filer" } },
   { id: "panelSender", action: { kind: "togglePanel", panel: "sender" } },
-  { id: "focusRegion", action: { kind: "focusRegion" } },
-];
+  command("focusRegion"),
+] as const;
 
-/** Display name of each command, in the current language. */
-export const shortcutLabels = (t: Translate): Record<ShortcutCommand, string> => ({
-  commandPalette: t("sc.commandPalette.label"),
-  snippets: t("sc.snippets.label"),
-  newSession: t("sc.newSession.label"),
-  broadcast: t("sc.broadcast.label"),
-  prevCommand: t("sc.prevCommand.label"),
-  nextCommand: t("sc.nextCommand.label"),
-  prevFailed: t("sc.prevFailed.label"),
-  nextFailed: t("sc.nextFailed.label"),
-  prevWatch: t("sc.prevWatch.label"),
-  nextWatch: t("sc.nextWatch.label"),
-  copyCommandOutput: t("sc.copyCommandOutput.label"),
-  copyCommand: t("sc.copyCommand.label"),
-  closeSession: t("sc.closeSession.label"),
-  reopenTab: t("sc.reopenTab.label"),
-  zoomPane: t("sc.zoomPane.label"),
-  fontSizeUp: t("sc.fontSizeUp.label"),
-  fontSizeDown: t("sc.fontSizeDown.label"),
-  fontSizeReset: t("sc.fontSizeReset.label"),
-  prevTab: t("sc.prevTab.label"),
-  nextTab: t("sc.nextTab.label"),
-  splitRight: t("sc.splitRight.label"),
-  splitDown: t("sc.splitDown.label"),
-  prevPane: t("sc.prevPane.label"),
-  nextPane: t("sc.nextPane.label"),
-  copy: t("sc.copy.label"),
-  paste: t("sc.paste.label"),
-  selectAll: t("sc.selectAll.label"),
-  find: t("sc.find.label"),
-  findNext: t("sc.findNext.label"),
-  clear: t("sc.clear.label"),
-  revealCwd: t("sc.revealCwd.label"),
-  panelSessions: t("sc.panelSessions.label"),
-  panelFiler: t("sc.panelFiler.label"),
-  panelSender: t("sc.panelSender.label"),
-  focusRegion: t("sc.focusRegion.label"),
-});
+type Command = (typeof SHORTCUT_COMMANDS)[number];
+export type ShortcutCommand = Command["id"];
+export type ShortcutBindings = Record<ShortcutCommand, KeyChord | null>;
+export type AppShortcut = Command["action"] | { kind: "tab"; number: number };
 
-/** One-line description of each command, in the current language. */
-export const shortcutHints = (t: Translate): Record<ShortcutCommand, string> => ({
-  commandPalette: t("sc.commandPalette.hint"),
-  snippets: t("sc.snippets.hint"),
-  newSession: t("sc.newSession.hint"),
-  broadcast: t("sc.broadcast.hint"),
-  prevCommand: t("sc.prevCommand.hint"),
-  nextCommand: t("sc.nextCommand.hint"),
-  prevFailed: t("sc.prevFailed.hint"),
-  nextFailed: t("sc.nextFailed.hint"),
-  prevWatch: t("sc.prevWatch.hint"),
-  nextWatch: t("sc.nextWatch.hint"),
-  copyCommandOutput: t("sc.copyCommandOutput.hint"),
-  copyCommand: t("sc.copyCommand.hint"),
-  closeSession: t("sc.closeSession.hint"),
-  reopenTab: t("sc.reopenTab.hint"),
-  zoomPane: t("sc.zoomPane.hint"),
-  fontSizeUp: t("sc.fontSizeUp.hint"),
-  fontSizeDown: t("sc.fontSizeDown.hint"),
-  fontSizeReset: t("sc.fontSizeReset.hint"),
-  prevTab: t("sc.prevTab.hint"),
-  nextTab: t("sc.nextTab.hint"),
-  splitRight: t("sc.splitRight.hint"),
-  splitDown: t("sc.splitDown.hint"),
-  prevPane: t("sc.prevPane.hint"),
-  nextPane: t("sc.nextPane.hint"),
-  copy: t("sc.copy.hint"),
-  paste: t("sc.paste.hint"),
-  selectAll: t("sc.selectAll.hint"),
-  find: t("sc.find.hint"),
-  findNext: t("sc.findNext.hint"),
-  clear: t("sc.clear.hint"),
-  revealCwd: t("sc.revealCwd.hint"),
-  // The dock a panel sits in is the reader's to change, so the hint names the
-  // panel rather than a dock that may no longer hold it.
-  panelSessions: t("sc.panelSessions.hint", { panel: t("panel.sessions") }),
-  panelFiler: t("sc.panelFiler.hint", { panel: t("panel.filer") }),
-  panelSender: t("sc.panelSender.hint", { panel: t("panel.sender") }),
-  focusRegion: t("sc.focusRegion.hint"),
-});
+function shortcutText(t: Translate, field: "label" | "hint") {
+  const text = {} as Record<ShortcutCommand, string>;
+  for (const { id, action } of SHORTCUT_COMMANDS) {
+    const params =
+      field === "hint" && action.kind === "togglePanel"
+        ? { panel: t(`panel.${action.panel}`) }
+        : undefined;
+    text[id] = t(`sc.${id}.${field}`, params);
+  }
+  return text;
+}
+
+export const shortcutLabels = (t: Translate) => shortcutText(t, "label");
+export const shortcutHints = (t: Translate) => shortcutText(t, "hint");
 
 const chord = (code: string, mods: Partial<Omit<KeyChord, "code">>): KeyChord => ({
   ctrl: false,
@@ -639,38 +503,27 @@ export function parseShortcuts(
   if (!value || typeof value !== "object") return null;
   const raw = value as Record<string, unknown>;
   const bindings = { ...base };
-  // The dialog refuses chords the surface already answers — the context menu
-  // key, the platform's own chords, bare keys. A stored or imported table
-  // never went through that check, so it is applied here too; a refused entry
-  // is dropped and the command keeps the binding it already had.
-  const refused = new Set<string>();
+  // Only usable, explicit assignments may displace a default. The first
+  // claimant in command order wins, even if the input keys were reordered.
+  const claims = new Map<string, ShortcutCommand>();
+  const key = (c: KeyChord) => `${modifiers(c.ctrl, c.alt, c.shift, c.meta)}:${c.code}`;
   for (const { id } of SHORTCUT_COMMANDS) {
-    if (!(id in raw)) continue;
-    const entry = raw[id];
-    if (entry === null) bindings[id] = null;
-    else {
-      const parsed = parseChord(entry);
-      // An entry that cannot be used leaves the command on the binding it
-      // already had — and must not claim a chord on its way out, or a broken
-      // entry for one command could evict the valid entry for another.
-      if (!parsed || chordProblem(parsed, id)) refused.add(id);
-      else bindings[id] = parsed;
+    if (!Object.prototype.hasOwnProperty.call(raw, id)) continue;
+    if (raw[id] === null) {
+      bindings[id] = null;
+      continue;
     }
+    const chord = parseChord(raw[id]);
+    if (!chord || chordProblem(chord, id)) continue;
+    bindings[id] = chord;
+    const name = key(chord);
+    if (!claims.has(name)) claims.set(name, id);
   }
-  // One chord, one command — the rule the dialog keeps when it reassigns. Only
-  // the entries the table actually mentions can take a chord: a command it
-  // never mentions keeps its default unless an explicit entry collides with
-  // it, in which case the explicit entry wins and the default's holder gives
-  // it up, exactly as when the dialog reassigns. Picking a winner any other
-  // way (by list order, say) drops the binding the user asked for and saves
-  // the loss back to storage.
   for (const { id } of SHORTCUT_COMMANDS) {
-    if (!(id in raw) || refused.has(id)) continue;
     const chord = bindings[id];
     if (!chord) continue;
-    for (const { id: other } of SHORTCUT_COMMANDS) {
-      if (other !== id && sameChord(bindings[other], chord)) bindings[other] = null;
-    }
+    const owner = claims.get(key(chord));
+    if (owner !== undefined && owner !== id) bindings[id] = null;
   }
   return bindings;
 }
@@ -695,10 +548,21 @@ export function shortcutOverrides(bindings: Readonly<ShortcutBindings>): Partial
 // `matchAppShortcut` is called from the window handler, the search box and
 // xterm's key filter — none of them React — so the table in force is held
 // here and the store pushes every change into it (see `setShortcuts`).
-let activeShortcuts: ShortcutBindings = defaultShortcuts();
+// Most terminal input has no matching modifiers. Keep command order within
+// each bucket for layouts where a character and physical key match different commands.
+const modifiers = (ctrl: boolean, alt: boolean, shift: boolean, meta: boolean) =>
+  (ctrl ? 1 : 0) | (alt ? 2 : 0) | (shift ? 4 : 0) | (meta ? 8 : 0);
+const byModifiers = Array.from({ length: 16 }, () => [] as Command[]);
+let activeShortcuts: ShortcutBindings;
+setActiveShortcuts(DEFAULT_SHORTCUTS);
 
 export function setActiveShortcuts(bindings: Readonly<ShortcutBindings>): void {
   activeShortcuts = { ...bindings };
+  for (const bucket of byModifiers) bucket.length = 0;
+  for (const command of SHORTCUT_COMMANDS) {
+    const chord = bindings[command.id];
+    if (chord) byModifiers[modifiers(chord.ctrl, chord.alt, chord.shift, chord.meta)].push(command);
+  }
 }
 
 /**
@@ -706,7 +570,8 @@ export function setActiveShortcuts(bindings: Readonly<ShortcutBindings>): void {
  * must keep reaching whatever has focus.
  */
 export function matchAppShortcut(event: ShortcutKeyEvent): AppShortcut | null {
-  for (const { id, action } of SHORTCUT_COMMANDS) {
+  const mask = modifiers(event.ctrlKey, event.altKey, event.shiftKey, event.metaKey);
+  for (const { id, action } of byModifiers[mask]) {
     const binding = activeShortcuts[id];
     if (binding && chordMatches(binding, event)) return action;
   }

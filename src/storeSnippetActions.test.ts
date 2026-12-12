@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { MAX_SNIPPETS, SNIPPETS_KEY } from "./snippets";
+import {
+  expandTemplate,
+  loadSnippets,
+  MAX_NAME_LENGTH,
+  MAX_SNIPPETS,
+  SNIPPETS_KEY,
+} from "./snippets";
+import { exportSnippets, importSnippets } from "./snippetTransfer";
 import { snippetAddProblem } from "./storeSnippetActions";
 import { useStore } from "./store";
 
@@ -12,6 +19,36 @@ beforeEach(() => {
 });
 
 describe("snippet store", () => {
+  // Regression a9c1af4
+  it("agrees on the saved name and command through clipping, overwrite, reload and import", () => {
+    for (const padding of [" ", "\t", "\u0000", "\u3000"])
+      for (const offset of [-1, 0, 1]) {
+        useStore.setState({ snippets: [] });
+        const name = "a".repeat(MAX_NAME_LENGTH + offset) + padding + "b";
+        const { saveSnippet } = useStore.getState();
+        saveSnippet(name, "first");
+        const id = snippets()[0].id;
+        expect(loadSnippets()).toEqual(snippets());
+        expect(snippetAddProblem(snippets(), padding + name, "second")).toBe("nameTaken");
+        saveSnippet(padding + name, "second");
+        const canonical = snippets()[0].name;
+        expect(snippets()).toEqual([{ id, name: canonical, command: "second" }]);
+        expect(importSnippets(exportSnippets(snippets()))).toEqual({
+          ok: true,
+          entries: [{ name: canonical, command: "second" }],
+          skipped: 0,
+        });
+      }
+  });
+
+  it("leaves every unsupplied Object prototype name literal", () => {
+    for (const key of Object.getOwnPropertyNames(Object.prototype)) {
+      const placeholder = "{{" + key + "}}";
+      expect(expandTemplate(placeholder, {})).toBe(placeholder);
+      expect(expandTemplate(placeholder, { [key]: "typed" })).toBe("typed");
+    }
+  });
+
   it("adds a command and persists it", () => {
     useStore.getState().saveSnippet("Restart app", "sudo systemctl restart app");
     expect(snippets()).toHaveLength(1);

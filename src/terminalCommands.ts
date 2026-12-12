@@ -16,6 +16,7 @@ interface Context {
   readonly isTransferActive: () => boolean;
   readonly term: Terminal;
   readonly callbacks: Callbacks;
+  readonly onCommandMarker: () => void;
   readonly suggestionsOn: boolean;
   readonly host: HTMLElement | null;
   readonly lineGutter: Pick<TerminalLineGutter, "cellHeight" | "measureCell">;
@@ -342,6 +343,7 @@ export class TerminalCommands {
         this.commandStarts.shift()?.dispose();
         this.commandExits.shift();
       }
+      this.context.onCommandMarker();
     }
     this.lastPrompt?.dispose();
     this.lastPrompt = this.context.term.registerMarker(promptRow - cursorRow);

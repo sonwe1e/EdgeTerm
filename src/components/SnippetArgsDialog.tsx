@@ -24,7 +24,14 @@ export function SnippetArgsDialog({
   onCancel: () => void;
 }) {
   const t = useT();
-  const [values, setValues] = useState<Record<string, string>>(() => ({ ...initial }));
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      names.map((name) => [
+        name,
+        initial && Object.prototype.hasOwnProperty.call(initial, name) ? initial[name] : "",
+      ]),
+    ),
+  );
   const complete = names.every((name) => (values[name] ?? "").trim().length > 0);
 
   const set = (name: string, value: string) =>
