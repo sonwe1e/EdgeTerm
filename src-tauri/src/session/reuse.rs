@@ -64,6 +64,7 @@ impl ReuseKey {
             };
             Ok(
                 serde_json::json!({"host":profile.host,"port":profile.port.unwrap_or(22),"username":profile.username,
+                "proxy":profile.proxy,"hostKeyAlias":profile.host_key_alias,"askUsername":profile.ask_username,
                 "auth":profile.auth,"password":profile.password,"privateKeyPath":key_path,
                 "passphrase":profile.passphrase,"keyDigest":key_digest,"jumpProfileIds":profile.jump_ids()}),
             )
@@ -279,6 +280,12 @@ mod tests {
         visual.name = "renamed".into();
         visual.encoding = Some("gbk".into());
         assert!(key == ReuseKey::of(&visual, &[]).unwrap());
+        let mut routed = original.clone();
+        routed.proxy = Some("socks5://localhost:1080".into());
+        assert!(key != ReuseKey::of(&routed, &[]).unwrap());
+        routed.proxy = None;
+        routed.host_key_alias = Some("separate".into());
+        assert!(key != ReuseKey::of(&routed, &[]).unwrap());
         let mut changed = original.clone();
         changed.password = Some("second".into());
         assert!(key != ReuseKey::of(&changed, &[]).unwrap());

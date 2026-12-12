@@ -8,8 +8,20 @@ pub async fn sftp_home(state: State<'_, AppState>, id: String) -> Result<String>
 
 #[tauri::command]
 #[cfg_attr(feature = "bindings", specta::specta)]
-pub async fn sftp_list(state: State<'_, AppState>, id: String, path: String) -> Result<DirListing> {
-    expect_listing(state.sessions.sftp(&id, SftpRequest::List { path }).await?)
+pub async fn sftp_list(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+    limit: Option<u32>,
+) -> Result<DirListing> {
+    let request = match limit {
+        Some(limit) => SftpRequest::ListLimited {
+            path,
+            limit: limit as usize,
+        },
+        None => SftpRequest::List { path },
+    };
+    expect_listing(state.sessions.sftp(&id, request).await?)
 }
 
 #[tauri::command]
@@ -51,6 +63,21 @@ pub async fn sftp_remove(
                 recursive,
             },
         )
+        .await?;
+    Ok(())
+}
+
+#[tauri::command]
+#[cfg_attr(feature = "bindings", specta::specta)]
+pub async fn sftp_chmod(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+    mode: u32,
+) -> Result<()> {
+    state
+        .sessions
+        .sftp(&id, SftpRequest::Chmod { path, mode })
         .await?;
     Ok(())
 }

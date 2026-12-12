@@ -30,6 +30,8 @@ pub struct SshConfigEntry {
     pub alias: String,
     pub host: String,
     pub port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_key_alias: Option<String>,
     pub username: String,
     pub auth: AuthKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -573,6 +575,7 @@ fn entry_for(alias: &str, options: &HashMap<String, String>, context: &Context) 
         .unwrap_or_default();
     SshConfigEntry {
         alias: alias.to_string(),
+        host_key_alias: options.get("hostkeyalias").cloned(),
         host,
         port,
         username,
@@ -615,6 +618,7 @@ fn matching_profile<'a>(
     host: &str,
     port: u16,
     username: &str,
+    host_key_alias: Option<&str>,
 ) -> Option<&'a SessionProfile> {
     let ssh = || {
         profiles
@@ -629,6 +633,7 @@ fn matching_profile<'a>(
                 .is_some_and(|saved| saved.eq_ignore_ascii_case(host))
                 && profile.port.unwrap_or(22) == port
                 && profile.username.as_deref() == Some(username)
+                && profile.host_key_alias.as_deref() == host_key_alias
         })
     })
 }
@@ -641,6 +646,7 @@ fn annotate(entries: &mut [SshConfigEntry], profiles: &[SessionProfile]) {
             &entry.host,
             entry.port,
             &entry.username,
+            entry.host_key_alias.as_deref(),
         );
         entry.existing_id = existing.map(|profile| profile.id.clone());
         entry.existing_name = existing.map(|profile| profile.name.clone());
@@ -710,6 +716,9 @@ fn new_profile(entry: &SshConfigEntry, group_id: Option<String>) -> SessionProfi
         password: None,
         private_key_path: entry.private_key_path.clone(),
         passphrase: None,
+        proxy: None,
+        ask_username: false,
+        host_key_alias: entry.host_key_alias.clone(),
         jump_profile_ids: Vec::new(),
         jump_profile_id: None,
         forwards: entry.forwards.clone(),
@@ -730,7 +739,12 @@ fn new_profile(entry: &SshConfigEntry, group_id: Option<String>) -> SessionProfi
 /// file is the source of truth for what it declares, so removing a line
 /// from the config drops that tunnel on the next import.
 fn update_profile(profile: &mut SessionProfile, entry: &SshConfigEntry, named_key: bool) {
+    if profile.host_key_alias != entry.host_key_alias {
+        profile.password = None;
+        profile.passphrase = None;
+    }
     profile.host = Some(entry.host.clone());
+    profile.host_key_alias = entry.host_key_alias.clone();
     profile.port = Some(entry.port);
     profile.username = Some(entry.username.clone());
     if named_key {
@@ -807,6 +821,7 @@ pub fn import(
                 &entry.host,
                 entry.port,
                 &entry.username,
+                entry.host_key_alias.as_deref(),
             );
             let saved = match existing {
                 // Brought in only as someone's jump host: reuse the saved session
@@ -895,7 +910,7 @@ fn literal_hop_profile(
 ) -> Result<(String, bool)> {
     let username = user.clone().unwrap_or_else(|| context.local_user.clone());
     let profiles = store.list();
-    if let Some(existing) = matching_profile(&profiles, "", host, port, &username) {
+    if let Some(existing) = matching_profile(&profiles, "", host, port, &username, None) {
         return Ok((existing.id.clone(), false));
     }
     let (auth, private_key_path) = match &context.default_identity {
@@ -904,6 +919,7 @@ fn literal_hop_profile(
     };
     let entry = SshConfigEntry {
         alias: host.to_string(),
+        host_key_alias: None,
         host: host.to_string(),
         port,
         username,

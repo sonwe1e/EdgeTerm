@@ -7,6 +7,7 @@ pub mod history;
 pub mod local;
 pub mod locale;
 pub mod output;
+pub(crate) mod proxy;
 pub mod recording;
 pub mod reuse;
 pub mod serial;
@@ -38,6 +39,10 @@ pub enum SftpRequest {
     List {
         path: String,
     },
+    ListLimited {
+        path: String,
+        limit: usize,
+    },
     /// Read-only Filer image bytes on its already-initialized SFTP subsystem.
     /// The caller independently validates format and pixel dimensions.
     ReadPreview {
@@ -57,6 +62,10 @@ pub enum SftpRequest {
         /// Set only after the user confirmed that a folder's contents go with
         /// it. Without it a folder must be empty, exactly as before.
         recursive: bool,
+    },
+    Chmod {
+        path: String,
+        mode: u32,
     },
     Rename {
         from: String,

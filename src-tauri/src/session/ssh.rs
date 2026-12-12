@@ -9,17 +9,13 @@ use russh::client::{
     self, AuthResult, GexParams, Handle, KeyboardInteractiveAuthResponse, Msg, Prompt,
 };
 use russh::keys::agent::client::{AgentClient, AgentStream};
-use russh::keys::known_hosts::{
-    check_known_hosts_path, known_host_keys_path, learn_known_hosts_path,
-};
+use russh::keys::known_hosts::{known_host_keys_path, learn_known_hosts_path};
 use russh::keys::{Algorithm, HashAlg, PrivateKeyWithHashAlg, PublicKey};
 use russh::{
     cipher, kex, mac, AlgorithmKind, Channel, ChannelMsg, MethodKind, MethodSet, Names, Preferred,
 };
-use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::OpenFlags;
 use tauri::AppHandle;
-use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::auth::{AuthPrompter, Challenge};

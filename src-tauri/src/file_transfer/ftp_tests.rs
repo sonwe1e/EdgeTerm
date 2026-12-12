@@ -17,6 +17,7 @@ struct Server {
     fail_append: usize,
     reject_rest: bool,
     reject_append: bool,
+    names_only: bool,
     received: Vec<usize>,
     counts: HashMap<String, usize>,
     /// Files the server refuses to delete, for cleanup failures.
@@ -139,6 +140,101 @@ fn parent_of(path: &str) -> &str {
     }
 }
 
+#[test]
+fn ftp_proxy_uses_the_target_name_for_both_control_and_passive_data() {
+    let fixture = Fixture::new(Server {
+        files: [("/data/entry".into(), vec![1])].into_iter().collect(),
+        ..Default::default()
+    });
+    let mut job = fixture.job();
+    let profile = &mut Arc::get_mut(&mut job).unwrap().profile;
+    let gateway = TcpListener::bind("127.0.0.1:0").unwrap();
+    profile.host = Some("ftp.invalid".into());
+    profile.proxy = Some(format!("http://{}", gateway.local_addr().unwrap()));
+    let relay = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut client, _) = gateway.accept().unwrap();
+            let mut header = Vec::new();
+            while !header.ends_with(b"\r\n\r\n") {
+                let mut byte = [0; 1];
+                client.read_exact(&mut byte).unwrap();
+                header.push(byte[0]);
+            }
+            let text = std::str::from_utf8(&header).unwrap();
+            let port: u16 = text
+                .strip_prefix("CONNECT ftp.invalid:")
+                .unwrap()
+                .split_once(' ')
+                .unwrap()
+                .0
+                .parse()
+                .unwrap();
+            let mut server = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            client.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+            let mut up = client.try_clone().unwrap();
+            let mut down = server.try_clone().unwrap();
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut up, &mut down);
+                let _ = down.shutdown(std::net::Shutdown::Write);
+            });
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut server, &mut client);
+                let _ = client.shutdown(std::net::Shutdown::Write);
+            });
+        }
+    });
+    let mut connection = open(&job).unwrap();
+    let entries = list_directory(&mut connection, "/data").unwrap().entries;
+    assert_eq!(entries[0].name, "entry");
+    relay.join().unwrap();
+}
+
+#[test]
+fn ftp_large_listing_can_be_declined_then_read_in_full_on_the_same_connection() {
+    let fixture = Fixture::new(Server {
+        files: (0..2_001)
+            .map(|n| (format!("/data/entry-{n:04}"), vec![1]))
+            .collect(),
+        ..Default::default()
+    });
+    let mut connection = open(&fixture.job()).unwrap();
+    let preview =
+        crate::session::ftp::list_directory_limited(&mut connection, "/data", 2_000).unwrap();
+    assert_eq!(preview.path, "/data");
+    assert!(preview.truncated);
+    assert!(preview.entries.is_empty());
+    assert_eq!(connection.stream.pwd().unwrap(), "/data");
+    let full = list_directory(&mut connection, "/data").unwrap();
+    assert!(!full.truncated);
+    assert_eq!(full.entries.len(), 2_001);
+    assert_eq!(full.entries.first().unwrap().name, "entry-0000");
+    assert_eq!(full.entries.last().unwrap().name, "entry-2000");
+    assert_eq!(fixture.count("MLSD"), 2);
+}
+
+#[test]
+fn ftp_oversized_names_only_preview_skips_per_entry_network_probes() {
+    let fixture = Fixture::new(Server {
+        files: (0..3)
+            .map(|n| (format!("/dir/entry-{n}"), vec![1]))
+            .collect(),
+        names_only: true,
+        ..Default::default()
+    });
+    let mut connection = open(&fixture.job()).unwrap();
+    let preview = crate::session::ftp::list_directory_limited(&mut connection, "/dir", 2).unwrap();
+    assert!(preview.truncated);
+    assert!(preview.entries.is_empty());
+    assert_eq!(fixture.count("NLST"), 1);
+    assert_eq!(fixture.count("CWD"), 1);
+    assert_eq!(fixture.count("SIZE"), 0);
+    assert_eq!(fixture.count("MDTM"), 0);
+    let full = list_directory(&mut connection, "/dir").unwrap();
+    assert_eq!(full.entries.len(), 3);
+    assert!(full.entries.iter().all(|entry| entry.size == 1));
+    assert_eq!(fixture.count("MLSD"), 1);
+}
+
 fn serve(mut stream: TcpStream, state: Arc<Mutex<Server>>) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -219,28 +315,38 @@ fn serve(mut stream: TcpStream, state: Arc<Mutex<Server>>) -> std::io::Result<()
                 state.lock().dirs.insert(arg.to_string());
                 "257 Created".into()
             }
-            "MLSD" => {
+            "MLSD" | "LIST" if state.lock().names_only => {
+                passive = None;
+                "502 Unsupported listing format".into()
+            }
+            "NLST" | "MLSD" => {
                 stream.write_all(b"150 Data\r\n")?;
                 let (mut data, _) = passive.take().unwrap().accept()?;
-                let dir = arg.trim_end_matches('/');
+                let dir = if arg.is_empty() { &cwd } else { arg };
                 let mut listing = String::new();
                 {
                     let server = state.lock();
                     for (path, bytes) in &server.files {
                         if parent_of(path) == dir {
-                            listing.push_str(&format!(
-                                "type=file;size={}; {}\r\n",
-                                bytes.len(),
-                                path.rsplit('/').next().unwrap()
-                            ));
+                            let name = path.rsplit('/').next().unwrap();
+                            if command == "NLST" {
+                                listing.push_str(&format!("{name}\r\n"));
+                            } else {
+                                listing.push_str(&format!(
+                                    "type=file;size={}; {name}\r\n",
+                                    bytes.len()
+                                ));
+                            }
                         }
                     }
                     for path in &server.dirs {
                         if parent_of(path) == dir {
-                            listing.push_str(&format!(
-                                "type=dir; {}\r\n",
-                                path.rsplit('/').next().unwrap()
-                            ));
+                            let name = path.rsplit('/').next().unwrap();
+                            if command == "NLST" {
+                                listing.push_str(&format!("{name}\r\n"));
+                            } else {
+                                listing.push_str(&format!("type=dir; {name}\r\n"));
+                            }
                         }
                     }
                 }

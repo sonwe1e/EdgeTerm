@@ -24,8 +24,8 @@ pub fn local_hostname() -> String {
 
 #[tauri::command]
 #[cfg_attr(feature = "bindings", specta::specta)]
-pub async fn local_list(path: String) -> Result<DirListing> {
-    tokio::task::spawn_blocking(move || fs_local::list(&path))
+pub async fn local_list(path: String, limit: Option<u32>) -> Result<DirListing> {
+    tokio::task::spawn_blocking(move || fs_local::list(&path, limit.map(|n| n as usize)))
         .await
         .map_err(|error| AppError::new(format!("local listing task failed: {error}")))?
 }
@@ -76,6 +76,14 @@ pub async fn local_copy_into(
 #[cfg_attr(feature = "bindings", specta::specta)]
 pub fn local_rename(from: String, to: String) -> Result<()> {
     fs_local::rename(&from, &to)
+}
+
+#[tauri::command]
+#[cfg_attr(feature = "bindings", specta::specta)]
+pub async fn local_move_no_replace(from: String, to: String) -> Result<()> {
+    tokio::task::spawn_blocking(move || fs_local::move_no_replace(&from, &to))
+        .await
+        .map_err(err)?
 }
 
 /// Deletes one local entry. `recursive` is set only after the user confirmed

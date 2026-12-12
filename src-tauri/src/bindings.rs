@@ -72,6 +72,7 @@ fn export_bindings() {
             commands::sftp_mkdir,
             commands::sftp_create_file,
             commands::sftp_remove,
+            commands::sftp_chmod,
             commands::sftp_rename,
             commands::cancel_transfer,
             commands::list_file_transfers,
@@ -133,6 +134,7 @@ fn export_bindings() {
             commands::finish_promised_file,
             commands::local_copy_into,
             commands::local_rename,
+            commands::local_move_no_replace,
             commands::local_remove,
             commands::list_serial_ports,
             crate::window_control

@@ -315,13 +315,6 @@ fn transport_of(
     Ok((profile, transport))
 }
 
-pub fn require_session(
-    state: &crate::commands::AppState,
-    id: &str,
-) -> Result<(SessionProfile, Arc<SharedTransport>)> {
-    transport_of(state, id)
-}
-
 fn validate_path(path: &str) -> Result<&str> {
     let path = path.trim();
     if path.is_empty() {
@@ -1399,6 +1392,9 @@ mod tests {
             password: None,
             private_key_path: None,
             passphrase: None,
+            proxy: None,
+            ask_username: false,
+            host_key_alias: None,
             jump_profile_ids: Vec::new(),
             jump_profile_id: None,
             forwards: Vec::new(),

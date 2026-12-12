@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -229,6 +229,7 @@ impl Store {
     }
 
     pub fn save(&self, mut profile: SessionProfile) -> Result<SessionProfile> {
+        crate::session::proxy::validate(&profile)?;
         self.require_readable_profiles()?;
         if profile.id.is_empty() {
             profile.id = uuid::Uuid::new_v4().to_string();
@@ -237,6 +238,9 @@ impl Store {
         // keeps the id, and with it the stored password. An SSH password
         // must not start going out in clear to a telnet prompt, nor a telnet
         // device's password to an SSH server, unless it is typed again.
+        // A different trust alias or cleartext proxy must not inherit
+        // a password. An SSH proxy alone leaves host verification intact.
+        // Private-key passphrases stay local and are handled by sync.
         let switched = self
             .profiles
             .lock()
@@ -244,9 +248,16 @@ impl Store {
             .find(|p| p.id == profile.id)
             .is_some_and(|p| {
                 (p.kind == SessionKind::Telnet) != (profile.kind == SessionKind::Telnet)
+                    || p.host_key_alias != profile.host_key_alias
+                    || p.ask_username != profile.ask_username
+                    || (!profile.is_ssh_transport() && p.proxy != profile.proxy)
             });
-        if switched {
-            self.credentials.remove(&profile.id);
+        if profile.is_ssh_transport() && profile.ask_username {
+            profile.username = None;
+            profile.password = Some(String::new());
+        } else if switched && profile.password.is_none() {
+            // An empty value clears the saved password, None preserves it.
+            profile.password = Some(String::new());
         }
         self.credentials.sync(&profile)?;
         profile.password = None;
@@ -258,22 +269,11 @@ impl Store {
         // that would loop back through this profile is refused outright.
         profile.canonicalize_jumps();
         if !profile.jump_profile_ids.is_empty() {
-            let transports: Vec<(String, bool)> = self
-                .profiles
-                .lock()
-                .iter()
-                .map(|p| (p.id.clone(), p.is_ssh_transport()))
-                .collect();
-            let resolves = |id: &String| {
-                transports
-                    .iter()
-                    .any(|(known, transport)| known == id && *transport)
-            };
-            if !profile.is_ssh_transport() {
-                profile.jump_profile_ids.clear();
-            } else {
-                profile.jump_profile_ids.retain(resolves);
-            }
+            let profiles = self.profiles.lock();
+            retain_jump_hosts(&mut profile, |id| {
+                profiles.iter().any(|p| p.id == *id && p.is_ssh_transport())
+            });
+            drop(profiles);
             if !profile.jump_profile_ids.is_empty() {
                 self.jump_chain(&profile)?;
             }
@@ -328,6 +328,9 @@ impl Store {
                 .eq_ignore_ascii_case(live.host.as_deref().unwrap_or_default())
             || profile.port.unwrap_or(22) != live.port.unwrap_or(22)
             || profile.username != live.username
+            || profile.host_key_alias != live.host_key_alias
+            || profile.proxy != live.proxy
+            || profile.ask_username != live.ask_username
             || profile.jump_ids() != live.jump_ids()
         {
             return Err(AppError::new(
@@ -365,27 +368,23 @@ impl Store {
     /// that loops back on itself. Called after a merge (an import) so a file
     /// cannot leave the configuration in a state the editor would never save.
     fn normalize_jump_hosts(&self) -> Result<()> {
-        {
+        let chains: Vec<_> = {
             let mut profiles = self.profiles.lock();
-            let transports: Vec<(String, bool)> = profiles
+            let transports: HashSet<_> = profiles
                 .iter()
-                .map(|profile| (profile.id.clone(), profile.is_ssh_transport()))
+                .filter(|p| p.is_ssh_transport())
+                .map(|p| p.id.clone())
                 .collect();
             for profile in profiles.iter_mut() {
-                let mut ids = profile.jump_ids();
-                if !profile.is_ssh_transport() {
-                    ids.clear();
-                }
-                ids.retain(|id| {
-                    transports
-                        .iter()
-                        .any(|(known, transport)| known == id && *transport)
-                });
                 profile.canonicalize_jumps();
-                profile.jump_profile_ids = ids;
+                retain_jump_hosts(profile, |id| transports.contains(id));
             }
-        }
-        let chains: Vec<SessionProfile> = self.profiles.lock().clone();
+            profiles
+                .iter()
+                .filter(|p| !p.jump_profile_ids.is_empty())
+                .cloned()
+                .collect()
+        };
         for profile in chains {
             self.jump_chain(&profile)?;
         }
@@ -537,9 +536,9 @@ impl Store {
         };
         self.persist_groups()?;
 
-        let removed_profiles: Vec<String> = {
+        let removed_profiles = {
             let mut profiles = self.profiles.lock();
-            let removed: Vec<String> = profiles
+            let removed: HashSet<_> = profiles
                 .iter()
                 .filter(|p| {
                     p.group_id
@@ -788,8 +787,9 @@ impl Store {
         // never lands must not take the passwords with it.
         let mut dropped_credentials: Vec<String> = Vec::new();
 
-        {
+        let group_kinds = {
             let mut groups = self.groups.lock();
+            let mut positions = id_positions(&groups, |g| &g.id);
             for mut group in data.groups {
                 group.name = group.name.trim().to_string();
                 if group.name.is_empty() {
@@ -812,21 +812,34 @@ impl Store {
                 if group.parent_id.as_deref() == Some("") {
                     group.parent_id = None;
                 }
-                match groups.iter_mut().find(|g| g.id == group.id) {
+                match positions.get(&group.id).map(|&i| &mut groups[i]) {
                     // A group cannot change category: its profiles would no
                     // longer belong under it.
                     Some(existing) if !same_group_category(existing.kind, group.kind) => continue,
                     Some(existing) => *existing = group,
-                    None => groups.push(group),
+                    None => {
+                        positions.insert(group.id.clone(), groups.len());
+                        groups.push(group);
+                    }
                 }
                 summary.groups += 1;
             }
-            detach_invalid_parents(&mut groups);
-        }
+            detach_invalid_parents(&mut groups, &positions);
+            let mut kinds = HashMap::new();
+            if !data.profiles.is_empty() {
+                for group in groups.iter() {
+                    kinds
+                        .entry(group.id.clone())
+                        .or_insert_with(Vec::new)
+                        .push(group.kind);
+                }
+            }
+            kinds
+        };
 
         {
-            let groups = self.groups.lock().clone();
             let mut profiles = self.profiles.lock();
+            let mut positions = id_positions(&profiles, |p| &p.id);
             for profile in data.profiles {
                 let mut profile = redact_profile(profile);
                 if profile.id.is_empty() {
@@ -842,14 +855,16 @@ impl Store {
                         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                 }
                 if let Some(group_id) = &profile.group_id {
-                    let valid = groups.iter().any(|group| {
-                        &group.id == group_id && same_group_category(group.kind, profile.kind)
+                    let valid = group_kinds.get(group_id).is_some_and(|kinds| {
+                        kinds
+                            .iter()
+                            .any(|&kind| same_group_category(kind, profile.kind))
                     });
                     if !valid {
                         profile.group_id = None;
                     }
                 }
-                match profiles.iter_mut().find(|p| p.id == profile.id) {
+                match positions.get(&profile.id).map(|&i| &mut profiles[i]) {
                     Some(existing) => {
                         // The file never carries a secret, so whatever the vault
                         // holds was typed for the definition being replaced. If
@@ -864,7 +879,10 @@ impl Store {
                         summary.replaced_profiles += 1;
                         *existing = profile;
                     }
-                    None => profiles.push(profile),
+                    None => {
+                        positions.insert(profile.id.clone(), profiles.len());
+                        profiles.push(profile);
+                    }
                 }
                 summary.profiles += 1;
             }
@@ -893,6 +911,7 @@ impl Store {
                 })
                 .collect();
             let mut commands = self.sender_commands.lock();
+            let mut positions = id_positions(&commands, |c| &c.id);
             for mut command in resolved {
                 if command.id.is_empty() {
                     command.id = commands
@@ -905,9 +924,10 @@ impl Store {
                         .map(|existing| existing.id.clone())
                         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                 }
-                if let Some(index) = commands.iter().position(|saved| saved.id == command.id) {
+                if let Some(&index) = positions.get(&command.id) {
                     commands[index] = command;
                 } else if commands.len() < MAX_SAVED_COMMANDS {
+                    positions.insert(command.id.clone(), commands.len());
                     commands.push(command);
                 } else {
                     summary.skipped_sender_commands += 1;
@@ -1098,6 +1118,9 @@ pub fn is_data_file_path(path: &Path) -> bool {
 
 /// Refuses files that are not EdgeTerm exports or come from a newer layout.
 pub fn validate_app_data(data: &AppData) -> Result<()> {
+    for profile in &data.profiles {
+        crate::session::proxy::validate(profile)?;
+    }
     if data.app != APP_DATA_APP {
         return Err(AppError::new("not an EdgeTerm data file"));
     }
@@ -1165,6 +1188,9 @@ fn names_another_endpoint(a: &SessionProfile, b: &SessionProfile) -> bool {
         || a.host != b.host
         || a.port != b.port
         || a.username != b.username
+        || a.host_key_alias != b.host_key_alias
+        || a.proxy != b.proxy
+        || a.ask_username != b.ask_username
         || a.auth != b.auth
 }
 
@@ -1172,38 +1198,98 @@ fn same_group_category(a: SessionKind, b: SessionKind) -> bool {
     group_category(a) == group_category(b)
 }
 
-/// Drops parent links that point nowhere, to a group of another category, to
-/// the group itself or around a cycle. Detaching one link never invalidates
-/// another, so a single pass is enough.
-fn detach_invalid_parents(groups: &mut [SessionGroup]) {
-    for index in 0..groups.len() {
-        let Some(parent_id) = groups[index].parent_id.clone() else {
-            continue;
-        };
-        let group_id = groups[index].id.clone();
-        let kind = groups[index].kind;
-        let valid_parent = parent_id != group_id
-            && groups
-                .iter()
-                .any(|group| group.id == parent_id && same_group_category(group.kind, kind));
-        if !valid_parent || subtree_ids(groups, &group_id).contains(&parent_id) {
-            groups[index].parent_id = None;
+fn retain_jump_hosts(profile: &mut SessionProfile, resolves: impl Fn(&String) -> bool) {
+    if profile.is_ssh_transport() {
+        profile.jump_profile_ids.retain(resolves);
+    } else {
+        profile.jump_profile_ids.clear();
+    }
+}
+
+/// Keep the first matching slot, including when a local file repeats an id.
+fn id_positions<T>(items: &[T], id: impl Fn(&T) -> &String) -> HashMap<String, usize> {
+    let mut positions = HashMap::with_capacity(items.len());
+    for (i, item) in items.iter().enumerate() {
+        positions.entry(id(item).clone()).or_insert(i);
+    }
+    positions
+}
+
+fn detach_invalid_parents(groups: &mut [SessionGroup], positions: &HashMap<String, usize>) {
+    // A corrupt local file can give an id multiple parents. Preserve the
+    // original reachability check in that case.
+    if positions.len() != groups.len() {
+        for i in 0..groups.len() {
+            let group = &groups[i];
+            if let Some(parent) = &group.parent_id {
+                if !groups
+                    .iter()
+                    .any(|g| g.id == *parent && same_group_category(g.kind, group.kind))
+                    || subtree_ids(groups, &group.id).contains(parent)
+                {
+                    groups[i].parent_id = None;
+                }
+            }
+        }
+        return;
+    }
+    // Each node has at most one parent. Visit each chain once. A repeated
+    // node in this walk starts a cycle: break its earliest edge in file
+    // order, just as the old per-group descendant search did. Include
+    // cross-category links here because they still exist until their turn.
+    let parent = |i: usize| {
+        groups[i]
+            .parent_id
+            .as_ref()
+            .and_then(|id| positions.get(id).copied())
+    };
+    let mut seen = vec![usize::MAX; groups.len()];
+    let mut detach = vec![false; groups.len()];
+    for start in 0..groups.len() {
+        let mut current = Some(start);
+        while let Some(i) = current {
+            if seen[i] == start {
+                let mut first = i;
+                let mut node = parent(i).unwrap();
+                while node != i {
+                    first = first.min(node);
+                    node = parent(node).unwrap();
+                }
+                detach[first] = true;
+                break;
+            }
+            if seen[i] != usize::MAX {
+                break;
+            }
+            seen[i] = start;
+            current = parent(i);
+            detach[i] =
+                current.is_none_or(|p| !same_group_category(groups[p].kind, groups[i].kind));
+        }
+    }
+    for (group, invalid) in groups.iter_mut().zip(detach) {
+        if invalid {
+            group.parent_id = None;
         }
     }
 }
 
-/// Ids of `root` and every group nested below it, in no particular order.
-fn subtree_ids(groups: &[SessionGroup], root: &str) -> Vec<String> {
-    let mut ids = vec![root.to_string()];
-    let mut cursor = 0;
-    while cursor < ids.len() {
-        let parent = ids[cursor].clone();
-        for group in groups {
-            if group.parent_id.as_deref() == Some(parent.as_str()) && !ids.contains(&group.id) {
-                ids.push(group.id.clone());
+/// Include the root and visit each descendant once, even in a cycle.
+fn subtree_ids(groups: &[SessionGroup], root: &str) -> HashSet<String> {
+    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+    for group in groups {
+        if let Some(parent) = &group.parent_id {
+            children.entry(parent).or_default().push(&group.id);
+        }
+    }
+    let mut pending = vec![root];
+    let mut ids = HashSet::new();
+    while let Some(id) = pending.pop() {
+        if ids.insert(id.to_owned()) {
+            if let Some(next) = children.remove(id) {
+                pending.extend(next);
             }
         }
-        cursor += 1;
     }
     ids
 }
@@ -1353,3 +1439,19 @@ pub(crate) fn restrict_permissions(path: &Path) {
 
 #[cfg(not(unix))]
 pub(crate) fn restrict_permissions(_path: &Path) {}
+
+#[test]
+fn import_breaks_the_first_cycle_edge_even_when_a_descendant_comes_first() {
+    let mut groups: Vec<_> = (0..10_000)
+        .map(|i| SessionGroup {
+            id: i.to_string(),
+            name: i.to_string(),
+            kind: SessionKind::Ssh,
+            parent_id: Some((if i == 9999 { 5000 } else { i + 1 }).to_string()),
+        })
+        .collect();
+    let positions = id_positions(&groups, |g| &g.id);
+    detach_invalid_parents(&mut groups, &positions);
+    assert_eq!(groups[5000].parent_id, None);
+    assert_eq!(subtree_ids(&groups, "5000").len(), groups.len());
+}

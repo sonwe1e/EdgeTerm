@@ -34,6 +34,8 @@ pub(super) struct Endpoint {
     pub(super) host: String,
     pub(super) port: u16,
     pub(super) jump_profile_ids: Vec<String>,
+    proxy: Option<String>,
+    host_key_alias: Option<String>,
 }
 
 impl Endpoint {
@@ -43,6 +45,8 @@ impl Endpoint {
             host: profile.host.clone().unwrap_or_default(),
             port: profile.port.unwrap_or(22),
             jump_profile_ids: profile.jump_ids(),
+            proxy: profile.proxy.clone(),
+            host_key_alias: profile.host_key_alias.clone(),
         }
     }
 }
@@ -542,6 +546,17 @@ pub(super) async fn connect_hop(
     request: &Request,
     deadline: Duration,
 ) -> Result<HopOutcome> {
+    crate::session::proxy::validate(profile)?;
+    if profile.ask_username {
+        return Err(AppError::invalid_input(
+            "interactive username required; reconnect the session",
+        ));
+    }
+    if via.is_some() && profile.proxy.is_some() {
+        return Err(AppError::invalid_input(
+            "configure a proxy only on the first jump host",
+        ));
+    }
     let host = profile
         .host
         .clone()
@@ -570,10 +585,15 @@ pub(super) async fn connect_hop(
     let config = Arc::new(client_config());
     let legacy = LegacyRecord::default();
     let forwards = Arc::new(crate::port_forward::ForwardRoutes::default());
+    // OpenSSH looks up the literal alias without adding a nonstandard port.
+    let (trust_host, trust_port) = match profile.host_key_alias.as_deref() {
+        Some(alias) => (alias, 22),
+        None => (host.as_str(), port),
+    };
     let handler = Client {
         forwards: forwards.clone(),
-        host: host.clone(),
-        port,
+        host: trust_host.to_owned(),
+        port: trust_port,
         legacy: legacy.clone(),
         known_hosts: dial.known_hosts.map(Path::to_path_buf),
     };
@@ -592,6 +612,16 @@ pub(super) async fn connect_hop(
         )
     };
     let connected = match via {
+        None if profile.proxy.is_some() => tokio::time::timeout(deadline, async {
+            let stream = crate::session::proxy::connect(profile.proxy.as_deref(), &host, port)
+                .await
+                .map_err(|e| {
+                    AppError::connection_failed(format!("proxy connection failed: {e}"))
+                })?;
+            Ok::<_, AppError>(client::connect_stream(config, stream, handler).await)
+        })
+        .await
+        .map_err(|_| silence())??,
         None => match tokio::time::timeout(
             deadline,
             client::connect(config, (host.as_str(), port), handler),
@@ -648,14 +678,11 @@ pub(super) async fn connect_hop(
                 "host-key",
                 format!("{address} presented a changed host key; waiting for the user's decision"),
             );
-            return Ok(HopOutcome::HostKeyChanged(describe_host_key_change(
-                &host,
-                port,
-                &known_hosts,
-                line,
-                &key,
-            )?));
+            let mut change = describe_host_key_change(&host, port, &known_hosts, line, &key)?;
+            change.host_key_alias = profile.host_key_alias.clone();
+            return Ok(HopOutcome::HostKeyChanged(change));
         }
+        Err(HandshakeError::KnownHosts(message)) => return Err(AppError::new(message)),
         Err(HandshakeError::Ssh(e)) => {
             let reason = handshake_failure(&e);
             request.warn(

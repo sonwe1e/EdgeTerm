@@ -255,6 +255,18 @@ fn unknown_host_is_learned_and_then_recognised() {
 }
 
 #[test]
+fn either_key_of_the_same_algorithm_is_accepted_in_any_order() {
+    let file = KnownHosts::new();
+    for (first, second) in [(ED25519_A, ED25519_B), (ED25519_B, ED25519_A)] {
+        file.write(&format!("{HOST} {first}\n{HOST} {second}\n"));
+        for offered in [first, second] {
+            verify_host_key(HOST, 22, &key(offered), file.path()).unwrap();
+        }
+        assert_eq!(file.entries().len(), 2);
+    }
+}
+
+#[test]
 fn changed_key_of_the_same_algorithm_is_refused() {
     let file = KnownHosts::new();
     // The comment and blank line make sure the reported line number is
@@ -1681,10 +1693,13 @@ use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 /// fixtures.
 #[derive(Clone)]
 struct SftpHomeServer {
+    mode_changes: Arc<Mutex<Vec<(String, u32)>>>,
     root: PathBuf,
     /// Counts actual subsystem starts, not individual SFTP operations. A
     /// listing followed by an image preview must need only one handshake.
     subsystem_starts: Arc<std::sync::atomic::AtomicUsize>,
+    directory_reads: Arc<std::sync::atomic::AtomicUsize>,
+    file_reads: Arc<std::sync::atomic::AtomicUsize>,
     posix_rename: bool,
     deny_posix_rename: bool,
     packet_len: Option<u64>,
@@ -1714,6 +1729,9 @@ impl SftpHomeServer {
         Self {
             root: root.to_path_buf(),
             subsystem_starts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            mode_changes: Default::default(),
+            directory_reads: Default::default(),
+            file_reads: Default::default(),
             posix_rename: true,
             deny_posix_rename: false,
             packet_len: None,
@@ -1770,7 +1788,10 @@ impl russh::server::Handler for SftpHomeServer {
                 tokio::time::sleep(self.subsystem_delay).await;
                 session.channel_success(channel)?;
                 let files = SftpFiles {
+                    mode_changes: self.mode_changes.clone(),
                     root: self.root.clone(),
+                    directory_reads: self.directory_reads.clone(),
+                    file_reads: self.file_reads.clone(),
                     posix_rename: self.posix_rename,
                     deny_posix_rename: self.deny_posix_rename,
                     packet_len: self.packet_len,
@@ -1793,7 +1814,43 @@ impl russh::server::Handler for SftpHomeServer {
 }
 
 #[tokio::test]
+async fn bounded_sftp_listing_stops_reading_pages_before_eof() {
+    use std::sync::atomic::Ordering;
+    let known_hosts = KnownHosts::new();
+    let home = known_hosts.path().parent().unwrap().join("many");
+    std::fs::create_dir(&home).unwrap();
+    for index in 0..17 {
+        std::fs::write(home.join(index.to_string()), []).unwrap();
+    }
+    let server = SftpHomeServer::new(&home);
+    let reads = server.directory_reads.clone();
+    let address = serve_once(server, Preferred::default()).await;
+    let transport = transport_to(address, known_hosts.path()).await;
+    let mut slot = None;
+    let session = ensure_sftp(&transport.handle, &mut slot).await.unwrap();
+    for (limit, expected_len, truncated) in [(3, 3, true), (17, 17, false)] {
+        let SftpResponse::Listing(listing) = run_sftp(
+            session.clone(),
+            SftpRequest::ListLimited {
+                path: "/".into(),
+                limit,
+            },
+        )
+        .await
+        .unwrap() else {
+            panic!("expected a directory listing")
+        };
+        assert_eq!(listing.entries.len(), expected_len);
+        assert_eq!(listing.truncated, truncated);
+        if truncated {
+            assert_eq!(reads.load(Ordering::Relaxed), 2);
+        }
+    }
+}
+
+#[tokio::test]
 async fn image_preview_reuses_filer_subsystem_and_keeps_the_byte_limit() {
+    use std::sync::atomic::Ordering;
     let known_hosts = KnownHosts::new();
     let home = known_hosts.path().parent().expect("scratch").join("home");
     std::fs::create_dir_all(&home).expect("home");
@@ -1804,6 +1861,7 @@ async fn image_preview_reuses_filer_subsystem_and_keeps_the_byte_limit() {
 
     let server = SftpHomeServer::new(&home);
     let starts = server.subsystem_starts.clone();
+    let reads = server.file_reads.clone();
     let address = serve_once(server, Preferred::default()).await;
     let transport = transport_to(address, known_hosts.path()).await;
     let slot = Arc::new(tokio::sync::Mutex::new(None));
@@ -1830,6 +1888,11 @@ async fn image_preview_reuses_filer_subsystem_and_keeps_the_byte_limit() {
         panic!("preview returns raw image bytes");
     };
     assert_eq!(bytes, image, "no decoding or byte loss during SSH read");
+    let preview_reads = reads.load(Ordering::Relaxed);
+    assert!(
+        preview_reads <= 3,
+        "300 KiB fits in two default SFTP data replies plus EOF, observed {preview_reads} READs"
+    );
     assert_eq!(
         starts.load(std::sync::atomic::Ordering::SeqCst),
         1,
@@ -1860,6 +1923,11 @@ async fn image_preview_reuses_filer_subsystem_and_keeps_the_byte_limit() {
     .await
     .expect_err("nonexistent image cannot be previewed");
     assert_eq!(missing.code, ErrorCode::InvalidInput);
+    assert_eq!(
+        reads.load(Ordering::Relaxed),
+        preview_reads,
+        "rejected images need no READ requests"
+    );
 
     let repeated = browse_sftp(
         transport,
@@ -1886,7 +1954,10 @@ async fn image_preview_reuses_filer_subsystem_and_keeps_the_byte_limit() {
 /// install works on.
 #[derive(Default)]
 struct SftpFiles {
+    mode_changes: Arc<Mutex<Vec<(String, u32)>>>,
     root: PathBuf,
+    directory_reads: Arc<std::sync::atomic::AtomicUsize>,
+    file_reads: Arc<std::sync::atomic::AtomicUsize>,
     posix_rename: bool,
     deny_posix_rename: bool,
     packet_len: Option<u64>,
@@ -1895,8 +1966,7 @@ struct SftpFiles {
     concurrent_edit: Arc<Mutex<Option<(String, Vec<u8>)>>>,
     /// The open files, keyed by the handle string the client keeps.
     open: HashMap<String, std::fs::File>,
-    /// The open directories, keyed the same way; each readdir drains the list,
-    /// so the next call answers EOF like a real server does.
+    /// Directory handles return small pages until exhausted.
     dirs: HashMap<String, Vec<SftpFile>>,
     serial: u64,
 }
@@ -2020,6 +2090,9 @@ impl russh_sftp::server::Handler for SftpFiles {
         path: String,
         attrs: FileAttributes,
     ) -> Result<Status, Self::Error> {
+        if let Some(mode) = attrs.permissions {
+            self.mode_changes.lock().push((path.clone(), mode));
+        }
         set_mode(&self.local(&path), &attrs).map_err(|error| io_status(&error))?;
         Ok(ok(id))
     }
@@ -2086,10 +2159,12 @@ impl russh_sftp::server::Handler for SftpFiles {
     }
 
     async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, Self::Error> {
+        self.directory_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         match self.dirs.get_mut(&handle) {
             Some(files) if !files.is_empty() => Ok(Name {
                 id,
-                files: std::mem::take(files),
+                files: files.split_off(files.len().saturating_sub(2)),
             }),
             _ => Err(StatusCode::Eof),
         }
@@ -2112,6 +2187,8 @@ impl russh_sftp::server::Handler for SftpFiles {
         offset: u64,
         len: u32,
     ) -> Result<SftpData, Self::Error> {
+        self.file_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let file = self.open.get_mut(&handle).ok_or(StatusCode::Failure)?;
         file.seek(SeekFrom::Start(offset))
             .map_err(|error| io_status(&error))?;
@@ -2522,6 +2599,72 @@ async fn installing_a_key_creates_the_ssh_directory_and_the_file() {
             "the installed file must be owner-only"
         );
     }
+}
+
+#[tokio::test]
+async fn chmod_sends_only_the_requested_mode_to_the_sftp_server() {
+    let file = KnownHosts::new();
+    let home = file.path().parent().unwrap().join("home");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(home.join("report"), b"keep").unwrap();
+    let server = SftpHomeServer::new(&home);
+    let changes = server.mode_changes.clone();
+    let address = serve_once(server, Preferred::default()).await;
+    let transport = transport_to(address, file.path()).await;
+    let session = ensure_sftp(&transport.handle, &mut None).await.unwrap();
+    let chmod = |mode| SftpRequest::Chmod {
+        path: "/report".into(),
+        mode,
+    };
+    assert!(run_sftp(session.clone(), chmod(0o10000)).await.is_err());
+    run_sftp(session, chmod(0o640)).await.unwrap();
+    assert_eq!(*changes.lock(), vec![("/report".to_string(), 0o640)]);
+    assert_eq!(std::fs::read(home.join("report")).unwrap(), b"keep");
+}
+
+#[tokio::test]
+async fn proxy_carries_a_real_ssh_handshake_and_records_only_the_alias() {
+    use super::transport::{connect_handle, Dial, HandleOutcome};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let file = KnownHosts::new();
+    let address = serve_once(ShellServer::default(), Preferred::default()).await;
+    let gateway = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut profile = profile_for(address);
+    profile.host = Some("target.invalid".into());
+    profile.proxy = Some(format!("http://{}", gateway.local_addr().unwrap()));
+    profile.host_key_alias = Some("gateway-test".into());
+    let relay = tokio::spawn(async move {
+        let (mut inbound, _) = gateway.accept().await.unwrap();
+        let mut header = Vec::new();
+        while !header.ends_with(b"\r\n\r\n") {
+            header.push(inbound.read_u8().await.unwrap());
+        }
+        assert!(
+            header.starts_with(format!("CONNECT target.invalid:{} ", address.port()).as_bytes())
+        );
+        let mut outbound = tokio::net::TcpStream::connect(address).await.unwrap();
+        inbound.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+        let _ = tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await;
+    });
+    let user = Mutex::new(CannedAnswers::default());
+    let outcome = connect_handle(
+        &profile,
+        &[],
+        &AuthPrompter::canned(&user),
+        Dial {
+            flow: AuthFlow::Interactive,
+            known_hosts: Some(file.path()),
+        },
+        &request(),
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(outcome, HandleOutcome::Ready(_)));
+    assert_eq!(file.entries().len(), 1);
+    assert!(file.entries()[0].starts_with("gateway-test "));
+    drop(outcome);
+    relay.abort();
 }
 
 #[tokio::test]

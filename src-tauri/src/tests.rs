@@ -308,6 +308,9 @@ pub(crate) fn profile(kind: SessionKind) -> SessionProfile {
         password: None,
         private_key_path: None,
         passphrase: None,
+        proxy: None,
+        ask_username: false,
+        host_key_alias: None,
         jump_profile_ids: Vec::new(),
         jump_profile_id: None,
         forwards: Vec::new(),
@@ -584,6 +587,42 @@ fn store_assigns_ids_and_round_trips_profiles() {
     store.delete(&saved.id).expect("delete");
     assert!(store.list().is_empty());
 
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn proxy_and_login_edits_keep_only_applicable_secrets() {
+    let dir = temp_dir("login-edits");
+    let store = Store::load_from_test(dir.join("sessions.json"));
+    let mut p = profile(SessionKind::Ssh);
+    p.password = Some("saved".into());
+    let mut saved = store.save(p).unwrap();
+    saved.proxy = Some("http://proxy:8080".into());
+    let mut saved = store.save(saved).unwrap();
+    let read = |id: &str| store.get(id).unwrap().unwrap();
+    assert_eq!(read(&saved.id).password.as_deref(), Some("saved"));
+    saved.host_key_alias = Some("other".into());
+    let mut saved = store.save(saved).unwrap();
+    assert!(read(&saved.id).password.is_none());
+    saved.username = Some("old".into());
+    saved.password = Some("do not save".into());
+    saved.ask_username = true;
+    let mut saved = store.save(saved).unwrap();
+    assert!(read(&saved.id).password.is_none() && saved.username.is_none());
+    saved.auth = Some(AuthKind::PublicKey);
+    saved.passphrase = Some("local".into());
+    let mut saved = store.save(saved).unwrap();
+    saved.proxy = None;
+    saved.ask_username = false;
+    let saved = store.save(saved).unwrap();
+    assert_eq!(read(&saved.id).passphrase.as_deref(), Some("local"));
+
+    let mut ftp = profile(SessionKind::Ftp);
+    ftp.password = Some("direct".into());
+    let mut ftp = store.save(ftp).unwrap();
+    ftp.proxy = Some("socks5://gateway:1080".into());
+    let ftp = store.save(ftp).unwrap();
+    assert!(read(&ftp.id).password.is_none());
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -1950,7 +1989,16 @@ fn local_listing_reports_directories_and_sizes() {
     std::fs::create_dir(dir.join("subdir")).unwrap();
     std::fs::write(dir.join("hello.txt"), b"0123456789").unwrap();
 
-    let listing = fs_local::list(dir.to_str().unwrap()).expect("list");
+    let path = dir.to_str().unwrap();
+    let preview = fs_local::list(path, Some(1)).expect("preview");
+    assert!(preview.truncated);
+    assert_eq!(preview.entries.len(), 1);
+    assert!(
+        !fs_local::list(path, Some(2))
+            .expect("exact limit")
+            .truncated
+    );
+    let listing = fs_local::list(path, None).expect("list");
     let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, vec!["subdir", "hello.txt"]);
 
@@ -3065,6 +3113,7 @@ Host *
 
 Host web "odd name" *.internal !bad.internal
   HostName web.example.com
+  HostKeyAlias shared-lab
   User deploy
   IdentityFile ~/.ssh/deploy_%r
 
@@ -3098,6 +3147,7 @@ Host odd-tokens
     );
 
     let web = entry_named(&entries, "web");
+    assert_eq!(web.host_key_alias.as_deref(), Some("shared-lab"));
     assert_eq!(web.host, "web.example.com");
     assert_eq!(
         web.port, 2200,

@@ -119,6 +119,16 @@ mod tests {
         let mut command = CommandBuilder::new(&argv[0]);
         command.args(&argv[1..]);
         command.cwd(&root);
+        // Gate the directory change below on what the real child receives.
+        // Only the app's injection (cmd) is stripped. A user value (PS) stays.
+        command.env(
+            "WEBVIEW2_USER_DATA_FOLDER",
+            if powershell { "external" } else { "portable" },
+        );
+        super::super::local::isolate_webview_profile(
+            &mut command,
+            Some(std::path::Path::new("portable")),
+        );
         if let Some(prompt) = prompt {
             command.env("PROMPT", prompt);
         }
@@ -159,11 +169,14 @@ mod tests {
             if !sent && text.contains(&initial) {
                 let cd = if powershell {
                     format!(
-                        "Set-Location -LiteralPath '{}'\r",
+                        "if ($env:WEBVIEW2_USER_DATA_FOLDER -eq 'external') {{ Set-Location -LiteralPath '{}' }}\r",
                         changed.to_string_lossy().replace('\'', "''")
                     )
                 } else {
-                    format!("cd /d \"{}\"\r", changed.display())
+                    format!(
+                        "if not defined WEBVIEW2_USER_DATA_FOLDER cd /d \"{}\"\r",
+                        changed.display()
+                    )
                 };
                 writer.write_all(cd.as_bytes()).unwrap();
                 writer.flush().unwrap();

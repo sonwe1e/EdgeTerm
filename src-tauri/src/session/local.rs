@@ -40,6 +40,17 @@ fn login_flag(argv: &[String], macos: bool) -> Option<&'static str> {
     LOGIN_SHELLS.contains(&program).then_some("-l")
 }
 
+#[cfg(windows)]
+pub(super) fn isolate_webview_profile(
+    cmd: &mut CommandBuilder,
+    injected: Option<&std::path::Path>,
+) {
+    const NAME: &str = "WEBVIEW2_USER_DATA_FOLDER";
+    if injected.is_some_and(|dir| cmd.get_env(NAME) == Some(dir.as_os_str())) {
+        cmd.env_remove(NAME);
+    }
+}
+
 /// Spawns a login shell on a local pseudo-terminal.
 ///
 /// Two threads per session: one parked on the pty reader, one draining the
@@ -97,6 +108,12 @@ pub fn spawn(
     if let Some(lang) = locale::local_shell_lang(profile) {
         cmd.env("LANG", lang);
     }
+    // Only our portable WebView owns this profile. Keep externally supplied settings.
+    #[cfg(windows)]
+    isolate_webview_profile(
+        &mut cmd,
+        crate::PORTABLE_WEBVIEW_DIR.get().map(|p| p.as_path()),
+    );
     // The NVIDIA startup workaround is for our own window; programs started
     // from the terminal get the environment the user actually has.
     #[cfg(target_os = "linux")]
@@ -205,6 +222,19 @@ pub fn spawn(
 #[cfg(test)]
 mod tests {
     use super::login_flag;
+    #[cfg(windows)]
+    #[test]
+    fn webview_profile_removes_only_our_injection() {
+        let mut cmd = super::CommandBuilder::new("cmd.exe");
+        let name = "WEBVIEW2_USER_DATA_FOLDER";
+        cmd.env(name, "portable");
+        super::isolate_webview_profile(&mut cmd, None);
+        assert_eq!(cmd.get_env(name), Some(std::ffi::OsStr::new("portable")));
+        super::isolate_webview_profile(&mut cmd, Some(std::path::Path::new("other")));
+        assert!(cmd.get_env(name).is_some());
+        super::isolate_webview_profile(&mut cmd, Some(std::path::Path::new("portable")));
+        assert!(cmd.get_env(name).is_none());
+    }
 
     fn argv(words: &[&str]) -> Vec<String> {
         words.iter().map(|w| w.to_string()).collect()

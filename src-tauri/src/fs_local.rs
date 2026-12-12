@@ -26,11 +26,16 @@ pub fn home() -> String {
         .into_owned()
 }
 
-pub fn list(path: &str) -> Result<DirListing> {
+pub fn list(path: &str, limit: Option<usize>) -> Result<DirListing> {
     if cfg!(windows) && path == THIS_PC {
+        let mut entries = drives::list();
+        let limit = limit.unwrap_or(entries.len());
+        let truncated = entries.len() > limit;
+        entries.truncate(limit);
         return Ok(DirListing {
             path: THIS_PC.to_string(),
-            entries: drives::list(),
+            entries,
+            truncated,
         });
     }
 
@@ -43,19 +48,20 @@ pub fn list(path: &str) -> Result<DirListing> {
         .map(strip_verbatim_prefix)
         .unwrap_or(target);
 
-    let mut entries = list_with_permission_retry(&canonical)?;
-    sort_entries(&mut entries);
+    let mut listing = list_with_permission_retry(&canonical, limit)?;
+    sort_entries(&mut listing.entries);
 
     Ok(DirListing {
         path: canonical.to_string_lossy().into_owned(),
-        entries,
+        entries: listing.entries,
+        truncated: listing.truncated,
     })
 }
 
 /// macOS may return a short-lived EPERM/EACCES while a Files & Folders prompt
 /// is being accepted. Retry only those failures so the newly granted access is
 /// usable without restarting EdgeTerm. Other platforms do a single attempt.
-fn list_with_permission_retry(path: &Path) -> io::Result<Vec<FileEntry>> {
+fn list_with_permission_retry(path: &Path, limit: Option<usize>) -> io::Result<ListingAttempt> {
     let mut delays = permission_retry_delays().iter();
 
     loop {
@@ -66,9 +72,9 @@ fn list_with_permission_retry(path: &Path) -> io::Result<Vec<FileEntry>> {
             std::thread::sleep(delay);
         }
 
-        match list_once(path) {
+        match list_once(path, limit) {
             Ok(attempt) if attempt.had_permission_error && !delays.as_slice().is_empty() => {}
-            Ok(attempt) => return Ok(attempt.entries),
+            Ok(attempt) => return Ok(attempt),
             Err(error) if is_permission_error(&error) && !delays.as_slice().is_empty() => {}
             Err(error) => return Err(error),
         }
@@ -77,15 +83,21 @@ fn list_with_permission_retry(path: &Path) -> io::Result<Vec<FileEntry>> {
 
 struct ListingAttempt {
     entries: Vec<FileEntry>,
+    truncated: bool,
     had_permission_error: bool,
 }
 
-fn list_once(path: &Path) -> io::Result<ListingAttempt> {
+fn list_once(path: &Path, limit: Option<usize>) -> io::Result<ListingAttempt> {
     let mut entries = Vec::new();
+    let mut truncated = false;
     let mut permission_failed_entries = 0;
 
     for entry in std::fs::read_dir(path)? {
         let entry = entry?;
+        if Some(entries.len()) == limit {
+            truncated = true;
+            break;
+        }
         let mut permission_failed = false;
         let file_type = match entry.file_type() {
             Ok(file_type) => Some(file_type),
@@ -115,6 +127,7 @@ fn list_once(path: &Path) -> io::Result<ListingAttempt> {
     let had_permission_error = !entries.is_empty() && permission_failed_entries == entries.len();
     Ok(ListingAttempt {
         entries,
+        truncated,
         had_permission_error,
     })
 }
@@ -344,6 +357,77 @@ pub fn create_file(path: &str) -> Result<()> {
 pub fn rename(from: &str, to: &str) -> Result<()> {
     std::fs::rename(from, to)?;
     Ok(())
+}
+
+/// The destination may appear between a Filer drop's collision check and its commit.
+/// Ask the filesystem to refuse replacement as part of the rename itself.
+pub fn move_no_replace(from: &str, to: &str) -> Result<()> {
+    if from.contains('\0') || to.contains('\0') {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL").into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+        let wide_path = |path: &str| -> io::Result<Vec<u16>> {
+            // The listing shows ordinary paths. Win32 needs the extended form
+            // for long paths; canonicalize the parent so a moved link stays a link.
+            let path = Path::new(path);
+            let name = path.file_name().ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "a file or folder name is required",
+                )
+            })?;
+            let parent = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            Ok(parent
+                .canonicalize()?
+                .join(name)
+                .as_os_str()
+                .encode_wide()
+                .chain(Some(0))
+                .collect())
+        };
+        let from = wide_path(from)?;
+        let to = wide_path(to)?;
+        // SAFETY: both paths are NUL-terminated and live through the call. No replace flag.
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use std::ffi::CString;
+        let from = CString::new(from).expect("checked for NUL");
+        let to = CString::new(to).expect("checked for NUL");
+        // SAFETY: both C strings live through the call.
+        #[cfg(target_os = "linux")]
+        let result = unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                from.as_ptr(),
+                libc::AT_FDCWD,
+                to.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        #[cfg(target_os = "macos")]
+        let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+        if result != 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "exclusive rename is unavailable",
+    )
+    .into())
 }
 
 /// Deletes one entry the user selected in the Filer.
@@ -617,6 +701,73 @@ mod local_tests {
         ] {
             assert!(!is_drive_root(not_root), "{not_root}");
         }
+    }
+
+    #[test]
+    fn exclusive_move_preserves_existing_entries_and_moves_a_folder_intact() {
+        let root = scratch("exclusive-move");
+        let segment = "long-folder-name-".repeat(4);
+        let dir = root
+            .join(&segment)
+            .join(&segment)
+            .join(&segment)
+            .join(&segment);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source");
+        let target = dir.join("target");
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(source.join("child"), b"original").unwrap();
+        std::fs::create_dir(&target).unwrap();
+        let move_folder =
+            || super::move_no_replace(source.to_str().unwrap(), target.to_str().unwrap());
+        assert!(move_folder().is_err());
+        assert_eq!(std::fs::read(source.join("child")).unwrap(), b"original");
+        std::fs::remove_dir(&target).unwrap();
+        move_folder().unwrap();
+        assert!(!source.exists());
+        assert_eq!(std::fs::read(target.join("child")).unwrap(), b"original");
+
+        let incoming = dir.join("incoming");
+        std::fs::write(&incoming, b"new").unwrap();
+        assert!(super::move_no_replace(
+            incoming.to_str().unwrap(),
+            target.join("child").to_str().unwrap()
+        )
+        .is_err());
+        assert_eq!(std::fs::read(&incoming).unwrap(), b"new");
+        assert_eq!(std::fs::read(target.join("child")).unwrap(), b"original");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn competing_exclusive_moves_keep_both_files() {
+        let dir = scratch("competing-moves");
+        let target = dir.join("destination");
+        let paths = [dir.join("first"), dir.join("second")];
+        std::fs::write(&paths[0], b"first").unwrap();
+        std::fs::write(&paths[1], b"second").unwrap();
+        let start = std::sync::Barrier::new(2);
+        let moved = std::thread::scope(|scope| {
+            let start = &start;
+            let target = &target;
+            let attempts = paths.each_ref().map(|source| {
+                scope.spawn(move || {
+                    start.wait();
+                    super::move_no_replace(source.to_str().unwrap(), target.to_str().unwrap())
+                        .is_ok()
+                })
+            });
+            attempts.map(|attempt| attempt.join().unwrap())
+        });
+        assert_ne!(moved[0], moved[1]);
+        let winner = usize::from(moved[1]);
+        let contents = [b"first".as_slice(), b"second".as_slice()];
+        assert_eq!(std::fs::read(&target).unwrap(), contents[winner]);
+        assert_eq!(
+            std::fs::read(&paths[1 - winner]).unwrap(),
+            contents[1 - winner]
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

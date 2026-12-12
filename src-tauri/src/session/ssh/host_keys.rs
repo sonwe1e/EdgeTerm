@@ -21,6 +21,7 @@ pub(super) struct Client {
 /// surfacing russh's terse "Unknown server key".
 #[derive(Debug)]
 pub(super) enum HandshakeError {
+    KnownHosts(String),
     Ssh(russh::Error),
     /// `known_hosts` line `line` records a different key of the same
     /// algorithm for this host, so the connection was refused.
@@ -99,20 +100,27 @@ pub(super) fn verify_host_key(
     key: &PublicKey,
     known_hosts: &Path,
 ) -> std::result::Result<(), HandshakeError> {
-    match check_known_hosts_path(host, port, key, known_hosts) {
-        Ok(true) => Ok(()),
-        Err(russh::keys::Error::KeyChanged { line }) => Err(HandshakeError::HostKeyChanged {
-            known_hosts: known_hosts.to_path_buf(),
-            line: known_hosts_line_number(known_hosts, line),
-            key: key.clone(),
-        }),
-        // An unknown host, or a known_hosts file that is missing or cannot be
-        // parsed: learn and continue.
-        Ok(false) | Err(_) => {
-            let _ = learn_known_hosts_path(host, port, key, known_hosts);
-            Ok(())
-        }
+    let keys = known_host_keys_path(host, port, known_hosts).map_err(|error| {
+        HandshakeError::KnownHosts(format!("cannot read {}: {error}", known_hosts.display()))
+    })?;
+    if keys
+        .iter()
+        .any(|(_, recorded)| recorded.key_data() == key.key_data())
+    {
+        return Ok(());
     }
+    if let Some((line, _)) = keys
+        .iter()
+        .find(|(_, recorded)| recorded.algorithm() == key.algorithm())
+    {
+        return Err(HandshakeError::HostKeyChanged {
+            known_hosts: known_hosts.to_path_buf(),
+            line: known_hosts_line_number(known_hosts, *line),
+            key: key.clone(),
+        });
+    }
+    let _ = learn_known_hosts_path(host, port, key, known_hosts);
+    Ok(())
 }
 
 /// russh numbers the line in `KeyChanged` without counting `#` comment lines,
@@ -190,6 +198,7 @@ pub(super) fn describe_host_key_change(
         .to_openssh()
         .map_err(|e| AppError::new(format!("cannot encode host key: {e}")))?;
     Ok(HostKeyChange {
+        host_key_alias: None,
         message: format!(
             "host key for {host}:{port} has changed: the server now presents {fingerprint}, \
              which does not match {} line {line}",

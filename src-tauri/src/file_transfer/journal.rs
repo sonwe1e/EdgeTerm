@@ -354,7 +354,7 @@ pub(super) fn checkpoint_key(job_id: &str, item: &Item) -> String {
 
 pub(super) fn endpoint_key(profile: &SessionProfile) -> String {
     let ftp = profile.kind == SessionKind::Ftp;
-    format!(
+    let mut key = format!(
         "{}:{:?}:{:?}:{}:{:?}",
         if ftp { "ftp" } else { "sftp" },
         profile.host.as_deref().unwrap_or("").trim().to_lowercase(),
@@ -365,7 +365,15 @@ pub(super) fn endpoint_key(profile: &SessionProfile) -> String {
             .unwrap_or(if ftp { "anonymous" } else { "" }),
         profile.port.unwrap_or(if ftp { 21 } else { 22 }),
         profile.jump_ids()
-    )
+    );
+    // Keep legacy checkpoints valid for unchanged direct connections.
+    if profile.proxy.is_some() || profile.host_key_alias.is_some() {
+        key.push_str(&format!(
+            ":{:?}:{:?}",
+            profile.proxy, profile.host_key_alias
+        ));
+    }
+    key
 }
 
 /// The endpoint identity a live session and a journal are matched on.

@@ -138,6 +138,13 @@ pub struct SessionProfile {
     pub private_key_path: Option<String>,
     #[serde(default)]
     pub passphrase: Option<String>,
+    /// An outbound HTTP CONNECT or SOCKS5 endpoint, without credentials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_key_alias: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ask_username: bool,
     /// Saved SSH / SFTP profiles to tunnel through (OpenSSH's `ProxyJump`),
     /// **first hop first**: each is opened inside a `direct-tcpip` channel of
     /// the previous one, and this session's SSH handshake runs through the
@@ -335,6 +342,8 @@ pub struct LegacyAlgorithms {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostKeyChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_key_alias: Option<String>,
     pub host: String,
     pub port: u16,
     /// Algorithm name of the key the server presented, e.g. `ssh-ed25519`.
@@ -557,6 +566,8 @@ pub struct FileEntry {
 pub struct DirListing {
     pub path: String,
     pub entries: Vec<FileEntry>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
 }
 
 /// Metadata needed to offer a local file through ZMODEM. The file contents

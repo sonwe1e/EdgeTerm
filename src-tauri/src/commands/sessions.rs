@@ -28,6 +28,7 @@ pub async fn open_session(
     // the meantime is simply dialled again.
     reuse_session_id: Option<String>,
     auto_reuse: Option<bool>,
+    default_shell: Option<String>,
     // The raw channel this session's terminal bytes stream out on, opened by
     // the same invoke that opens the session; see OutputPump. File sessions
     // (FTP, SFTP) never write to it.
@@ -52,6 +53,7 @@ pub async fn open_session(
             id.clone(),
             reuse_session_id,
             auto_reuse,
+            default_shell,
             on_output,
             output_token,
             &request,
@@ -83,6 +85,15 @@ async fn cancellable_open(
     }
 }
 
+/// The saved command always wins. The device preference only affects this opening.
+fn apply_default_shell(profile: &mut SessionProfile, default_shell: Option<String>) {
+    if profile.kind == SessionKind::Local
+        && profile.shell.as_deref().unwrap_or("").trim().is_empty()
+    {
+        profile.shell = default_shell.filter(|value| !value.trim().is_empty());
+    }
+}
+
 /// The body of `open_session`, under the diagnostics request bracketing it.
 #[allow(clippy::too_many_arguments)]
 async fn open_session_inner(
@@ -92,12 +103,13 @@ async fn open_session_inner(
     id: String,
     reuse_session_id: Option<String>,
     auto_reuse: Option<bool>,
+    default_shell: Option<String>,
     on_output: Channel<InvokeResponseBody>,
     output_token: String,
     request: &Request,
 ) -> Result<OpenSessionOutcome> {
     // A profile may arrive by id (from the tree) or inline (quick connect).
-    let profile = if !profile.id.is_empty() {
+    let mut profile = if !profile.id.is_empty() {
         match state.store.get(&profile.id)? {
             // Prefer a secret supplied by the dialog over the saved credential.
             Some(saved) => merge_secrets(saved, profile),
@@ -106,6 +118,33 @@ async fn open_session_inner(
     } else {
         profile
     };
+
+    session::proxy::validate(&profile)?;
+    apply_default_shell(&mut profile, default_shell);
+    let prompter = AuthPrompter::ui(&app, &state.auth_prompts, &id);
+    let shared_transport = reuse(state, &reuse_session_id);
+    let mut jumps = Vec::new();
+    if profile.is_ssh_transport() {
+        if shared_transport.is_some() {
+            // Duplicate channel retains the authenticated account, even for
+            // profiles that normally ask on every new login.
+            if profile.ask_username {
+                let source = reuse_session_id
+                    .as_deref()
+                    .and_then(|source| state.file_transfers.profile_of(source))
+                    .ok_or_else(|| AppError::new("the shared session has closed"))?;
+                profile.username = source.username;
+                profile.ask_username = false;
+                profile.password = None;
+            }
+        } else {
+            prompter.resolve_username(&mut profile).await?;
+            jumps = state.store.jump_chain(&profile)?;
+            for hop in &mut jumps {
+                prompter.resolve_username(hop).await?;
+            }
+        }
+    }
 
     let (tx, rx) = mpsc::unbounded_channel();
     // Reconnects reuse the tab id, but must retire the old generation even
@@ -174,7 +213,7 @@ async fn open_session_inner(
             // A live one that will not take another channel is an error, not
             // a cue to log in again: the user asked for no second login, and
             // behind MFA a surprise login costs another code.
-            let shared = match reuse(state, &reuse_session_id) {
+            let shared = match shared_transport {
                 Some(transport) => {
                     request.info(
                         "reuse",
@@ -197,9 +236,7 @@ async fn open_session_inner(
             let conn = match shared {
                 Some(conn) => conn,
                 None => {
-                    let prompter = AuthPrompter::ui(&app, &state.auth_prompts, &id);
                     if auto_reuse.unwrap_or(true) {
-                        let jumps = state.store.jump_chain(&profile)?;
                         match state
                             .ssh_transports
                             .automatic
@@ -215,14 +252,7 @@ async fn open_session_inner(
                             }
                         }
                     } else {
-                        match session::ssh::connect(
-                            &profile,
-                            &state.store.jump_chain(&profile)?,
-                            &prompter,
-                            request,
-                        )
-                        .await?
-                        {
+                        match session::ssh::connect(&profile, &jumps, &prompter, request).await? {
                             ConnectOutcome::Ready(conn) => conn,
                             // Nothing was opened; the user decides whether to trust
                             // the new key and the frontend retries with the same
@@ -241,7 +271,7 @@ async fn open_session_inner(
             None
         }
         SessionKind::Sftp => {
-            let shared = match reuse(state, &reuse_session_id) {
+            let shared = match shared_transport {
                 Some(transport) => {
                     request.info(
                         "reuse",
@@ -255,9 +285,7 @@ async fn open_session_inner(
             let conn = match shared {
                 Some(conn) => conn,
                 None => {
-                    let prompter = AuthPrompter::ui(&app, &state.auth_prompts, &id);
                     if auto_reuse.unwrap_or(true) {
-                        let jumps = state.store.jump_chain(&profile)?;
                         match state
                             .ssh_transports
                             .automatic
@@ -273,13 +301,8 @@ async fn open_session_inner(
                             }
                         }
                     } else {
-                        match session::ssh::connect_sftp(
-                            &profile,
-                            &state.store.jump_chain(&profile)?,
-                            &prompter,
-                            request,
-                        )
-                        .await?
+                        match session::ssh::connect_sftp(&profile, &jumps, &prompter, request)
+                            .await?
                         {
                             SftpConnectOutcome::Ready(conn) => conn,
                             // Same host-key decision as a shell session on the
@@ -441,6 +464,17 @@ pub async fn system_monospace_family() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_shell_precedence_is_session_then_device_then_platform() {
+        let mut p = crate::tests::profile(SessionKind::Local);
+        p.shell = Some("  ".into());
+        apply_default_shell(&mut p, None);
+        assert_eq!(p.shell_command_line(), crate::model::default_shell());
+        apply_default_shell(&mut p, Some("pwsh.exe -NoLogo".into()));
+        assert_eq!(p.shell_command_line(), "pwsh.exe -NoLogo");
+        apply_default_shell(&mut p, Some("cmd.exe".into()));
+        assert_eq!(p.shell_command_line(), "pwsh.exe -NoLogo");
+    }
 
     /// The defect: `open_session` registered nothing before the handshake, so
     /// a `close_session` during a hung dial found no session to close and the

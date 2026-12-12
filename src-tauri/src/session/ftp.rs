@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 use std::convert::TryFrom;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, SystemTime};
 
+use parking_lot::Mutex;
 use suppaftp::list::File as FtpFile;
 use suppaftp::types::FileType;
 use suppaftp::{FtpError, FtpStream, Mode, Status};
@@ -25,19 +26,53 @@ const ENCODING_GBK: u8 = 2;
 pub struct FtpConnection {
     pub(crate) stream: FtpStream,
     home: String,
-    decode_listings: Arc<AtomicBool>,
+    listing: Arc<Mutex<Option<ListingRead>>>,
     /// Cleared once the server refuses MLSD as unknown or unimplemented, so
     /// later listings go straight to LIST instead of paying a passive data
     /// connection and a command round trip for a guaranteed failure.
     mlsd_supported: bool,
 }
 
+#[derive(Clone, Copy)]
+enum ListingFormat {
+    Mlsd,
+    List,
+    Names,
+}
+
+struct ListingRead {
+    format: ListingFormat,
+    base: String,
+    limit: usize,
+    result: mpsc::Sender<io::Result<Option<DirListing>>>,
+}
+
 impl FtpConnection {
-    fn listing_command<T>(&mut self, command: impl FnOnce(&mut FtpStream) -> T) -> T {
-        self.decode_listings.store(true, Ordering::Release);
-        let result = command(&mut self.stream);
-        self.decode_listings.store(false, Ordering::Release);
-        result
+    fn read_listing(
+        &mut self,
+        format: ListingFormat,
+        base: &str,
+        limit: usize,
+    ) -> std::result::Result<DirListing, FtpError> {
+        let (result, receiver) = mpsc::channel();
+        *self.listing.lock() = Some(ListingRead {
+            format,
+            base: base.to_owned(),
+            limit,
+            result,
+        });
+        let command = match format {
+            ListingFormat::Mlsd => self.stream.mlsd(None),
+            ListingFormat::List => self.stream.list(None),
+            ListingFormat::Names => self.stream.nlst(None),
+        };
+        self.listing.lock().take();
+        command?;
+        receiver
+            .recv()
+            .map_err(|_| FtpError::BadResponse)?
+            .map_err(FtpError::ConnectionError)?
+            .ok_or(FtpError::BadResponse)
     }
 }
 
@@ -82,7 +117,11 @@ pub(crate) fn connect_controlled(
             }
         });
 
-    let remote_control = connect_control(&host, port)?;
+    let proxy = profile.proxy.clone();
+    let remote_control = match proxy.as_deref() {
+        Some(proxy) => proxy_stream(proxy, &host, port)?,
+        None => connect_control(&host, port)?,
+    };
     // Register before waiting for a greeting or password reply: cancelling a
     // connecting job must wake those reads too, not only file data reads.
     let _network_guard = cancel
@@ -90,15 +129,19 @@ pub(crate) fn connect_controlled(
         .transpose()
         .map_err(AppError::from)?;
     let remote_control_peer = remote_control.peer_addr()?;
-    let use_extended_passive = remote_control_peer.is_ipv6();
+    let use_extended_passive = if proxy.is_some() {
+        host.contains(':')
+    } else {
+        remote_control_peer.is_ipv6()
+    };
     let server_encoding = Arc::new(AtomicU8::new(ENCODING_UNKNOWN));
     let control = control_encoding_proxy(remote_control, server_encoding.clone())?;
     let _proxy_guard = cancel
         .map(|cancel| cancel.socket(&control))
         .transpose()
         .map_err(AppError::from)?;
-    let decode_listings = Arc::new(AtomicBool::new(false));
-    let data_decode_listings = decode_listings.clone();
+    let listing = Arc::new(Mutex::new(None));
+    let data_listing = listing.clone();
     let data_server_encoding = server_encoding.clone();
     let mut stream = FtpStream::connect_with_stream(control)
         .map_err(|error| {
@@ -108,8 +151,9 @@ pub(crate) fn connect_controlled(
         })?
         .passive_stream_builder(move |advertised_address| {
             connect_data(
+                proxy.as_deref().map(|gateway| (gateway, host.as_str())),
                 passive_data_address(remote_control_peer, advertised_address),
-                data_decode_listings.load(Ordering::Acquire),
+                data_listing.lock().take(),
                 data_server_encoding.clone(),
             )
         });
@@ -139,9 +183,33 @@ pub(crate) fn connect_controlled(
     Ok(FtpConnection {
         stream,
         home,
-        decode_listings,
+        listing,
         mlsd_supported: true,
     })
+}
+
+// SuppaFTP runs on blocking workers. Both sockets must use the proxy, and
+// PASV only supplies the port. The control peer here is the gateway itself.
+fn proxy_stream(proxy: &str, host: &str, port: u16) -> io::Result<TcpStream> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()?;
+    let socket = runtime
+        .block_on(async {
+            tokio::time::timeout(
+                CONNECT_TIMEOUT,
+                super::proxy::connect(Some(proxy), host, port),
+            )
+            .await
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::TimedOut, "FTP proxy connection timed out")
+            })?
+        })?
+        .into_std()?;
+    socket.set_nonblocking(false)?;
+    configure_socket(&socket)?;
+    Ok(socket)
 }
 
 fn connect_control(host: &str, port: u16) -> Result<TcpStream> {
@@ -172,18 +240,23 @@ fn connect_control(host: &str, port: u16) -> Result<TcpStream> {
 }
 
 fn connect_data(
+    proxy: Option<(&str, &str)>,
     address: SocketAddr,
-    decode_listing: bool,
+    listing: Option<ListingRead>,
     server_encoding: Arc<AtomicU8>,
 ) -> std::result::Result<TcpStream, FtpError> {
-    let stream =
-        TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(FtpError::ConnectionError)?;
-    configure_socket(&stream).map_err(FtpError::ConnectionError)?;
-    if !decode_listing {
-        return Ok(stream);
+    let stream = match proxy {
+        Some((gateway, host)) => proxy_stream(gateway, host, address.port()),
+        None => TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).and_then(|stream| {
+            configure_socket(&stream)?;
+            Ok(stream)
+        }),
+    };
+    match listing {
+        Some(listing) => listing_decode_proxy(stream, server_encoding, listing)
+            .map_err(FtpError::ConnectionError),
+        None => stream.map_err(FtpError::ConnectionError),
     }
-
-    listing_decode_proxy(stream, server_encoding).map_err(FtpError::ConnectionError)
 }
 
 fn passive_data_address(control_peer: SocketAddr, advertised_address: SocketAddr) -> SocketAddr {
@@ -259,28 +332,46 @@ fn control_encoding_proxy(
 
 /// SuppaFTP 6.2.1 tolerates invalid UTF-8, but its lossy conversion has already
 /// discarded the original filename bytes before the application sees them.
-/// Route directory data through a loopback socket so valid UTF-8 stays intact
-/// while legacy Chinese listings are converted from GBK to UTF-8. This proxy
-/// is enabled only for MLSD/LIST/NLST; RETR/STOR remain byte-for-byte binary.
+/// Read the original listing on the data socket, one line at a time. SuppaFTP
+/// receives EOF on its loopback socket and consumes the final control reply.
+/// File transfers continue to use the data socket directly.
 fn listing_decode_proxy(
-    mut remote: TcpStream,
+    remote: io::Result<TcpStream>,
     server_encoding: Arc<AtomicU8>,
+    listing: ListingRead,
 ) -> std::io::Result<TcpStream> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let client = TcpStream::connect(listener.local_addr()?)?;
-    let (mut proxy, _) = listener.accept()?;
-    configure_socket(&client)?;
-    configure_socket(&proxy)?;
+    let (proxy, _) = listener.accept()?;
+    let remote = match remote {
+        Ok(stream) => stream,
+        Err(error) => {
+            // SuppaFTP sends the listing command before connecting the data
+            // socket. A server returning 502 may already have closed its PASV
+            // port. Returning EOF here lets the library consume that control
+            // reply before attempting LIST or NLST on the same connection.
+            let _ = listing.result.send(Err(error));
+            return Ok(client);
+        }
+    };
+    // The actual data socket has an inactivity timeout. The loopback socket
+    // only signals completion, so a healthy long transfer can stay silent.
 
     std::thread::Builder::new()
         .name("edgeterm-ftp-list-decode".to_string())
         .spawn(move || {
-            let mut raw = Vec::new();
-            if remote.read_to_end(&mut raw).is_ok() {
-                let decoded = decode_protocol_bytes(&raw, &server_encoding);
-                let _ = proxy.write_all(&decoded);
-                let _ = proxy.flush();
-            }
+            let mut reader = BufReader::new(remote);
+            let parsed = parse_listing(
+                &mut reader,
+                &listing.base,
+                listing.format,
+                listing.limit,
+                &server_encoding,
+            );
+            // FTP servers stream one data transfer per listing. Drain after a
+            // preview or parse failure so the next command sees its own reply.
+            let drained = io::copy(&mut reader, &mut io::sink());
+            let _ = listing.result.send(drained.and(parsed));
             let _ = proxy.shutdown(Shutdown::Write);
         })?;
 
@@ -376,6 +467,9 @@ fn run_ftp(connection: &mut FtpConnection, request: SftpRequest) -> Result<SftpR
     match request {
         SftpRequest::Home => Ok(SftpResponse::Path(connection.home.clone())),
         SftpRequest::List { path } => list_directory(connection, &path).map(SftpResponse::Listing),
+        SftpRequest::ListLimited { path, limit } => {
+            list_directory_limited(connection, &path, limit).map(SftpResponse::Listing)
+        }
         SftpRequest::ReadPreview { .. } => Err(AppError::invalid_input(
             "image preview requires an SSH or SFTP session",
         )),
@@ -407,6 +501,7 @@ fn run_ftp(connection: &mut FtpConnection, request: SftpRequest) -> Result<SftpR
             }
             Ok(SftpResponse::Done)
         }
+        SftpRequest::Chmod { .. } => Err(AppError::invalid_input("permissions require SFTP")),
         SftpRequest::Rename { from, to } => {
             connection.stream.rename(from, to)?;
             Ok(SftpResponse::Done)
@@ -415,7 +510,15 @@ fn run_ftp(connection: &mut FtpConnection, request: SftpRequest) -> Result<SftpR
 }
 
 pub(crate) fn list_directory(connection: &mut FtpConnection, path: &str) -> Result<DirListing> {
-    Ok(list_directory_with_types(connection, path)?.0)
+    list_directory_limited(connection, path, usize::MAX)
+}
+
+pub(crate) fn list_directory_limited(
+    connection: &mut FtpConnection,
+    path: &str,
+    limit: usize,
+) -> Result<DirListing> {
+    Ok(list_directory_with_types(connection, path, limit)?.0)
 }
 
 /// [`list_directory`], plus whether the listing reported each entry's type.
@@ -425,15 +528,16 @@ pub(crate) fn list_directory(connection: &mut FtpConnection, path: &str) -> Resu
 fn list_directory_with_types(
     connection: &mut FtpConnection,
     path: &str,
+    limit: usize,
 ) -> Result<(DirListing, bool)> {
     connection
         .stream
         .cwd(if path.is_empty() { "." } else { path })?;
     let base = connection.stream.pwd()?;
 
-    let mlsd_entries = if connection.mlsd_supported {
-        match connection.listing_command(|ftp| ftp.mlsd(None)) {
-            Ok(lines) => parse_listing(&base, &lines, FtpFile::from_mlsx_line),
+    let mlsd_listing = if connection.mlsd_supported {
+        match connection.read_listing(ListingFormat::Mlsd, &base, limit) {
+            Ok(listing) => Some(listing),
             Err(error) => {
                 if mlsd_unsupported(&error) {
                     connection.mlsd_supported = false;
@@ -444,28 +548,20 @@ fn list_directory_with_types(
     } else {
         None
     };
-    let list_entries = if mlsd_entries.is_none() {
+    let (mut listing, types_known) = match mlsd_listing.or_else(|| {
         connection
-            .listing_command(|ftp| ftp.list(None))
+            .read_listing(ListingFormat::List, &base, limit)
             .ok()
-            .and_then(|lines| parse_listing(&base, &lines, |line| FtpFile::try_from(line)))
-    } else {
-        None
+    }) {
+        Some(listing) => (listing, true),
+        None => {
+            let mut listing = connection.read_listing(ListingFormat::Names, &base, limit)?;
+            probe_names(connection, &mut listing)?;
+            (listing, false)
+        }
     };
-    let (entries, types_known) = match mlsd_entries.or(list_entries) {
-        Some(entries) => (entries, true),
-        None => (list_names(connection, &base)?, false),
-    };
-
-    let mut entries = entries;
-    sort_entries(&mut entries);
-    Ok((
-        DirListing {
-            path: base,
-            entries,
-        },
-        types_known,
-    ))
+    sort_entries(&mut listing.entries);
+    Ok((listing, types_known))
 }
 
 /// One entry of a folder being deleted: enough to decide between removing the
@@ -491,7 +587,7 @@ trait DeleteIo {
 
 impl DeleteIo for FtpConnection {
     fn list(&mut self, folder: &str) -> Result<Vec<TreeEntry>> {
-        let (listing, types_known) = list_directory_with_types(self, folder)?;
+        let (listing, types_known) = list_directory_with_types(self, folder, usize::MAX)?;
         if !types_known {
             // Without entry types a folder link looks exactly like a folder, and
             // the walk would descend through the link. Refuse instead of
@@ -637,29 +733,75 @@ fn mlsd_unsupported(error: &FtpError) -> bool {
     )
 }
 
-fn parse_listing<F>(base: &str, lines: &[String], mut parse: F) -> Option<Vec<FileEntry>>
-where
-    F: FnMut(&str) -> std::result::Result<FtpFile, suppaftp::list::ParseError>,
-{
-    let relevant: Vec<&str> = lines
-        .iter()
-        .map(String::as_str)
-        .filter(|line| {
-            let lower = line.to_ascii_lowercase();
-            !lower.starts_with("total ")
-                && !lower.contains("type=cdir;")
-                && !lower.contains("type=pdir;")
-        })
-        .collect();
-
-    let mut entries = Vec::with_capacity(relevant.len());
-    for line in relevant {
-        let file = parse(line).ok()?;
-        if let Some(entry) = entry_from_file(base, &file) {
-            entries.push(entry);
+fn parse_listing(
+    mut input: impl BufRead,
+    base: &str,
+    format: ListingFormat,
+    limit: usize,
+    encoding: &AtomicU8,
+) -> io::Result<Option<DirListing>> {
+    const MAX_LINE: usize = 64 * 1024;
+    let mut listing = DirListing {
+        path: base.to_owned(),
+        entries: Vec::new(),
+        truncated: false,
+    };
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        let count = input
+            .by_ref()
+            .take(MAX_LINE as u64 + 1)
+            .read_until(b'\n', &mut raw)?;
+        if count == 0 {
+            return Ok(Some(listing));
         }
+        if count > MAX_LINE {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "FTP directory listing line exceeds 64 KiB",
+            ));
+        }
+        let raw = raw.strip_suffix(b"\n").unwrap_or(&raw);
+        let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
+        if raw.is_empty() {
+            continue;
+        }
+        let decoded = decode_protocol_bytes(raw, encoding);
+        let line = std::str::from_utf8(&decoded).expect("decoded text is UTF-8");
+        let file = match format {
+            ListingFormat::Mlsd => {
+                let facts = line.split_once(' ').map_or(line, |(facts, _)| facts);
+                if facts.split(';').any(|fact| {
+                    fact.eq_ignore_ascii_case("type=cdir") || fact.eq_ignore_ascii_case("type=pdir")
+                }) {
+                    continue;
+                }
+                FtpFile::from_mlsx_line(line).map(|file| entry_from_file(base, &file))
+            }
+            ListingFormat::List => {
+                if line
+                    .get(..6)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("total "))
+                {
+                    continue;
+                }
+                FtpFile::try_from(line).map(|file| entry_from_file(base, &file))
+            }
+            ListingFormat::Names => Ok(entry_from_name(base, line)),
+        };
+        let entry = match file {
+            Ok(Some(entry)) => entry,
+            Ok(None) => continue,
+            Err(_) => return Ok(None),
+        };
+        if listing.entries.len() == limit {
+            listing.entries.clear();
+            listing.truncated = true;
+            return Ok(Some(listing));
+        }
+        listing.entries.push(entry);
     }
-    Some(entries)
 }
 
 fn entry_from_file(base: &str, file: &FtpFile) -> Option<FileEntry> {
@@ -686,47 +828,44 @@ fn entry_from_file(base: &str, file: &FtpFile) -> Option<FileEntry> {
 
 /// Last-resort listing for servers without MLSD and with a nonstandard LIST
 /// format. NLST supplies names; CWD probes distinguish directories from files.
-fn list_names(connection: &mut FtpConnection, base: &str) -> Result<Vec<FileEntry>> {
-    let names = connection.listing_command(|ftp| ftp.nlst(None))?;
-    let mut entries = Vec::with_capacity(names.len());
-    for raw_name in names {
-        let trimmed = raw_name.trim_end_matches('/');
-        let name = trimmed.rsplit('/').next().unwrap_or(trimmed);
-        if name.is_empty() || matches!(name, "." | "..") {
-            continue;
-        }
-        let path = if trimmed.starts_with('/') {
-            trimmed.to_string()
+fn entry_from_name(base: &str, raw_name: &str) -> Option<FileEntry> {
+    let trimmed = raw_name.trim_end_matches('/');
+    let name = trimmed.rsplit('/').next().unwrap_or(trimmed);
+    if name.is_empty() || matches!(name, "." | "..") {
+        return None;
+    }
+    Some(FileEntry {
+        name: name.to_owned(),
+        path: if trimmed.starts_with('/') {
+            trimmed.to_owned()
         } else {
             join_remote(base, name)
-        };
-        let is_dir = connection.stream.cwd(&path).is_ok();
-        if is_dir {
-            connection.stream.cwd(base)?;
-        }
-        let size = if is_dir {
-            0
+        },
+        is_dir: false,
+        is_symlink: false,
+        size: 0,
+        modified: None,
+        permissions: None,
+        owner: None,
+        group: None,
+    })
+}
+
+fn probe_names(connection: &mut FtpConnection, listing: &mut DirListing) -> Result<()> {
+    for entry in &mut listing.entries {
+        entry.is_dir = connection.stream.cwd(&entry.path).is_ok();
+        if entry.is_dir {
+            connection.stream.cwd(&listing.path)?;
         } else {
-            connection.stream.size(&path).unwrap_or(0) as u64
-        };
-        let modified = connection
+            entry.size = connection.stream.size(&entry.path).unwrap_or(0) as u64;
+        }
+        entry.modified = connection
             .stream
-            .mdtm(&path)
+            .mdtm(&entry.path)
             .ok()
             .map(|value| value.and_utc().timestamp());
-        entries.push(FileEntry {
-            name: name.to_string(),
-            path,
-            is_dir,
-            is_symlink: false,
-            size,
-            modified,
-            permissions: None,
-            owner: None,
-            group: None,
-        });
     }
-    Ok(entries)
+    Ok(())
 }
 
 fn system_time_to_unix(time: SystemTime) -> Option<i64> {
@@ -763,7 +902,7 @@ mod tests {
     use super::{
         control_encoding_proxy, decode_protocol_bytes, encode_control_bytes, entry_from_file,
         is_remote_root, mlsd_unsupported, parent_remote, parse_listing, passive_data_address,
-        remove_bottom_up, DeleteIo, TreeEntry, ENCODING_GBK, ENCODING_UNKNOWN,
+        remove_bottom_up, DeleteIo, ListingFormat, TreeEntry, ENCODING_GBK, ENCODING_UNKNOWN,
     };
     use crate::error::{AppError, Result};
     use std::sync::atomic::{AtomicU8, Ordering};
@@ -967,19 +1106,57 @@ mod tests {
 
     #[test]
     fn parses_mlsd_entries_into_remote_listing() {
-        let lines = vec![
-            "type=cdir;modify=20260812120000; .".to_string(),
-            "type=dir;modify=20260810112233; projects".to_string(),
-            "type=file;size=42;modify=20260811123456; notes.txt".to_string(),
-        ];
-        let entries = parse_listing("/home/test", &lines, FtpFile::from_mlsx_line)
-            .expect("valid MLSD listing");
+        let lines = b"type=cdir;modify=20260812120000; .\r\ntype=dir;modify=20260810112233; projects\r\ntype=file;size=42;modify=20260811123456; notes.txt\r\n";
+        let listing = parse_listing(
+            &lines[..],
+            "/home/test",
+            ListingFormat::Mlsd,
+            2,
+            &AtomicU8::new(ENCODING_UNKNOWN),
+        )
+        .expect("read MLSD")
+        .expect("valid MLSD listing");
+        assert!(!listing.truncated, "exactly at the threshold");
+        let entries = listing.entries;
 
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].path, "/home/test/projects");
         assert!(entries[0].is_dir);
         assert_eq!(entries[1].path, "/home/test/notes.txt");
         assert_eq!(entries[1].size, 42);
+    }
+
+    #[test]
+    fn oversized_nlst_stops_before_probing_entries_or_parsing_the_remaining_stream() {
+        let mut input = &b".\r\n..\r\none\r\n/two\r\nthree\r\nfour\r\n"[..];
+        let listing = parse_listing(
+            &mut input,
+            "/dir",
+            ListingFormat::Names,
+            2,
+            &AtomicU8::new(ENCODING_UNKNOWN),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(listing.truncated);
+        assert!(listing.entries.is_empty());
+        assert_eq!(input, b"four\r\n");
+    }
+
+    #[test]
+    fn listing_rejects_overlong_unterminated_lines() {
+        let bytes = vec![b'x'; 128 * 1024];
+        let mut input = bytes.as_slice();
+        let error = parse_listing(
+            &mut input,
+            "/dir",
+            ListingFormat::Names,
+            2,
+            &AtomicU8::new(ENCODING_UNKNOWN),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(input.len() > 32 * 1024);
     }
 
     #[test]

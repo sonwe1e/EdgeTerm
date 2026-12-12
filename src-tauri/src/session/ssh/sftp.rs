@@ -1,7 +1,12 @@
 use super::*;
 use crate::error::ErrorCode;
-use russh_sftp::protocol::StatusCode;
-use tokio::io::AsyncReadExt;
+use russh_sftp::client::{error::Error as SftpError, rawsession::Limits, RawSftpSession};
+use russh_sftp::protocol::{FileAttributes, StatusCode};
+
+pub(super) struct BrowseSftp {
+    raw: RawSftpSession,
+    max_read: u32,
+}
 
 /// How often an SFTP-only session, which has no channel to read from, checks
 /// that its transport is still alive so a dropped connection is reported.
@@ -240,7 +245,7 @@ const SFTP_INIT_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) async fn browse_sftp(
     transport: Arc<SharedTransport>,
-    slot: Arc<tokio::sync::Mutex<Option<Arc<SftpSession>>>>,
+    slot: Arc<tokio::sync::Mutex<Option<Arc<BrowseSftp>>>>,
     request: SftpRequest,
 ) -> Result<SftpResponse> {
     let is_preview = matches!(&request, SftpRequest::ReadPreview { .. });
@@ -298,8 +303,8 @@ pub(super) async fn browse_sftp(
 
 pub(super) async fn ensure_sftp(
     handle: &Handle<Client>,
-    slot: &mut Option<Arc<SftpSession>>,
-) -> Result<Arc<SftpSession>> {
+    slot: &mut Option<Arc<BrowseSftp>>,
+) -> Result<Arc<BrowseSftp>> {
     if let Some(existing) = slot {
         return Ok(existing.clone());
     }
@@ -336,69 +341,136 @@ pub(super) async fn ensure_sftp(
             _ => AppError::connection_failed("the server does not offer the sftp subsystem"),
         });
     }
-    let session = SftpSession::new_with_config(
-        channel.into_stream(),
-        russh_sftp::client::Config {
-            request_timeout_secs: SFTP_REQUEST_TIMEOUT_SECS,
-            ..Default::default()
-        },
-    )
-    .await
-    .map_err(|e| {
+    let config = russh_sftp::client::Config {
+        request_timeout_secs: SFTP_REQUEST_TIMEOUT_SECS,
+        ..Default::default()
+    };
+    // An SSH_FXP_DATA response has nine bytes of header before its payload.
+    let mut max_read = u64::from(config.max_packet_len.saturating_sub(9));
+    let mut raw = RawSftpSession::new_with_config(channel.into_stream(), config);
+    let version = raw.init().await.map_err(|e| {
         AppError::connection_failed(format!("the server refused the sftp subsystem: {e}"))
     })?;
-    let session = Arc::new(session);
+    if version
+        .extensions
+        .get(russh_sftp::extensions::LIMITS)
+        .is_some_and(|value| value == "1")
+    {
+        let limits = Limits::from(raw.limits().await?);
+        if let Some(len) = limits.packet_len {
+            max_read = max_read.min(len.saturating_sub(9));
+        }
+        if let Some(len) = limits.read_len {
+            max_read = max_read.min(len);
+        }
+        raw.set_limits(limits);
+    }
+    let session = Arc::new(BrowseSftp {
+        raw,
+        max_read: max_read as u32,
+    });
     *slot = Some(session.clone());
     Ok(session)
 }
 
-pub(super) async fn run_sftp(sftp: Arc<SftpSession>, request: SftpRequest) -> Result<SftpResponse> {
+impl BrowseSftp {
+    async fn canonicalize(&self, path: &str) -> Result<String> {
+        self.raw
+            .realpath(path)
+            .await?
+            .files
+            .into_iter()
+            .next()
+            .map(|file| file.filename)
+            .ok_or_else(|| AppError::new("the SFTP server returned no canonical path"))
+    }
+
+    async fn listing(&self, path: String, limit: Option<usize>) -> Result<DirListing> {
+        let base = self.canonicalize(&path).await.unwrap_or(path);
+        let mut listing = self.read_directory(base, limit).await?;
+        sort_entries(&mut listing.entries);
+        Ok(listing)
+    }
+
+    async fn read_directory(&self, path: String, limit: Option<usize>) -> Result<DirListing> {
+        let handle = self.raw.opendir(&path).await?.handle;
+        let mut entries = Vec::new();
+        let result: Result<bool> = async {
+            loop {
+                let page = match self.raw.readdir(&handle).await {
+                    Ok(page) => page,
+                    Err(SftpError::Status(status)) if status.status_code == StatusCode::Eof => {
+                        return Ok(false)
+                    }
+                    Err(error) => return Err(error.into()),
+                };
+                if page.files.is_empty() {
+                    return Err(AppError::new(
+                        "the SFTP server returned an empty directory page without EOF",
+                    ));
+                }
+                for file in page.files {
+                    let name = file.filename;
+                    if matches!(name.as_str(), "." | "..") {
+                        continue;
+                    }
+                    if Some(entries.len()) == limit {
+                        return Ok(true);
+                    }
+                    let meta = file.attrs;
+                    entries.push(FileEntry {
+                        path: join_remote(&path, &name),
+                        name,
+                        is_dir: meta.is_dir(),
+                        is_symlink: meta.is_symlink(),
+                        size: meta.size.unwrap_or(0),
+                        modified: meta.mtime.map(i64::from),
+                        permissions: meta.permissions,
+                        owner: meta.user,
+                        group: meta.group,
+                    });
+                }
+            }
+        }
+        .await;
+        let close = self.raw.close(handle).await;
+        let truncated = result?;
+        close?;
+        Ok(DirListing {
+            path,
+            entries,
+            truncated,
+        })
+    }
+}
+
+pub(super) async fn run_sftp(sftp: Arc<BrowseSftp>, request: SftpRequest) -> Result<SftpResponse> {
     match request {
         SftpRequest::Home => Ok(SftpResponse::Path(sftp.canonicalize(".").await?)),
         SftpRequest::ReadPreview { path, limit } => read_cached_preview(&sftp, &path, limit)
             .await
             .map(SftpResponse::Bytes),
-        SftpRequest::List { path } => {
-            let base = match sftp.canonicalize(path.clone()).await {
-                Ok(p) => p,
-                Err(_) => path,
-            };
-            let mut entries = Vec::new();
-            for entry in sftp.read_dir(base.clone()).await? {
-                let meta = entry.metadata();
-                let name = entry.file_name();
-                entries.push(FileEntry {
-                    path: join_remote(&base, &name),
-                    name,
-                    is_dir: entry.file_type().is_dir(),
-                    is_symlink: meta.is_symlink(),
-                    size: meta.size.unwrap_or(0),
-                    modified: meta.mtime.map(|t| t as i64),
-                    permissions: meta.permissions,
-                    owner: meta.user.clone(),
-                    group: meta.group.clone(),
-                });
-            }
-            sort_entries(&mut entries);
-            Ok(SftpResponse::Listing(DirListing {
-                path: base,
-                entries,
-            }))
-        }
+        SftpRequest::List { path } => sftp.listing(path, None).await.map(SftpResponse::Listing),
+        SftpRequest::ListLimited { path, limit } => sftp
+            .listing(path, Some(limit))
+            .await
+            .map(SftpResponse::Listing),
         SftpRequest::Mkdir { path } => {
-            sftp.create_dir(path).await?;
+            sftp.raw.mkdir(path, FileAttributes::empty()).await?;
             Ok(SftpResponse::Done)
         }
         SftpRequest::CreateFile { path } => {
             // EXCLUDE makes the server reject the open when the path exists,
             // so a typo in the name can never truncate a real file.
-            let mut file = sftp
-                .open_with_flags(
+            let file = sftp
+                .raw
+                .open(
                     path,
                     OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::EXCLUDE,
+                    FileAttributes::empty(),
                 )
                 .await?;
-            file.shutdown().await?;
+            sftp.raw.close(file.handle).await?;
             Ok(SftpResponse::Done)
         }
         SftpRequest::Remove {
@@ -407,16 +479,35 @@ pub(super) async fn run_sftp(sftp: Arc<SftpSession>, request: SftpRequest) -> Re
             recursive,
         } => {
             if !is_dir {
-                sftp.remove_file(path).await?;
+                sftp.raw.remove(path).await?;
             } else if recursive {
                 remove_tree(&sftp, &path).await?;
             } else {
-                sftp.remove_dir(path).await?;
+                sftp.raw.rmdir(path).await?;
             }
             Ok(SftpResponse::Done)
         }
+        SftpRequest::Chmod { path, mode } => {
+            if mode > 0o7777 || path.is_empty() {
+                return Err(AppError::invalid_input("invalid file mode or path"));
+            }
+            let attrs = sftp.raw.lstat(&path).await?.attrs;
+            // File type bits overlap. Match the full mask to exclude links and devices.
+            if !matches!(
+                attrs.permissions.map(|mode| mode & 0o170000),
+                Some(0o100000 | 0o040000)
+            ) {
+                return Err(AppError::invalid_input(
+                    "permissions require a regular file or directory",
+                ));
+            }
+            let mut change = FileAttributes::empty();
+            change.permissions = Some(mode);
+            sftp.raw.setstat(path, change).await?;
+            Ok(SftpResponse::Done)
+        }
         SftpRequest::Rename { from, to } => {
-            sftp.rename(from, to).await?;
+            sftp.raw.rename(from, to).await?;
             Ok(SftpResponse::Done)
         }
     }
@@ -429,11 +520,13 @@ pub(super) async fn run_sftp(sftp: Arc<SftpSession>, request: SftpRequest) -> Re
 /// Reads use READ only, are capped before and during I/O, and reject a file
 /// that changes size or modification time while being read. This function is
 /// intentionally separate from the transfer engine's pipelined write paths.
-async fn read_cached_preview(sftp: &SftpSession, path: &str, limit: usize) -> Result<Vec<u8>> {
+async fn read_cached_preview(sftp: &BrowseSftp, path: &str, limit: usize) -> Result<Vec<u8>> {
     let before = sftp
-        .metadata(path)
+        .raw
+        .stat(path)
         .await
-        .map_err(|error| preview_sftp_path_error(path, &error))?;
+        .map_err(|error| preview_sftp_path_error(path, &error))?
+        .attrs;
     if before.is_dir() {
         return Err(AppError::invalid_input("select a file, not a directory"));
     }
@@ -444,20 +537,52 @@ async fn read_cached_preview(sftp: &SftpSession, path: &str, limit: usize) -> Re
         )));
     }
 
-    let mut file = sftp
-        .open_with_flags(path, OpenFlags::READ)
+    let handle = sftp
+        .raw
+        .open(path, OpenFlags::READ, FileAttributes::empty())
         .await
-        .map_err(|error| preview_sftp_path_error(path, &error))?;
+        .map_err(|error| preview_sftp_path_error(path, &error))?
+        .handle;
     let mut bytes = Vec::with_capacity(size as usize);
     // The stat could be stale: even an unexpectedly growing file cannot
     // allocate beyond the preview's byte budget.
-    let read_result = (&mut file)
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .await;
-    let after = file.metadata().await.ok();
-    let _ = file.shutdown().await;
-    read_result.map_err(|error| AppError::new(format!("reading {path}: {error}")))?;
+    let read_result: Result<()> = async {
+        while bytes.len() <= limit {
+            let length = (limit - bytes.len())
+                .saturating_add(1)
+                .min(sftp.max_read as usize);
+            if length == 0 {
+                return Err(AppError::new(
+                    "the SFTP packet limit is too small to read files",
+                ));
+            }
+            match sftp
+                .raw
+                .read(&handle, bytes.len() as u64, length as u32)
+                .await
+            {
+                Ok(data) if data.data.is_empty() => break,
+                Ok(data) if data.data.len() <= length => bytes.extend_from_slice(&data.data),
+                Ok(_) => {
+                    return Err(AppError::invalid_input(
+                        "SFTP returned more image data than requested",
+                    ))
+                }
+                Err(SftpError::Status(status)) if status.status_code == StatusCode::Eof => break,
+                Err(error) => return Err(preview_sftp_path_error(path, &error)),
+            }
+        }
+        Ok(())
+    }
+    .await;
+    let after = sftp
+        .raw
+        .fstat(&handle)
+        .await
+        .ok()
+        .map(|result| result.attrs);
+    sftp.raw.close(handle).await?;
+    read_result?;
 
     if bytes.len() > limit {
         return Err(AppError::invalid_input(
@@ -510,7 +635,7 @@ fn preview_sftp_path_error(path: &str, error: &russh_sftp::client::error::Error)
 /// listing repeats a folder into a clear error instead of a walk that never
 /// ends. The first failure aborts and names the entry it happened on: a
 /// half-deleted tree is reported as a failure, never as a finished delete.
-async fn remove_tree(sftp: &SftpSession, root: &str) -> Result<()> {
+async fn remove_tree(sftp: &BrowseSftp, root: &str) -> Result<()> {
     if is_remote_root(root) {
         return Err(AppError::new(format!(
             "refusing to delete {root}: it is the server root"
@@ -541,46 +666,50 @@ async fn remove_tree(sftp: &SftpSession, root: &str) -> Result<()> {
         // read: `is_dir` came from a listing that may be stale or that carried
         // no type at all, and a link must never be walked through.
         let metadata = sftp
-            .symlink_metadata(folder.clone())
+            .raw
+            .lstat(&folder)
             .await
-            .map_err(|error| AppError::new(format!("cannot read {folder}: {error}")))?;
+            .map_err(|error| AppError::new(format!("cannot read {folder}: {error}")))?
+            .attrs;
         if !metadata.is_dir() || metadata.is_symlink() {
             files.push(folder.clone());
             links.insert(folder);
             continue;
         }
-        let entries = sftp
-            .read_dir(folder.clone())
+        let budget = crate::session::MAX_RECURSIVE_DELETE_ENTRIES
+            .saturating_sub(files.len() + folders.len());
+        let listing = sftp
+            .read_directory(folder.clone(), Some(budget))
             .await
             .map_err(|error| AppError::new(format!("cannot list {folder}: {error}")))?;
-        for entry in entries {
+        if listing.truncated {
+            return Err(AppError::new(format!(
+                "cannot delete {root}: it holds more than {} entries",
+                crate::session::MAX_RECURSIVE_DELETE_ENTRIES
+            )));
+        }
+        for entry in listing.entries {
             // A name is what the path below is built from, so one that could
             // step out of the tree (`..`, `a/b`) is refused: the delete only
             // ever covers what the user selected.
-            let name = entry.file_name();
+            let name = entry.name;
             if !crate::session::is_plain_name(&name) {
                 return Err(AppError::new(format!(
                     "cannot delete {root}: the server listed an unusable name ({name})"
                 )));
             }
-            let path = entry.path();
-            let metadata = entry.metadata();
-            if metadata.is_dir() && !metadata.is_symlink() {
+            let path = entry.path;
+            if entry.is_dir && !entry.is_symlink {
                 folders.push((path, depth + 1));
             } else {
                 files.push(path);
-            }
-            if files.len() + folders.len() > crate::session::MAX_RECURSIVE_DELETE_ENTRIES {
-                return Err(AppError::new(format!(
-                    "cannot delete {root}: it holds more than {} entries",
-                    crate::session::MAX_RECURSIVE_DELETE_ENTRIES
-                )));
             }
         }
     }
 
     for file in files {
-        sftp.remove_file(file.clone())
+        sftp.raw
+            .remove(file.clone())
             .await
             .map_err(|error| crate::session::delete_failed(error.into(), &file))?;
     }
@@ -588,7 +717,8 @@ async fn remove_tree(sftp: &SftpSession, root: &str) -> Result<()> {
         if links.contains(folder) {
             continue;
         }
-        sftp.remove_dir(folder.clone())
+        sftp.raw
+            .rmdir(folder.clone())
             .await
             .map_err(|error| crate::session::delete_failed(error.into(), folder))?;
     }

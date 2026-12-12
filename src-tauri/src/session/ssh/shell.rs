@@ -70,7 +70,7 @@ struct DeferredWrite {
 /// shell write does not queue file browsing behind the remote's window.
 fn spawn_sftp(
     transport: &Option<Arc<SharedTransport>>,
-    slot: &Arc<tokio::sync::Mutex<Option<Arc<SftpSession>>>>,
+    slot: &Arc<tokio::sync::Mutex<Option<Arc<BrowseSftp>>>>,
     request: SftpRequest,
     reply: tokio::sync::oneshot::Sender<crate::error::Result<SftpResponse>>,
 ) {

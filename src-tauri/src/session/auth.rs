@@ -117,6 +117,36 @@ impl<'a> AuthPrompter<'a> {
         }
     }
 
+    /// Resolve the account before computing a connection reuse key. Never
+    /// send a saved account password to a username entered for this login.
+    pub async fn resolve_username(&self, profile: &mut crate::model::SessionProfile) -> Result<()> {
+        if !profile.is_ssh_transport() || !profile.ask_username {
+            return Ok(());
+        }
+        let answer = self
+            .ask(Challenge {
+                address: profile.address(),
+                username: String::new(),
+                name: String::new(),
+                instructions: String::new(),
+                prompts: vec![AuthPromptField {
+                    prompt: String::new(),
+                    echo: true,
+                }],
+            })
+            .await?
+            .ok_or_else(|| AppError::cancelled("username prompt cancelled"))?;
+        let user = answer
+            .first()
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty() && !v.chars().any(char::is_control))
+            .ok_or_else(|| AppError::invalid_input("invalid SSH username"))?;
+        profile.username = Some(user.to_owned());
+        profile.password = None;
+        profile.ask_username = false;
+        Ok(())
+    }
+
     /// Whether a challenge put here can reach a person. Background reconnects
     /// may use saved credentials but must not open dialogs, so a caller that is
     /// about to ask for something only the user can type checks this first and
@@ -198,6 +228,21 @@ impl CannedAnswers {
 #[cfg(test)]
 mod tests {
     use super::AuthPrompts;
+
+    #[tokio::test]
+    async fn prompted_account_is_ephemeral_and_never_inherits_a_password() {
+        let script = parking_lot::Mutex::new(super::CannedAnswers::new([vec![" ops ".into()]]));
+        let prompt = super::AuthPrompter::canned(&script);
+        let mut p = crate::tests::profile(crate::model::SessionKind::Ssh);
+        p.ask_username = true;
+        p.password = Some("old".into());
+        let mut live = p.clone();
+        prompt.resolve_username(&mut live).await.unwrap();
+        assert_eq!(live.username.as_deref(), Some("ops"));
+        assert!(!live.ask_username && live.password.is_none());
+        assert!(prompt.resolve_username(&mut p).await.is_err());
+        assert!(p.ask_username);
+    }
 
     #[tokio::test]
     async fn an_answer_reaches_the_waiting_connection_exactly_once() {

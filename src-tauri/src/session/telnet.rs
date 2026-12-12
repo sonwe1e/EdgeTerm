@@ -683,10 +683,13 @@ pub async fn connect(profile: &SessionProfile) -> Result<TcpStream> {
         .filter(|h| !h.is_empty())
         .ok_or_else(|| AppError::new("telnet session is missing a host"))?;
     let port = profile.port.unwrap_or(DEFAULT_PORT);
-    let stream = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect((host, port)))
-        .await
-        .map_err(|_| AppError::new(format!("connecting to {host}:{port} timed out")))?
-        .map_err(|e| AppError::new(format!("cannot connect to {host}:{port}: {e}")))?;
+    let stream = tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        super::proxy::connect(profile.proxy.as_deref(), host, port),
+    )
+    .await
+    .map_err(|_| AppError::new(format!("connecting to {host}:{port} timed out")))?
+    .map_err(|e| AppError::new(format!("cannot connect to {host}:{port}: {e}")))?;
     let _ = stream.set_nodelay(true);
     // A telnet peer that silently disappears is otherwise indistinguishable
     // from an idle one; see `arm_keepalive`.

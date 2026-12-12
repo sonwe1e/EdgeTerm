@@ -28,6 +28,9 @@ mod preview;
 mod project;
 mod remote_edit;
 mod resource_monitor;
+#[cfg(windows)]
+static PORTABLE_WEBVIEW_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
 mod session;
 mod ssh_config;
 mod ssh_keys;
@@ -340,6 +343,7 @@ pub fn run() {
     #[cfg(target_os = "windows")]
     if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
         if let Some(dir) = store::portable_data_dir() {
+            let _ = PORTABLE_WEBVIEW_DIR.set(dir.join("webview"));
             std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir.join("webview"));
         }
     }
@@ -502,6 +506,7 @@ pub fn run() {
             commands::sftp_mkdir,
             commands::sftp_create_file,
             commands::sftp_remove,
+            commands::sftp_chmod,
             commands::sftp_rename,
             commands::cancel_transfer,
             commands::transfer_files,
@@ -519,6 +524,7 @@ pub fn run() {
             commands::local_create_file,
             commands::local_copy_into,
             commands::local_rename,
+            commands::local_move_no_replace,
             commands::local_remove,
             commands::drag_staging_path,
             commands::start_file_drag,
