@@ -1,11 +1,11 @@
 import { createElement as h, StrictMode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 import App from "../App";
 import { useStore, type Tab } from "../store";
 import { clippedTextIssues, targetSizeIssues, textContrastIssues } from "../uiAudit";
-import { browserAfterEach, mount, twoFrames, wait } from "./browserHarness";
+import { browserAfterEach, mount, twoFrames, pollUntil } from "./browserHarness";
 import "../styles.css";
 
 /**
@@ -17,6 +17,8 @@ import "../styles.css";
  */
 
 let serial = 0;
+let remoteListings = 0;
+const changes: Record<string, unknown>[] = [];
 const ENTRIES = [
   {
     name: "logs",
@@ -25,7 +27,7 @@ const ENTRIES = [
     isSymlink: false,
     size: 0,
     modified: 1731000000,
-    permissions: null,
+    permissions: 0o40755,
     owner: null,
     group: null,
   },
@@ -58,6 +60,8 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
   transformCallback: () => ++serial,
   unregisterCallback() {},
   async invoke(command: string, args: Record<string, unknown>) {
+    if (command === "sftp_chmod") changes.push(args);
+    if (command === "sftp_list") remoteListings++;
     if (command === "sftp_list" || command === "local_list") {
       return { path: String(args.path ?? "/"), entries: ENTRIES };
     }
@@ -89,7 +93,7 @@ const tab = (id: string, kind: "ftp" | "ssh"): Tab => ({
     legacyAlgorithms: [],
     sharedConnection: false,
   },
-  profile: { id: "p-" + id, name: id, kind },
+  profile: { id: "p-" + id, name: id, kind, host: "fixture", username: "build" },
   number: 1,
   ordinal: 0,
   state: "connected",
@@ -98,10 +102,7 @@ const tab = (id: string, kind: "ftp" | "ssh"): Tab => ({
   paneId: "root",
 });
 
-const until = async (predicate: () => boolean, timeoutMs = 5000) => {
-  const started = Date.now();
-  while (!predicate() && Date.now() - started < timeoutMs) await wait(50);
-};
+const until = pollUntil(50, 5000);
 
 const mountTab = async (kind: "ftp" | "ssh", filer = false) => {
   await page.viewport(1280, 800);
@@ -184,6 +185,24 @@ describe("file lists", () => {
         expect(getComputedStyle(caption).borderBottomColor).toBe("rgba(0, 0, 0, 0)");
       }
     }
+  });
+
+  it("edits the selected remote directory mode through the properties dialog", async () => {
+    changes.length = 0;
+    const id = await mountTab("ssh", true);
+    await until(() => !!document.querySelector('.filer-list [data-file-path="/logs"]'));
+    await page.getByRole("option", { name: /logs/ }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Properties" }).click();
+    const input = document.querySelector<HTMLInputElement>(
+      'input[aria-describedby="permission-hint"]',
+    )!;
+    expect(input.value).toBe("0755");
+    await userEvent.fill(input, "700");
+    const beforeApply = remoteListings;
+    await userEvent.click(page.getByRole("button", { name: "Apply permissions" }));
+    await expect.poll(() => changes).toEqual([{ id, path: "/logs", mode: 0o700 }]);
+    await expect.poll(() => remoteListings).toBeGreaterThan(beforeApply);
+    await expect.poll(() => document.querySelector("#properties-title")).toBeNull();
   });
 
   it("gives the Filer dock the same rhythm as the dual pane", async () => {

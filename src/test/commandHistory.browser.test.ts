@@ -7,7 +7,7 @@ import { IS_WINDOWS } from "../platform";
 import { defaultShortcuts } from "../shortcuts";
 import { useStore, type Tab } from "../store";
 import { disposeController, getController } from "../terminalRegistry";
-import { browserAfterEach, mount, twoFrames, wait } from "./browserHarness";
+import { browserAfterEach, mount, twoFrames, pollUntil } from "./browserHarness";
 import "../styles.css";
 
 /**
@@ -64,10 +64,7 @@ const tab = (): Tab => ({
   paneId: "root",
 });
 
-const until = async (predicate: () => boolean, timeoutMs = 4000) => {
-  const started = Date.now();
-  while (!predicate() && Date.now() - started < timeoutMs) await wait(50);
-};
+const until = pollUntil(50);
 
 const write = (text: string) =>
   new Promise<void>((resolve) => getController(ID)!.term.write(text, () => resolve()));

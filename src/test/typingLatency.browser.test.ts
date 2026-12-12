@@ -5,9 +5,10 @@ import { page, userEvent } from "vitest/browser";
 import App from "../App";
 import { resetLatency } from "../inputLatency";
 import { defaultShortcuts } from "../shortcuts";
-import { useStore, type Tab } from "../store";
+import { useStore } from "../store";
 import { disposeController, getController } from "../terminalRegistry";
-import { browserAfterEach, mount, twoFrames, wait } from "./browserHarness";
+import { browserAfterEach, mount, twoFrames, wait, pollUntil } from "./browserHarness";
+import { installBrowserHost, sshTab } from "./browserFixtures";
 import "../styles.css";
 
 /**
@@ -17,60 +18,17 @@ import "../styles.css";
  * path, which is exactly what a shell does.
  */
 
-let serial = 0;
-window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
-(window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
-  metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
-  transformCallback: () => ++serial,
-  unregisterCallback() {},
-  async invoke(command: string) {
-    if (command === "plugin:event|listen") return ++serial;
-    if (command.startsWith("list_")) return [];
-    if (command === "plugin:app|version") return "1.7.7";
-    if (command === "portable_mode") return false;
-    return null;
-  },
-};
+installBrowserHost("1.7.7");
 
 const initial = useStore.getState();
 const ID = "latency-session";
 
-const tab = (): Tab => ({
-  info: {
-    id: ID,
-    name: "latency",
-    kind: "ssh",
-    protocol: "ssh",
-    profileId: "p-latency",
-    address: "latency.internal",
-    color: null,
-    supportsRemoteFiles: false,
-    recording: null,
-    legacyAlgorithms: [],
-    sharedConnection: false,
-  },
-  profile: {
-    id: "p-latency",
-    name: "latency",
-    kind: "ssh",
-    host: "latency.internal",
-    username: "ops",
-  },
-  number: 1,
-  ordinal: 0,
-  state: "connected",
-  commandActivity: "idle",
-  activityKind: "command",
-  paneId: "root",
-});
+const tab = () => sshTab(ID, { name: "latency", username: "ops" });
 
 const latencyText = () =>
   document.querySelector<HTMLElement>(".status-latency")?.textContent?.trim() ?? "";
 
-const until = async (predicate: () => boolean, timeoutMs = 4000) => {
-  const started = Date.now();
-  while (!predicate() && Date.now() - started < timeoutMs) await wait(20);
-};
+const until = pollUntil(20);
 
 describe("typing latency", () => {
   beforeEach(() => {

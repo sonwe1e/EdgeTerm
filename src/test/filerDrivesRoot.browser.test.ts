@@ -40,7 +40,7 @@ vi.mock("../api", async (original) => ({
               entry(path, "b.txt", false),
             ],
   })),
-  localRename: vi.fn(async () => {}),
+  localMoveNoReplace: vi.fn(async () => {}),
   startFileDrag: vi.fn(async () => {}),
   onRemoteEditState: async () => () => {},
 }));
@@ -109,7 +109,7 @@ it("moves nothing when a drive is dropped onto another drive", async () => {
   // No assertion that the target row lit up: the drives root refuses the whole
   // gesture upstream of the move, so it never becomes a drop target. What this
   // pins is the outcome - no rename of a volume, no error line, nothing said.
-  expect(vi.mocked(api.localRename)).not.toHaveBeenCalled();
+  expect(vi.mocked(api.localMoveNoReplace)).not.toHaveBeenCalled();
   expect(vi.mocked(api.startFileDrag)).not.toHaveBeenCalled();
   expect(document.querySelector('.filer-panel [role="alert"]')).toBeNull();
   expect(useStore.getState().status, "a no-op says nothing").toBe(before);

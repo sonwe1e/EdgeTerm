@@ -5,6 +5,7 @@ import App from "../App";
 import { useStore, type Tab } from "../store";
 import { disposeController, getController } from "../terminalRegistry";
 import { browserAfterEach, mount, mouse, pagePoint, twoFrames } from "./browserHarness";
+import { installBrowserHost } from "./browserFixtures";
 import "../styles.css";
 
 // P0 acceptance for Alt+click cursor positioning. Real App, real xterm and
@@ -15,25 +16,7 @@ import "../styles.css";
 const ALT = 1;
 const initial = useStore.getState();
 const writes: { command: string; args: unknown }[] = [];
-let serial = 0;
-window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
-(window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
-  metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
-  transformCallback: () => ++serial,
-  unregisterCallback() {},
-  async invoke(command: string, args: unknown) {
-    if (command === "write_session" || command === "write_session_bytes") {
-      writes.push({ command, args });
-    }
-    if (command === "plugin:event|listen") return ++serial;
-    if (command.startsWith("list_")) return [];
-    if (command === "local_home") return "C:/fixture";
-    if (command === "local_list") return { path: "C:/fixture", entries: [] };
-    if (command === "plugin:app|version") return "1.5.1";
-    if (command === "portable_mode") return false;
-    return null;
-  },
-};
+installBrowserHost("1.5.1", writes);
 
 const id = "mouse-target";
 async function fixture() {

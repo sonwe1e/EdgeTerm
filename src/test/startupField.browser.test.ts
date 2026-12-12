@@ -4,7 +4,7 @@ import { page, userEvent } from "vitest/browser";
 
 import { SessionDialog } from "../components/SessionDialog";
 import { useStore } from "../store";
-import { browserAfterEach, mount, twoFrames, wait } from "./browserHarness";
+import { browserAfterEach, mount, twoFrames, pollUntil } from "./browserHarness";
 import "../styles.css";
 
 /**
@@ -58,10 +58,7 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const initial = useStore.getState();
 
-const until = async (predicate: () => boolean, timeoutMs = 4000) => {
-  const started = Date.now();
-  while (!predicate() && Date.now() - started < timeoutMs) await wait(30);
-};
+const until = pollUntil(30);
 
 const setValue = (element: HTMLInputElement, value: string) => {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;

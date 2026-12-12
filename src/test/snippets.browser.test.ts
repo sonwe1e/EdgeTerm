@@ -6,9 +6,10 @@ import App from "../App";
 import { commandHistory } from "../history";
 import { defaultShortcuts } from "../shortcuts";
 import { SNIPPETS_KEY } from "../snippets";
-import { useStore, type Tab } from "../store";
+import { useStore } from "../store";
 import { disposeController, getController } from "../terminalRegistry";
-import { browserAfterEach, mount, twoFrames, wait } from "./browserHarness";
+import { browserAfterEach, mount, twoFrames, pollUntil } from "./browserHarness";
+import { sshTab } from "./browserFixtures";
 import "../styles.css";
 
 /**
@@ -43,42 +44,12 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 const initial = useStore.getState();
 const ID = "snippet-session";
 
-const tab = (): Tab => ({
-  info: {
-    id: ID,
-    name: "snippet",
-    kind: "ssh",
-    protocol: "ssh",
-    profileId: "p-snippet",
-    address: "snippet.internal",
-    color: null,
-    supportsRemoteFiles: false,
-    recording: null,
-    legacyAlgorithms: [],
-    sharedConnection: false,
-  },
-  profile: {
-    id: "p-snippet",
-    name: "snippet",
-    kind: "ssh",
-    host: "snippet.internal",
-    username: "ops",
-  },
-  number: 1,
-  ordinal: 0,
-  state: "connected",
-  commandActivity: "idle",
-  activityKind: "command",
-  paneId: "root",
-});
+const tab = () => sshTab(ID, { name: "snippet", username: "ops" });
 
 const statusText = () =>
   document.querySelector<HTMLElement>(".status-message-text")?.textContent ?? "";
 
-const until = async (predicate: () => boolean, timeoutMs = 4000) => {
-  const started = Date.now();
-  while (!predicate() && Date.now() - started < timeoutMs) await wait(20);
-};
+const until = pollUntil(20);
 
 const openSnippets = async () => {
   const titles = Array.from(document.querySelectorAll<HTMLElement>("[id^='menu-title-']"));
@@ -304,6 +275,23 @@ describe("saved commands", () => {
     await until(() => statusText().length > 0);
     expect(statusText()).toBe("No submitted command to save yet");
     expect(document.querySelector("#group-name-title"), "no prompt without a command").toBeNull();
+  });
+
+  it("treats inherited property names as empty template inputs until filled", async () => {
+    await mountSession();
+    useStore.getState().saveSnippet("Fields", "echo {{constructor}} {{__proto__}}");
+    await twoFrames();
+    await openSnippets();
+    await userEvent.click(document.querySelector<HTMLElement>(".snippets-send")!);
+    await until(() => document.querySelector(".snippet-args-dialog input") !== null);
+    const send = document.querySelector<HTMLButtonElement>(".snippet-args-dialog .btn.is-primary")!;
+    expect(send.disabled).toBe(true);
+    await fill('.snippet-args-dialog input[aria-label="constructor"]', "one");
+    expect(send.disabled).toBe(true);
+    await fill('.snippet-args-dialog input[aria-label="__proto__"]', "two");
+    await userEvent.click(send);
+    await until(() => WRITES.length > 0);
+    expect(WRITES).toEqual([{ id: ID, data: "echo one two\r" }]);
   });
 
   it("asks for a template's values before sending it", async () => {

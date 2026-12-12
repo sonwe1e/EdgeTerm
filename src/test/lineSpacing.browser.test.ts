@@ -6,7 +6,8 @@ import App from "../App";
 import { defaultShortcuts } from "../shortcuts";
 import { useStore, type Tab } from "../store";
 import { disposeController, getController } from "../terminalRegistry";
-import { browserAfterEach, mount, twoFrames, wait } from "./browserHarness";
+import { browserAfterEach, mount, twoFrames, pollUntil } from "./browserHarness";
+import { installBrowserHost } from "./browserFixtures";
 import "../styles.css";
 
 /**
@@ -16,20 +17,7 @@ import "../styles.css";
  * cell height in step. Only the native host is a stub.
  */
 
-let serial = 0;
-window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
-(window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
-  metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
-  transformCallback: () => ++serial,
-  unregisterCallback() {},
-  async invoke(command: string) {
-    if (command === "plugin:event|listen") return ++serial;
-    if (command.startsWith("list_")) return [];
-    if (command === "plugin:app|version") return "1.7.7";
-    if (command === "portable_mode") return false;
-    return null;
-  },
-};
+installBrowserHost("1.7.7");
 
 const initial = useStore.getState();
 const ID = "spacing-session";
@@ -57,10 +45,7 @@ const tab = (): Tab => ({
   paneId: "root",
 });
 
-const until = async (predicate: () => boolean, timeoutMs = 4000) => {
-  const started = Date.now();
-  while (!predicate() && Date.now() - started < timeoutMs) await wait(50);
-};
+const until = pollUntil(50);
 
 const openDisplaySettings = async () => {
   await userEvent.keyboard("{Control>}{Shift>}P{/Shift}{/Control}");

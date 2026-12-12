@@ -41,7 +41,7 @@ vi.mock("../api", async (original) => ({
               entry(path, "b.txt", false),
             ],
   })),
-  localRename: vi.fn(async () => {}),
+  localMoveNoReplace: vi.fn(async () => {}),
   startFileDrag: vi.fn(async () => {}),
   onRemoteEditState: async () => () => {},
 }));
@@ -54,6 +54,15 @@ const row = (name: string) =>
   [...document.querySelectorAll<HTMLElement>(".filer-entry")].find(
     (element) => element.querySelector(".row-label")?.textContent === name,
   )!;
+
+async function dropOn(source: string, destination: string) {
+  const from = pagePoint(row(source));
+  const onto = pagePoint(row(destination));
+  await mouse.press(from.x, from.y);
+  await mouse.moveTo(from.x + 30, from.y);
+  await mouse.moveTo(onto.x, onto.y);
+  await mouse.release(onto.x, onto.y);
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -90,8 +99,47 @@ it("moves a file onto a folder row with a real pointer", async () => {
   expect(row("folder").classList.contains("is-drop-target"), "the folder lights up").toBe(true);
 
   await mouse.release(onto.x, onto.y);
-  await expect.poll(() => vi.mocked(api.localRename).mock.calls.length).toBe(1);
-  expect(vi.mocked(api.localRename).mock.calls[0]).toEqual(["/drag/a.txt", "/drag/folder/a.txt"]);
+  await expect.poll(() => vi.mocked(api.localMoveNoReplace).mock.calls.length).toBe(1);
+  expect(vi.mocked(api.localMoveNoReplace).mock.calls[0]).toEqual([
+    "/drag/a.txt",
+    "/drag/folder/a.txt",
+  ]);
+});
+
+it("requires an explicit choice before a folder or mixed selection moves", async () => {
+  await page.viewport(900, 720);
+  mount(h("div", { style: { width: 440, height: 650, display: "flex" } }, h(FilerPanel)));
+  await expect.poll(() => Boolean(row("keys"))).toBe(true);
+  await twoFrames();
+  const destinationScans = () =>
+    vi.mocked(api.localList).mock.calls.filter(([path]) => path === "/drag/keys").length;
+  const scansBefore = destinationScans();
+
+  await dropOn("folder", "keys");
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await expect.element(dialog.getByText("/drag/folder", { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText("/drag/keys", { exact: true })).toBeVisible();
+  await page.screenshot({ path: "../../artifacts/usability/filer-folder-move.png" });
+  await userEvent.keyboard("{Enter}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(destinationScans()).toBe(scansBefore);
+  expect(api.localMoveNoReplace).not.toHaveBeenCalled();
+
+  await userEvent.click(page.getByText("folder", { exact: true }));
+  await userEvent.keyboard("{Control>}");
+  await userEvent.click(page.getByText("b.txt", { exact: true }));
+  await userEvent.keyboard("{/Control}");
+  await dropOn("b.txt", "keys");
+  await expect.element(page.getByRole("alertdialog", { name: "Move 2 items?" })).toBeVisible();
+  expect(destinationScans()).toBe(scansBefore);
+  await dialog.getByRole("button", { name: "Move", exact: true }).click();
+  await expect
+    .poll(() => vi.mocked(api.localMoveNoReplace).mock.calls)
+    .toEqual([
+      ["/drag/folder", "/drag/keys/folder"],
+      ["/drag/b.txt", "/drag/keys/b.txt"],
+    ]);
 });
 
 it("moves every selected row onto the folder", async () => {
@@ -122,8 +170,8 @@ it("moves every selected row onto the folder", async () => {
   expect(row("folder").classList.contains("is-drop-target"), "the folder lights up").toBe(true);
   await mouse.release(onto.x, onto.y);
 
-  await expect.poll(() => vi.mocked(api.localRename).mock.calls.length).toBe(2);
-  expect(vi.mocked(api.localRename).mock.calls).toEqual([
+  await expect.poll(() => vi.mocked(api.localMoveNoReplace).mock.calls.length).toBe(2);
+  expect(vi.mocked(api.localMoveNoReplace).mock.calls).toEqual([
     ["/drag/a.txt", "/drag/folder/a.txt"],
     ["/drag/b.txt", "/drag/folder/b.txt"],
   ]);
@@ -164,7 +212,7 @@ it("moves nothing when the file is dropped on the folder it is already in", asyn
   await mouse.release(onto.x, onto.y);
   await twoFrames();
 
-  expect(vi.mocked(api.localRename)).not.toHaveBeenCalled();
+  expect(vi.mocked(api.localMoveNoReplace)).not.toHaveBeenCalled();
   expect(vi.mocked(api.startFileDrag)).not.toHaveBeenCalled();
   expect(document.querySelector('.filer-panel [role="alert"]')).toBeNull();
   expect(useStore.getState().status, "a no-op says nothing").toBe(before);
@@ -194,7 +242,7 @@ it("moves nothing when a folder is dropped back onto its own row", async () => {
   await mouse.release(from.x + 24, from.y);
   await twoFrames();
 
-  expect(vi.mocked(api.localRename)).not.toHaveBeenCalled();
+  expect(vi.mocked(api.localMoveNoReplace)).not.toHaveBeenCalled();
   expect(vi.mocked(api.startFileDrag)).not.toHaveBeenCalled();
   expect(document.querySelector('.filer-panel [role="alert"]')).toBeNull();
   expect(useStore.getState().status, "a no-op says nothing").toBe(before);
@@ -223,7 +271,7 @@ it("cancels quietly when released where no folder accepts the rows", async () =>
   await mouse.release(list.left + 20, list.bottom - 20);
   await twoFrames();
 
-  expect(vi.mocked(api.localRename)).not.toHaveBeenCalled();
+  expect(vi.mocked(api.localMoveNoReplace)).not.toHaveBeenCalled();
   expect(vi.mocked(api.startFileDrag)).not.toHaveBeenCalled();
   // No destination, so no move is attempted at all: the panel does not even
   // list a folder to check names against.
@@ -257,7 +305,7 @@ it.skipIf(!IS_WINDOWS)(
     await mouse.release(onto.x, onto.y);
     await twoFrames();
 
-    expect(vi.mocked(api.localRename), "nothing was renamed").not.toHaveBeenCalled();
+    expect(vi.mocked(api.localMoveNoReplace), "nothing was renamed").not.toHaveBeenCalled();
     const alert = document.querySelector('.filer-panel [role="alert"]');
     expect(alert, "the panel says why").not.toBeNull();
     expect(alert!.textContent).toContain("already exists");
@@ -284,7 +332,7 @@ it("hands the file to the system when the pointer leaves the panel", async () =>
   await mouse.moveTo(panel.left - 40, from.y);
   await mouse.release(panel.left - 40, from.y);
   await twoFrames();
-  expect(vi.mocked(api.localRename).mock.calls.length).toBe(0);
+  expect(vi.mocked(api.localMoveNoReplace).mock.calls.length).toBe(0);
   expect(vi.mocked(api.startFileDrag).mock.calls.length).toBe(1);
 });
 
@@ -325,8 +373,8 @@ it("moves a file up a level when the pointer is dropped on the path bar", async 
   await mouse.moveTo(onto.x, onto.y);
   await mouse.release(onto.x, onto.y);
 
-  await expect.poll(() => vi.mocked(api.localRename).mock.calls.length).toBe(1);
-  expect(vi.mocked(api.localRename).mock.calls[0]).toEqual([
+  await expect.poll(() => vi.mocked(api.localMoveNoReplace).mock.calls.length).toBe(1);
+  expect(vi.mocked(api.localMoveNoReplace).mock.calls[0]).toEqual([
     "/drag/folder/inner.txt",
     "/drag/inner.txt",
   ]);

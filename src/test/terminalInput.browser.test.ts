@@ -7,31 +7,14 @@ import { defaultShortcuts, setActiveShortcuts } from "../shortcuts";
 import { useStore, type Tab } from "../store";
 import { disposeController, getController } from "../terminalRegistry";
 import { browserAfterEach, mount, mouse, pagePoint, twoFrames } from "./browserHarness";
+import { installBrowserHost } from "./browserFixtures";
 import "../styles.css";
 
 // Real App, actions, xterm and IPC serialization; only the native host is a
 // fixture. Native ConPTY acceptance is separate from this browser contract.
 const initial = useStore.getState();
 const writes: { command: string; args: unknown }[] = [];
-let serial = 0;
-window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
-(window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
-  metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
-  transformCallback: () => ++serial,
-  unregisterCallback() {},
-  async invoke(command: string, args: unknown) {
-    if (command === "write_session" || command === "write_session_bytes") {
-      writes.push({ command, args });
-    }
-    if (command === "plugin:event|listen") return ++serial;
-    if (command.startsWith("list_")) return [];
-    if (command === "local_home") return "C:/fixture";
-    if (command === "local_list") return { path: "C:/fixture", entries: [] };
-    if (command === "plugin:app|version") return "1.5.1";
-    if (command === "portable_mode") return false;
-    return null;
-  },
-};
+installBrowserHost("1.5.1", writes);
 
 const ids = ["input-first", "input-second", "input-third"];
 async function fixture(kind: "local" | "ssh" = "local") {
@@ -102,6 +85,28 @@ afterEach(async () => {
   useStore.setState(initial, true);
   setActiveShortcuts(initial.shortcuts);
   writes.length = 0;
+});
+
+it("routes the next keystroke to a clicked SSH tab, including an already selected tab", async () => {
+  await fixture("ssh");
+  const state = useStore.getState();
+  state.splitPane(state.activePaneId, "right", ids[2]);
+  await twoFrames();
+
+  // Re-select the focused tab, switch back to the other pane, then reveal its hidden tab.
+  for (const id of [ids[2], ids[0], ids[1]]) {
+    const point = pagePoint(document.querySelector(`#tab-${id} .tab-label`)!);
+    await mouse.press(point.x, point.y);
+    await mouse.release(point.x, point.y);
+    await twoFrames();
+    expect(useStore.getState().activeId).toBe(id);
+    expect(document.activeElement).toBe(getController(id)!.term.textarea);
+    writes.length = 0;
+    await userEvent.keyboard("x");
+    await expect
+      .poll(() => writes)
+      .toEqual([{ command: "write_session", args: { id, data: "x" } }]);
+  }
 });
 
 it.skipIf(IS_MAC)(

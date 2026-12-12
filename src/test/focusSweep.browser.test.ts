@@ -6,7 +6,7 @@ import App from "../App";
 import { useStore } from "../store";
 import type { SessionProfile } from "../types";
 import { focusRingContrastIssues, focusRingIssues } from "../uiAudit";
-import { browserAfterEach, mount, twoFrames, wait } from "./browserHarness";
+import { browserAfterEach, mount, twoFrames, pollUntil } from "./browserHarness";
 import "../styles.css";
 
 /**
@@ -29,13 +29,15 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
   metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
   transformCallback: () => ++serial,
   unregisterCallback() {},
-  async invoke(command: string) {
+  async invoke(command: string, args: { path?: string } = {}) {
     if (command === "list_profiles") return PROFILES;
     if (command === "list_groups") return [];
     if (command.startsWith("list_")) return [];
     if (command === "plugin:event|listen") return ++serial;
     if (command === "plugin:app|version") return "1.7.7";
     if (command === "portable_mode") return false;
+    if (command === "sftp_home") return "/home/build";
+    if (command === "sftp_list") return { path: args.path, entries: [] };
     return null;
   },
 };
@@ -121,10 +123,7 @@ const withMotionFrozen = async <T>(run: () => T): Promise<T> => {
 };
 
 /** Waits for a lazy dialog's chunk to arrive; the bundle is split. */
-const until = async (predicate: () => boolean, timeoutMs = 4000) => {
-  const started = Date.now();
-  while (!predicate() && Date.now() - started < timeoutMs) await wait(50);
-};
+const until = pollUntil(50);
 
 /** Opens a command through the palette, keyboard only. */
 const runPaletteCommand = async (query: string) => {

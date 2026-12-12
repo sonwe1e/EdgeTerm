@@ -132,6 +132,10 @@ try {
   assert.equal(await invoke("portable_mode"), true);
   assert.deepEqual(await invoke("list_profiles"), []);
   assert.deepEqual(await invoke("list_sessions"), []);
+  await page.getByRole("menuitem", { name: "视图", exact: true }).click();
+  await page.getByRole("menuitem", { name: "设置…", exact: true }).click();
+  await page.getByRole("checkbox", { name: "显示编码助手入口", exact: true }).check();
+  await page.keyboard.press("Escape");
   await page
     .getByText(/^(Local Shell|本地 Shell)$/)
     .first()
@@ -168,7 +172,7 @@ try {
   await drag(false);
   await page.screenshot({ path: resolve(output, "ordinary-selected.png") });
   await page.locator(".agent-compose-launch").click();
-  const editor = page.getByRole("textbox", { name: "Agent 提示词", exact: true });
+  const editor = page.getByRole("textbox", { name: "编码助手提示词", exact: true });
   await page.getByRole("button", { name: "加入终端选区", exact: true }).click();
   checks.push({
     name: "ordinary Codex selection",

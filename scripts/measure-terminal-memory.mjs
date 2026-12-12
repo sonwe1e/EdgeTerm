@@ -40,14 +40,13 @@
 // (EDGETERM_MEASURE_CDP or EDGETERM_TERMINAL_MEMORY_CDP) or a loopback spawn
 // fallback.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import http from "node:http";
 import os from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { chromium } from "playwright";
+import { dirname, resolve } from "node:path";
+
+import { launchBrowser, round4, stats, withStepTimeout } from "./measurement-browser.mjs";
 
 const USAGE =
   "usage: measure-terminal-memory.mjs [--workloads=W1,W2,W3|none] [--tabs=N] [--snapshot] [--out=PATH]";
@@ -100,7 +99,7 @@ const WRITE_CHUNK = 65536;
 const SCROLL_SAMPLES = 64;
 const TEXT_TRANSPORT_CHUNK = 4_000_000;
 const TEXT_TRANSPORT_THRESHOLD = 8_000_000;
-const STEP_TIMEOUT_MS = 120000;
+const timed = withStepTimeout(120000);
 
 /** W1: plain seq-style lines, "number + short suffix", ~8-40 visible chars. */
 function buildW1(rows) {
@@ -225,137 +224,6 @@ window.tm.dispose = () => { for (const term of terms) term.dispose(); terms = []
 window.ready = true;
 </script>`;
 
-const round4 = (value) => Math.round(value * 1e4) / 1e4;
-/** Nearest-rank percentiles. */
-const stats = (values) => {
-  const sorted = [...values].sort((a, b) => a - b);
-  const pick = (p) => sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
-  return {
-    count: sorted.length,
-    min: round4(sorted[0]),
-    p50: round4(pick(50)),
-    p95: round4(pick(95)),
-    p99: round4(pick(99)),
-    max: round4(sorted[sorted.length - 1]),
-    mean: round4(sorted.reduce((total, value) => total + value, 0) / sorted.length),
-  };
-};
-/** Abandons a stuck page step instead of hanging the whole script. */
-const timed = (promise, label) => {
-  let timer;
-  promise.catch(() => {});
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`page step timed out after ${STEP_TIMEOUT_MS} ms: ${label}`)),
-        STEP_TIMEOUT_MS,
-      );
-    }),
-  ]).finally(() => clearTimeout(timer));
-};
-
-const BROWSER_PATHS = {
-  msedge: "Microsoft/Edge/Application/msedge.exe",
-  chrome: "Google/Chrome/Application/chrome.exe",
-};
-
-function fallbackExecutable(channel) {
-  if (channel === "msedge" || channel === "chrome") {
-    const roots = [
-      process.env["ProgramFiles(x86)"],
-      process.env.ProgramFiles,
-      process.env.LOCALAPPDATA,
-    ];
-    for (const root of roots) {
-      if (root) {
-        const candidate = join(root, BROWSER_PATHS[channel]);
-        if (existsSync(candidate)) return candidate;
-      }
-    }
-    throw new Error(`no installed ${channel} executable found for the fallback launch`);
-  }
-  const managed = chromium.executablePath();
-  if (!existsSync(managed)) throw new Error(`no managed browser at ${managed}`);
-  return managed;
-}
-
-/**
- * Launches the measurement browser: direct Playwright launch, then a loopback
- * spawn fallback for sandboxes that only forbid piped stdio, then an external
- * debug endpoint for sandboxes that forbid spawning browsers at all.
- * browser.close() on a connection only disconnects; external browsers keep
- * running for their owner.
- */
-async function launchBrowser(channel, report) {
-  const external = process.env.EDGETERM_MEASURE_CDP || process.env.EDGETERM_TERMINAL_MEMORY_CDP;
-  if (external) {
-    const browser = await chromium.connectOverCDP(external);
-    report.browserLaunch = `external-cdp: ${external}`;
-    return { browser, cleanup: null };
-  }
-  try {
-    const browser = await chromium.launch({ channel, headless: true });
-    report.browserLaunch = "direct";
-    return { browser, cleanup: null };
-  } catch (directError) {
-    let child = null;
-    let profileDir = null;
-    let spawnError = null;
-    try {
-      const port = 20000 + Math.floor(Math.random() * 20000);
-      profileDir = await mkdtemp(join(os.tmpdir(), "edgeterm-terminal-memory-"));
-      child = spawn(
-        fallbackExecutable(channel),
-        [
-          "--headless=new",
-          `--remote-debugging-port=${port}`,
-          `--user-data-dir=${profileDir}`,
-          "--no-first-run",
-          "--no-default-browser-check",
-          "about:blank",
-        ],
-        { stdio: "ignore", windowsHide: true },
-      );
-      child.on("error", (error) => {
-        spawnError = error;
-      });
-      const endpoint = `http://127.0.0.1:${port}`;
-      const deadline = Date.now() + 30000;
-      let ready = false;
-      while (!ready && !spawnError && Date.now() < deadline) {
-        try {
-          const response = await fetch(`${endpoint}/json/version`);
-          if (response.ok) ready = true;
-        } catch {
-          // Port not accepting connections yet; keep polling.
-        }
-        if (!ready && !spawnError) await new Promise((sleep) => setTimeout(sleep, 200));
-      }
-      if (spawnError) throw new Error(`fallback spawn failed: ${spawnError}`);
-      if (!ready) throw new Error(`${endpoint}/json/version never responded`);
-      const browser = await chromium.connectOverCDP(endpoint);
-      report.browserLaunch = "loopback-cdp-fallback";
-      return {
-        browser,
-        cleanup: async () => {
-          child.kill();
-          await browser.close().catch(() => {});
-          await rm(profileDir, { recursive: true, force: true }).catch(() => {});
-        },
-      };
-    } catch (fallbackError) {
-      child?.kill();
-      if (profileDir) await rm(profileDir, { recursive: true, force: true }).catch(() => {});
-      throw new Error(
-        `browser launch failed; direct: ${directError}; fallback: ${fallbackError}; in a sandbox ` +
-          "that forbids spawning a browser, start Edge yourself with --remote-debugging-port " +
-          "and set EDGETERM_MEASURE_CDP=http://127.0.0.1:PORT",
-      );
-    }
-  }
-}
-
 const xterm = JSON.parse(await readFile(resolve("node_modules/@xterm/xterm/package.json"), "utf8"));
 const xtermBundle = await readFile(resolve("node_modules/@xterm/xterm/lib/xterm.mjs"), "utf8");
 const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(".", "_");
@@ -439,7 +307,11 @@ try {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${server.address().port}/`;
-  const launch = await launchBrowser(report.channel, report);
+  const launch = await launchBrowser(report, {
+    name: "terminal-memory",
+    endpointVariable: "EDGETERM_MEASURE_CDP",
+    fallbackEndpoint: process.env.EDGETERM_TERMINAL_MEMORY_CDP,
+  });
   browser = launch.browser;
   cleanupBrowser = launch.cleanup;
   report.browser = browser.version();

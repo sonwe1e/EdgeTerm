@@ -6,7 +6,7 @@ import App from "../App";
 import { useFileTransfers } from "../fileTransfers";
 import { useStore, type Tab } from "../store";
 import { clippedTextIssues, targetSizeIssues, textContrastIssues } from "../uiAudit";
-import { browserAfterEach, mount, twoFrames, wait } from "./browserHarness";
+import { browserAfterEach, mount, twoFrames, pollUntil } from "./browserHarness";
 import "../styles.css";
 
 /**
@@ -129,10 +129,7 @@ const tab = (): Tab => ({
   paneId: "root",
 });
 
-const until = async (predicate: () => boolean, timeoutMs = 4000) => {
-  const started = Date.now();
-  while (!predicate() && Date.now() - started < timeoutMs) await wait(50);
-};
+const until = pollUntil(50);
 
 const show = (issue: { path: string; detail: string; text: string }) =>
   issue.path + " | " + issue.detail + " | " + issue.text;
@@ -238,7 +235,7 @@ describe("status popovers", () => {
     scenario = "ok";
   });
 
-  it("keeps the tunnel list visible when discovery expands on a short viewport", async () => {
+  it("keeps the tunnel list visible when discovery refreshes on a short viewport", async () => {
     scenario = "ok";
     await page.viewport(900, 500);
     useStore.setState({
@@ -258,9 +255,8 @@ describe("status popovers", () => {
     await twoFrames();
 
     const tunnels = await openPopover("Tunnels");
-    const toggle = tunnels.querySelector<HTMLButtonElement>(".forward-discovery-toggle")!;
-    await userEvent.click(toggle);
-    await until(() => tunnels.querySelectorAll(".forward-listener").length > 0);
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect.poll(() => tunnels.querySelectorAll(".forward-listener").length).toBe(3);
     await twoFrames();
 
     const jobsBox = tunnels.querySelector<HTMLElement>(".forward-jobs")!;

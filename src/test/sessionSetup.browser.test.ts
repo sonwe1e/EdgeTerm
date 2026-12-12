@@ -85,6 +85,33 @@ it("points at the file transfer port when it is out of range", async () => {
   expect(port.getAttribute("aria-invalid"), "the field is marked too").toBe("true");
 });
 
+it("uses the advanced SSH routing fields and rejects credentials in a proxy URL", async () => {
+  await page.viewport(1024, 720);
+  mount(
+    h(SessionDialog, {
+      initial: { id: "saved", name: "Lab", kind: "ssh", host: "lab.invalid" },
+      onClose: vi.fn(),
+    }),
+  );
+  await userEvent.click(document.querySelector<HTMLElement>(".session-advanced summary")!);
+  const field = (name: string) =>
+    document.querySelector<HTMLInputElement>(`[data-field="${name}"]`)!;
+  await userEvent.click(field("askUsername"));
+  await userEvent.fill(field("hostKeyAlias"), "lab-key");
+  await userEvent.fill(field("proxy"), "http://user:secret@proxy:8080");
+  const submit = page.getByRole("button", { name: "Save", exact: true });
+  await userEvent.click(submit);
+  expect(save).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(field("proxy"));
+  await userEvent.fill(field("proxy"), "http://proxy:8080");
+  await userEvent.click(submit);
+  expect(save.mock.calls[0][0]).toMatchObject({
+    proxy: "http://proxy:8080",
+    hostKeyAlias: "lab-key",
+    askUsername: true,
+  });
+});
+
 it("keeps every hop of a jump chain in the order it was added", async () => {
   const bastion = {
     id: "hop-a",

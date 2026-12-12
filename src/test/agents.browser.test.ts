@@ -8,6 +8,7 @@ import { useStore, type Tab } from "../store";
 import { disposeController, getController } from "../terminalRegistry";
 import { browserAfterEach, mount, mouse, pagePoint, twoFrames } from "./browserHarness";
 import { AGENT_SETTINGS_KEY } from "../persistKeys";
+import { AGENT_CONTROLS_KEY } from "../storePreferences";
 import "../styles.css";
 
 const initial = useStore.getState();
@@ -69,7 +70,7 @@ host.__TAURI_INTERNALS__ = {
   },
 };
 
-async function fixture(kind: "local" | "ssh" = "local", width = 1100) {
+async function fixture(kind: "local" | "ssh" = "local", width = 1100, optIn = true) {
   await page.viewport(width, 800);
   useAgents.setState({
     open: false,
@@ -107,6 +108,7 @@ async function fixture(kind: "local" | "ssh" = "local", width = 1100) {
     activeId: tab.info.id,
     panes: [{ id: paneId, activeTabId: tab.info.id }],
     language: "en",
+    agentControlsVisible: optIn || initial.agentControlsVisible,
     gpuRenderer: false,
     panels: { sessions: false, filer: false, sender: false },
   });
@@ -117,8 +119,10 @@ async function fixture(kind: "local" | "ssh" = "local", width = 1100) {
   const controller = getController(tab.info.id)!;
   await new Promise<void>((resolve) => controller.term.write("\x1b[?2004h", resolve));
   writes.length = 0;
-  await page.getByRole("button", { name: "Coding Agents", exact: true }).click();
-  await expect.element(page.getByRole("dialog", { name: "Coding Agents" })).toBeVisible();
+  if (optIn) {
+    await page.getByRole("button", { name: "Coding Agents", exact: true }).click();
+    await expect.element(page.getByRole("dialog", { name: "Coding Agents" })).toBeVisible();
+  }
   return controller;
 }
 afterEach(async () => {
@@ -136,9 +140,40 @@ afterEach(async () => {
     composeRequest: 0,
   });
   localStorage.removeItem(AGENT_SETTINGS_KEY);
+  localStorage.removeItem(AGENT_CONTROLS_KEY);
   writes.length = 0;
   requests.length = 0;
   uploadDone = null;
+});
+
+it("shows the Coding Agents controls only after opting in through Settings", async () => {
+  const controller = await fixture("local", 1100, false);
+  useStore.getState().togglePanel("sender");
+  const promptButton = page.getByRole("button", { name: "Agent prompt", exact: true });
+  const statusButton = page.getByRole("button", { name: "Coding Agents", exact: true });
+  await expect.element(page.getByRole("button", { name: "Expand Sender" })).toBeVisible();
+  expect(statusButton.elements()).toHaveLength(0);
+  expect(promptButton.elements()).toHaveLength(0);
+  await page.getByRole("button", { name: "Expand Sender" }).click();
+  await expect.poll(() => document.querySelector(".sender-command-input") !== null).toBe(true);
+  expect(promptButton.elements()).toHaveLength(0);
+
+  await page.getByRole("menuitem", { name: "View", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings…", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Show Coding Agents controls" }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(statusButton).toBeVisible();
+  await page.getByRole("tablist").getByRole("button", { name: "Agent prompt" }).click();
+  await page.getByRole("textbox", { name: "Agent prompt" }).fill("keep my draft");
+  await statusButton.click();
+  await expect.element(page.getByRole("dialog", { name: "Coding Agents" })).toBeVisible();
+  useStore.getState().applySettings({ agentControlsVisible: false });
+  await expect.poll(() => document.querySelector("dialog[open], .agent-inline-input")).toBeNull();
+  expect(promptButton.elements()).toHaveLength(0);
+  expect(useAgents.getState().drafts["agent-fixture"]).toBe("keep my draft");
+  controller.focus();
+  await userEvent.keyboard("x");
+  await expect.poll(() => writes.map((write) => write.data)).toContain("x");
 });
 
 it.each(["local", "ssh"] as const)(

@@ -82,6 +82,12 @@ try {
     height: innerHeight,
     dpr: devicePixelRatio,
   }));
+  await page.getByRole("menuitem", { name: /^(View|视图)$/ }).click();
+  await page.getByRole("menuitem", { name: /^(Settings|设置)…$/ }).click();
+  await page
+    .getByRole("checkbox", { name: /^(Show Coding Agents controls|显示编码助手入口)$/ })
+    .check();
+  await page.keyboard.press("Escape");
   await page
     .getByText(/^(Local Shell|本地 Shell)$/)
     .first()
@@ -100,7 +106,7 @@ try {
   }, "generated PTY output");
   await page.waitForTimeout(300);
   result.renderer = (await page.locator(".xterm-screen canvas").count()) ? "canvas" : "DOM";
-  const editor = () => page.getByRole("textbox", { name: /^(Agent prompt|Agent 提示词)$/ });
+  const editor = () => page.getByRole("textbox", { name: /^(Agent prompt|编码助手提示词)$/ });
   const add = () => page.getByRole("button", { name: /^(Add terminal selection|加入终端选区)$/ });
   async function drag(toCol, toRow = 0, shift = false) {
     const dimensions = await state();
@@ -163,7 +169,7 @@ try {
   await page.getByRole("dialog").waitFor();
   const modal = page.getByRole("dialog");
   const modalAdd = modal.getByRole("button", { name: /^(Add terminal selection|加入终端选区)$/ });
-  const modalEditor = modal.getByRole("textbox", { name: /^(Agent prompt|Agent 提示词)$/ });
+  const modalEditor = modal.getByRole("textbox", { name: /^(Agent prompt|编码助手提示词)$/ });
   const before = (await state()).bytes;
   await modalAdd.click();
   await poll(async () => (await modalEditor.inputValue()) === "NATIVE-SELECT-ONE", "modal quote");

@@ -7,16 +7,21 @@ import { mkdir, writeFile } from "node:fs/promises";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
 const html = `<!doctype html><html><head><link rel="stylesheet" href="/src/styles.css"></head>
-<body><div id="root" style="width:1000px;height:620px;display:grid"></div>
+<body><div id="root" class="app" style="width:1000px;height:620px;display:grid"></div>
 <script type="module">
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
+import {useStore} from '/src/store.ts';
 import {FileBrowser} from '/src/components/FtpPane.tsx';
 import {VirtualFileRows} from '/src/components/VirtualFileRows.tsx';
 import {ZmodemInput} from '/src/zmodemInput.ts';
 import Zmodem from 'zmodem.js';
-const root = createRoot(document.getElementById('root'));
+const host = document.getElementById('root');
+const root = createRoot(host);
+// The 29px pitch under test requires the same 17px setting in CSS and the virtualizer.
+useStore.setState({panelFontSize:17});
+host.style.setProperty('--panel-font-size','17px');
 const entries = Array.from({length:10000},(_,i) => ({name:'file'+i+'.dat',path:'/test/file'+i+'.dat',
   isDir:i%10===0,isSymlink:false,size:i*1000,modified:1700000000+i,permissions:null,owner:null,group:null}));
 const noop=()=>{};
@@ -33,7 +38,7 @@ const browserProps=(title)=>({title,subtitle:'SFTP',path:'/test',draft:'/test',
 window.showFiles=(count=10000)=>flushSync(()=>root.render(React.createElement(FileBrowser,
   {...browserProps('Remote'),entries:entries.slice(0,count)})));
 window.showFiler=(font)=>{
- document.documentElement.style.setProperty('--panel-font-size',font+'px');
+ host.style.setProperty('--panel-font-size',font+'px');
  flushSync(()=>root.render(React.createElement('div',{className:'panel-body filer-list'},
    React.createElement(VirtualFileRows,{entries,rowHeight:Math.max(24,font+10)+2,resetKey:'font'+font,
     children:e=>React.createElement('div',{className:'row filer-entry'},e.name)}))));
@@ -47,8 +52,12 @@ const tabSlots=(hidden)=>[0,1].map(i=>React.createElement('div',{key:'slot'+i,
   React.createElement(FileBrowser,{...browserProps('Tab '+(i+1)),entries})));
 const paneStack=(slots)=>React.createElement('div',{className:'pane-stack',
   style:{position:'relative',width:'100%',height:'100%'}},slots);
-window.mountTabs=()=>flushSync(()=>root.render(paneStack(tabSlots(1))));
-window.switchTab=()=>flushSync(()=>root.render(paneStack(tabSlots(0))));
+let hidden=1;
+window.mountTabs=()=>flushSync(()=>root.render(paneStack(tabSlots(hidden))));
+window.switchTab=()=>{
+ hidden=1-hidden;
+ window.mountTabs();
+};
 window.clear=()=>flushSync(()=>root.render(null));
 const frames=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
 window.measureFirstPaint=async(count)=>{const start=performance.now();window.showFiles(count);await frames();return performance.now()-start;};
@@ -191,6 +200,9 @@ try {
     assert(actual.count < 50);
     filer.push({ font, ...actual });
   }
+  await page.evaluate(() =>
+    document.getElementById("root").style.setProperty("--panel-font-size", "17px"),
+  );
   // Gate 1: mounting a 10,000-row listing and painting it. Every sample starts
   // from an unmounted root, so each one is a first mount, not a re-render.
   const firstPaint = [];

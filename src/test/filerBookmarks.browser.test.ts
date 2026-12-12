@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { pendingSessionInfo } from "../actions";
 import * as api from "../api";
+import { DIRECTORY_PREVIEW_LIMIT } from "../directoryListing";
 import { FilerPanel } from "../components/panels/FilerPanel";
 import { lastPaths, listingCache } from "../components/panels/filerDirectoryCache";
 import { connectionIdentity } from "../connectionIdentity";
@@ -127,6 +128,32 @@ afterEach(async () => {
   useStore.setState(initial, true);
 });
 
+it("asks before reading an oversized folder and dismisses that choice on an SSH tab switch", async () => {
+  list.mockImplementation(async (_id, path, limit) => ({
+    path,
+    entries: path === experiments ? [entry(baseline, "baseline-1128", true)] : [],
+    truncated: path === baseline && limit === DIRECTORY_PREVIEW_LIMIT,
+  }));
+  useStore.setState({ tabs: [remoteTab("a"), remoteTab("b", otherNpu)] });
+  openFiler();
+  await page.getByRole("option", { name: /baseline-1128/ }).dblClick();
+  const load = page.getByRole("button", { name: "Load all entries" });
+  await expect.element(load).toBeVisible();
+  await expect.element(page.getByText("Working…", { exact: true })).not.toBeInTheDocument();
+  expect(shownPath()).toBe(experiments);
+  expect(list).not.toHaveBeenCalledWith("a", baseline, undefined);
+  await page.screenshot({ path: "../../artifacts/usability/filer-large-directory.png" });
+  await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(load).not.toBeInTheDocument();
+  await expect.element(page.getByRole("listbox")).toHaveFocus();
+  await page.getByRole("option", { name: /baseline-1128/ }).dblClick();
+  await expect.element(load).toBeVisible();
+  useStore.getState().setActive("b");
+  await expect.element(load).not.toBeInTheDocument();
+  expect(list).not.toHaveBeenCalledWith("b", baseline, undefined);
+});
+
 it("adds, renames and removes directories locally and refreshes the open list on import", async () => {
   const quick = { ...npu, id: "", name: "root@NPU-01", host: "NPU-01", port: 22 };
   useStore.setState({ tabs: [remoteTab("a"), remoteTab("quick", quick)] });
@@ -170,7 +197,9 @@ it("adds, renames and removes directories locally and refreshes the open list on
   expect(home).not.toHaveBeenCalled();
 
   useStore.setState({ activeId: "quick" });
-  await expect.poll(() => list.mock.calls).toContainEqual(["quick", experiments]);
+  await expect
+    .poll(() => list.mock.calls)
+    .toContainEqual(["quick", experiments, DIRECTORY_PREVIEW_LIMIT]);
   await star().click();
   await expect.poll(bookmarkButtons).toEqual([comparison, baseline, experiments]);
   await bookmarkPopup()
@@ -203,7 +232,7 @@ it("adds, renames and removes directories locally and refreshes the open list on
   await expect.element(bookmarkPopup().getByText(imported, { exact: true })).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(star()).toHaveFocus();
-  expect(list.mock.calls).toEqual([["quick", experiments]]);
+  expect(list.mock.calls).toEqual([["quick", experiments, DIRECTORY_PREVIEW_LIMIT]]);
 });
 
 it("opens with the keyboard, keeps failed targets, and pauses following without terminal input", async () => {
@@ -233,9 +262,9 @@ it("opens with the keyboard, keeps failed targets, and pauses following without 
   await wait(450);
   expect(shownPath()).toBe(comparison);
   expect(list.mock.calls).toEqual([
-    ["a", experiments],
-    ["a", comparison],
-    ["a", comparison],
+    ["a", experiments, DIRECTORY_PREVIEW_LIMIT],
+    ["a", comparison, DIRECTORY_PREVIEW_LIMIT],
+    ["a", comparison, DIRECTORY_PREVIEW_LIMIT],
   ]);
   expect(api.writeSession).not.toHaveBeenCalled();
   expect(api.writeSessionBytes).not.toHaveBeenCalled();
@@ -257,7 +286,7 @@ it("closes the previous server's list and rejects its late response while the ne
   await bookmarkPopup()
     .getByRole("button", { name: /^baseline-1128 / })
     .click();
-  expect(list).toHaveBeenLastCalledWith("a", baseline);
+  expect(list).toHaveBeenLastCalledWith("a", baseline, DIRECTORY_PREVIEW_LIMIT);
   await star().click();
   await expect.poll(bookmarkButtons).toEqual([baseline]);
 
@@ -271,7 +300,7 @@ it("closes the previous server's list and rejects its late response while the ne
     entries: [entry(baseline + "/late.log", "late.log", false)],
   });
   await twoFrames();
-  expect(shownPath()).toBe(experiments);
+  expect(shownPath()).toBe("remote");
   await expect.element(addCurrent()).toBeDisabled();
   await expect.element(page.getByText("late.log")).not.toBeInTheDocument();
 
@@ -285,7 +314,7 @@ it("closes the previous server's list and rejects its late response while the ne
   ]);
 });
 
-it("blocks saving the previous server's visible path before the first listing succeeds", async () => {
+it("clears the previous server's path and blocks saving before the first listing succeeds", async () => {
   const newHome = deferred<string>();
   home.mockImplementation((id) => (id === "b" ? newHome.promise : Promise.resolve(experiments)));
   useStore.setState({ tabs: [remoteTab("a"), remoteTab("b", otherNpu)] });
@@ -297,7 +326,7 @@ it("blocks saving the previous server's visible path before the first listing su
   useStore.setState({ activeId: "b" });
   await expect.element(bookmarkPopup()).not.toBeInTheDocument();
   await star().click();
-  expect(shownPath()).toBe(experiments);
+  expect(shownPath()).toBe("remote");
   await expect.element(addCurrent()).toBeDisabled();
   expect(useStore.getState().filerBookmarks).toEqual([]);
   newHome.resolve(otherHome);
@@ -318,7 +347,7 @@ it("can open a saved path before home finishes without returning to home later",
   pendingHome.resolve(experiments);
   await twoFrames();
   expect(shownPath()).toBe(baseline);
-  expect(list.mock.calls).toEqual([["a", baseline]]);
+  expect(list.mock.calls).toEqual([["a", baseline, DIRECTORY_PREVIEW_LIMIT]]);
 });
 
 it("keeps a long list within the viewport when the Filer is narrow and near the bottom", async () => {
@@ -343,5 +372,5 @@ it("keeps a long list within the viewport when the Filer is narrow and near the 
   await userEvent.keyboard("{End}");
   await expect.element(bookmarkPopup().getByRole("button", { name: /^参数运行 0 / })).toHaveFocus();
   expect(rows.scrollTop).toBeGreaterThan(0);
-  expect(list.mock.calls).toEqual([["a", experiments]]);
+  expect(list.mock.calls).toEqual([["a", experiments, DIRECTORY_PREVIEW_LIMIT]]);
 });

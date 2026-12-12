@@ -93,6 +93,20 @@ function openSubmenuFor(trigger: HTMLButtonElement): HTMLElement {
   return inline!;
 }
 
+it("changes terminal gutter annotations from the View menu", async () => {
+  await page.viewport(1100, 720);
+  useStore.setState({ language: "en", gutterMode: "off" });
+  mountMenuBar();
+
+  const viewMenu = await openTopMenu("View");
+  const trigger = findMenuRow(viewMenu, "Timestamp & Line");
+  await userEvent.click(trigger);
+  const submenu = openSubmenuFor(trigger);
+  await userEvent.click(findMenuRow(submenu, "Line Number Only"));
+  expect(useStore.getState().gutterMode).toBe("line");
+  expect(document.querySelector(".menubar .menu-dropdown")).toBeNull();
+});
+
 it("pops View -> Panel Layout and View -> Theme outside the View dropdown without horizontal scrollbars", async () => {
   await page.viewport(1100, 720);
   useStore.setState({ language: "en", theme: "dark" });

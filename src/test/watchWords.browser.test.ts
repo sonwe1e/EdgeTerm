@@ -4,9 +4,10 @@ import { page, userEvent } from "vitest/browser";
 
 import App from "../App";
 import { defaultShortcuts } from "../shortcuts";
-import { useStore, type Tab } from "../store";
+import { useStore } from "../store";
 import { disposeController, getController } from "../terminalRegistry";
-import { browserAfterEach, mount, twoFrames, wait } from "./browserHarness";
+import { browserAfterEach, mount, twoFrames, pollUntil } from "./browserHarness";
+import { installBrowserHost, sshTab } from "./browserFixtures";
 import "../styles.css";
 
 /**
@@ -15,54 +16,17 @@ import "../styles.css";
  * real gutter over real xterm output; the vocabulary itself is unit tested.
  */
 
-let serial = 0;
-window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
-(window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
-  metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
-  transformCallback: () => ++serial,
-  unregisterCallback() {},
-  async invoke(command: string) {
-    if (command === "plugin:event|listen") return ++serial;
-    if (command.startsWith("list_")) return [];
-    if (command === "plugin:app|version") return "1.7.7";
-    if (command === "portable_mode") return false;
-    return null;
-  },
-};
+installBrowserHost("1.7.7");
 
 const initial = useStore.getState();
 const ID = "watch-session";
 
-const tab = (): Tab => ({
-  info: {
-    id: ID,
-    name: "watch",
-    kind: "ssh",
-    protocol: "ssh",
-    profileId: "p-watch",
-    address: "watch.internal",
-    color: null,
-    supportsRemoteFiles: false,
-    recording: null,
-    legacyAlgorithms: [],
-    sharedConnection: false,
-  },
-  profile: { id: "p-watch", name: "watch", kind: "ssh", host: "watch.internal", username: "ops" },
-  number: 1,
-  ordinal: 0,
-  state: "connected",
-  commandActivity: "idle",
-  activityKind: "command",
-  paneId: "root",
-});
+const tab = () => sshTab(ID, { name: "watch", username: "ops" });
 
 const statusText = () =>
   document.querySelector<HTMLElement>(".status-message-text")?.textContent ?? "";
 
-const until = async (predicate: () => boolean, timeoutMs = 4000) => {
-  const started = Date.now();
-  while (!predicate() && Date.now() - started < timeoutMs) await wait(40);
-};
+const until = pollUntil(40);
 
 const marked = (kind: "error" | "warn") =>
   document.querySelectorAll(".gutter-row.is-watch-" + kind).length;
@@ -211,9 +175,9 @@ describe("watch marks", () => {
 
     // The menu goes through the same walk as the keyboard and the palette.
     const titles = Array.from(document.querySelectorAll<HTMLElement>("[id^='menu-title-']"));
-    const view = titles.find((node) => node.textContent?.trim() === "View");
-    expect(view, "the View menu").toBeDefined();
-    await userEvent.click(view!);
+    const search = titles.find((node) => node.textContent?.trim() === "Search");
+    expect(search, "the Search menu").toBeDefined();
+    await userEvent.click(search!);
     await twoFrames();
     const entry = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
       (node) => node.textContent?.trim().startsWith("Next Watch Mark"),

@@ -14,6 +14,12 @@ Run commands from the repository root. On Windows, start with `./dev.ps1 doctor`
 
 Browser tests use Playwright Chromium by default. Install the browser with `npx playwright install chromium` or set `$env:PERF_BROWSER = 'msedge'` to select installed Microsoft Edge. Unit tests use jsdom. For the native prerequisites, see the [acceptance environment](../docs/test-plan.zh-CN.md).
 
+## Regression properties and measurements
+
+- `./dev.ps1 script scripts/regression-coverage.mjs` lists links from property tests to non-merge `fix:` commits reachable from HEAD. Run with full Git history. Put `// Regression <sha>` above the property, separating multiple unambiguous hashes with spaces. A link covers the tested behavior only. Unlinked fixes may have example tests.
+- `uv run --no-project --with z3-solver scripts/prove-invariants.py` checks four symbolic models and prints a counterexample for the old pane count check. The models assume distinct surviving pane IDs, a valid initial pinned prefix and unique default chords. They do not execute TypeScript. Use the workspace and shortcut property suites to check the implementations.
+- `./dev.ps1 script scripts/measure-list-selection.mjs` compares the previous scan with fresh and reused immutable listings. It reports nine-sample medians for synthetic sparse and dense selections. Use `./dev.ps1 check:file-performance` for browser timing.
+
 ## Browser layout and rendering
 
 These harnesses use synthetic data. They exercise the actual components or xterm in a browser. Native IPC, GPU drivers and real SSH transfer times require separate measurements.

@@ -6,7 +6,7 @@ import { openSession } from "../actions";
 import App from "../App";
 import { defaultShortcuts } from "../shortcuts";
 import { useStore } from "../store";
-import { browserAfterEach, mount, twoFrames, wait } from "./browserHarness";
+import { browserAfterEach, mount, twoFrames, wait, pollUntil } from "./browserHarness";
 import "../styles.css";
 
 /**
@@ -59,10 +59,7 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const initial = useStore.getState();
 
-const until = async (predicate: () => boolean, timeoutMs = 4000) => {
-  const started = Date.now();
-  while (!predicate() && Date.now() - started < timeoutMs) await wait(30);
-};
+const until = pollUntil(30);
 
 const freshWindow = async () => {
   await page.viewport(1440, 900);

@@ -32,7 +32,7 @@ window.__TAURI_INTERNALS__={
    if(cmd==='plugin:event|listen')return ++serial;
    if(cmd==='plugin:event|unlisten')return;
    if(cmd==='transfer_files'){window.calls.push({cmd,items:args.items});return;}
-   if(cmd==='local_rename'||cmd==='sftp_rename'){window.calls.push({cmd,args});return;}
+   if(cmd==='local_rename'||cmd==='local_move_no_replace'||cmd==='sftp_rename'){window.calls.push({cmd,args});return;}
    throw Error('Unexpected test IPC: '+cmd);
  }
 };

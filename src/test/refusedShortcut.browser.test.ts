@@ -5,9 +5,10 @@ import { page, userEvent } from "vitest/browser";
 import App from "../App";
 import { defaultShortcuts } from "../shortcuts";
 import { translate } from "../i18n";
-import { useStore, type Tab } from "../store";
+import { useStore } from "../store";
 import { disposeController } from "../terminalRegistry";
 import { browserAfterEach, mount, twoFrames } from "./browserHarness";
+import { installBrowserHost, sshTab } from "./browserFixtures";
 import "../styles.css";
 
 /**
@@ -18,46 +19,12 @@ import "../styles.css";
  * Boundary: Chromium over a controlled IPC stub, one session.
  */
 
-let serial = 0;
-window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
-(window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
-  metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
-  transformCallback: () => ++serial,
-  unregisterCallback() {},
-  async invoke(command: string) {
-    if (command === "plugin:event|listen") return ++serial;
-    if (command.startsWith("list_")) return [];
-    if (command === "plugin:app|version") return "1.7.7";
-    if (command === "portable_mode") return false;
-    return null;
-  },
-};
+installBrowserHost("1.7.7");
 
 const initial = useStore.getState();
 const ID = "zoom-session";
 
-const tab = (): Tab => ({
-  info: {
-    id: ID,
-    name: "zoom",
-    kind: "ssh",
-    protocol: "ssh",
-    profileId: "p-zoom",
-    address: "zoom.internal",
-    color: null,
-    supportsRemoteFiles: false,
-    recording: null,
-    legacyAlgorithms: [],
-    sharedConnection: false,
-  },
-  profile: { id: "p-zoom", name: "zoom", kind: "ssh", host: "zoom.internal", username: "deploy" },
-  number: 1,
-  ordinal: 0,
-  state: "connected",
-  commandActivity: "idle",
-  activityKind: "command",
-  paneId: "root",
-});
+const tab = () => sshTab(ID, { name: "zoom" });
 
 // The status bar is the one place a refusal can be reported from, and every
 // surface that runs a command - the chord, the menu, the palette - reads it.

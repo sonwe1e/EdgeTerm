@@ -110,6 +110,14 @@ export const twoFrames = (): Promise<void> =>
 export const wait = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Poll until ready or until the caller's assertion should run. */
+export const pollUntil =
+  (intervalMs: number, defaultTimeout = 4000) =>
+  async (predicate: () => boolean, timeoutMs = defaultTimeout) => {
+    const started = Date.now();
+    while (!predicate() && Date.now() - started < timeoutMs) await wait(intervalMs);
+  };
+
 /**
  * A point in the OUTER page's viewport — what raw CDP input expects. The
  * tests run in a same-origin iframe whose preview the runner page may scale

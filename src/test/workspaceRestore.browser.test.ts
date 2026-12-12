@@ -1,9 +1,10 @@
 import { createElement as h, StrictMode } from "react";
 import { afterEach, expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import App from "../App";
-import { pendingSessionInfo } from "../actions";
+import { openSession, pendingSessionInfo } from "../actions";
 import { lastPaths, listingCache } from "../components/panels/filerDirectoryCache";
+import { IS_MAC } from "../platform";
 import { useStore } from "../store";
 import { disposeController, getController } from "../terminalRegistry";
 import type { SessionProfile } from "../types";
@@ -29,6 +30,7 @@ const local: SessionProfile = {
 const opened: { sessionId: string; profile: SessionProfile }[] = [];
 const listings: { command: string; path: string; id?: string }[] = [];
 let serial = 0;
+let sftpHome = (_id: string): string | Promise<string> => "/home/test";
 window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
   metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
@@ -49,7 +51,7 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     }
     if (command === "session_cwd") throw new Error("fixture uses explicit OSC directory reports");
     if (command === "local_home") return "G:/home";
-    if (command === "sftp_home") return "/home/test";
+    if (command === "sftp_home") return sftpHome(String(args.id));
     if (command === "plugin:event|listen") return ++serial;
     if (command.startsWith("list_")) return [];
     if (command === "plugin:app|version") return "1.7.1";
@@ -124,6 +126,51 @@ afterEach(async () => {
   localStorage.clear();
   opened.length = 0;
   listings.length = 0;
+  sftpHome = () => "/home/test";
+});
+
+it("opens the current folder with the shortcut on two sessions of the same SSH profile", async () => {
+  reset();
+  const saved = snapshot();
+  saved.tabs = saved.tabs.filter((tab) => tab.id !== "old-ssh-b");
+  localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(saved));
+  useStore.getState().togglePanel("filer");
+  mount(app());
+  await expect.poll(() => opened.length).toBe(2);
+  async function reveal(id: string, path: string) {
+    await expect.poll(() => getController(id)?.term.element?.isConnected).toBe(true);
+    const controller = getController(id)!;
+    await new Promise<void>((done) =>
+      controller.write(new TextEncoder().encode(`\x1b]7;file://fixture${path}\x07`), done),
+    );
+    controller.focus();
+    expect(controller.reportedCwd?.path).toBe(path);
+    expect(document.activeElement).toBe(controller.term.textarea);
+    await userEvent.keyboard(IS_MAC ? "{Meta>}j{/Meta}" : "{Control>}{Shift>}j{/Shift}{/Control}");
+    await expect
+      .poll(() => document.querySelector(".filer-crumb:last-child")?.getAttribute("title"))
+      .toBe(path);
+    expect(listings).toContainEqual({ command: "sftp_list", id, path });
+  }
+  const first = opened.find((item) => item.profile.id === ssh.id)!.sessionId;
+  expect(useStore.getState().panels.filer).toBe(false);
+  await reveal(first, "/work/first");
+  expect(useStore.getState().panels.filer).toBe(true);
+
+  let finishHome!: (path: string) => void;
+  const pendingHome = new Promise<string>((resolve) => (finishHome = resolve));
+  const homeRequests: string[] = [];
+  sftpHome = (id) => {
+    homeRequests.push(id);
+    return pendingHome;
+  };
+  const second = await openSession(ssh);
+  expect(second).toBeTruthy();
+  await expect.poll(() => homeRequests).toContain(second);
+  await reveal(second!, "/work/second");
+  finishHome("/home/test");
+  await twoFrames();
+  expect(listings).not.toContainEqual({ command: "sftp_list", id: second, path: "/home/test" });
 });
 
 it("reopens the real App twice with ordered duplicate tabs, separate cwd and filer paths, and a closed tab removed", async () => {

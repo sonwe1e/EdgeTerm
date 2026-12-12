@@ -379,6 +379,7 @@ describe("shell visual audit", () => {
 
   it("would still catch those defects if the fix were undone", async () => {
     await mountShell(CONFIGS[1]);
+    useStore.setState({ agentControlsVisible: true });
     // The old box model, restored through the cascade: the gate has to fail on
     // the same tree it just passed, otherwise "no issues" proves nothing.
     const revert = document.createElement("style");

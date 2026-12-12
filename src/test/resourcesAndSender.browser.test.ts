@@ -6,7 +6,7 @@ import App from "../App";
 import { useStore, type Tab } from "../store";
 import { clippedTextIssues, targetSizeIssues, textContrastIssues } from "../uiAudit";
 import type { ResourceMetrics } from "../api";
-import { browserAfterEach, mount, twoFrames, wait } from "./browserHarness";
+import { browserAfterEach, mount, twoFrames, pollUntil } from "./browserHarness";
 import "../styles.css";
 
 /**
@@ -98,10 +98,7 @@ const tab = (): Tab => ({
   paneId: "root",
 });
 
-const until = async (predicate: () => boolean, timeoutMs = 6000) => {
-  const started = Date.now();
-  while (!predicate() && Date.now() - started < timeoutMs) await wait(50);
-};
+const until = pollUntil(50, 6000);
 
 const describeIssue = (issue: { path: string; detail: string; text: string }) =>
   issue.path + " | " + issue.detail + " | " + issue.text;

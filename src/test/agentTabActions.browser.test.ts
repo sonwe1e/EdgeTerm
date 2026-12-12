@@ -51,6 +51,7 @@ async function fixture(width: number) {
   );
   useStore.setState({
     ...initial,
+    agentControlsVisible: true,
     language: "en",
     tabs,
     activeId: tabs[0].info.id,

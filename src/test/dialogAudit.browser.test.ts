@@ -12,7 +12,7 @@ import {
   targetSizeIssues,
   textContrastIssues,
 } from "../uiAudit";
-import { browserAfterEach, mount, twoFrames, wait } from "./browserHarness";
+import { browserAfterEach, mount, twoFrames, pollUntil } from "./browserHarness";
 import "../styles.css";
 
 /**
@@ -73,10 +73,7 @@ const applyFixture = () => {
   useStore.getState().setLanguage("en");
 };
 
-const until = async (predicate: () => boolean, timeoutMs = 4000) => {
-  const started = Date.now();
-  while (!predicate() && Date.now() - started < timeoutMs) await wait(50);
-};
+const until = pollUntil(50);
 
 const openDialog = async (query: string) => {
   await userEvent.keyboard("{Control>}{Shift>}P{/Shift}{/Control}");

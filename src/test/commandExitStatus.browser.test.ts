@@ -4,9 +4,10 @@ import { page, userEvent } from "vitest/browser";
 
 import App from "../App";
 import { defaultShortcuts } from "../shortcuts";
-import { useStore, type Tab } from "../store";
+import { useStore } from "../store";
 import { disposeController, getController } from "../terminalRegistry";
-import { browserAfterEach, mount, twoFrames, wait } from "./browserHarness";
+import { browserAfterEach, mount, twoFrames, pollUntil } from "./browserHarness";
+import { installBrowserHost, sshTab } from "./browserFixtures";
 import "../styles.css";
 
 /**
@@ -16,54 +17,17 @@ import "../styles.css";
  * cannot invent a status.
  */
 
-let serial = 0;
-window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
-(window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
-  metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
-  transformCallback: () => ++serial,
-  unregisterCallback() {},
-  async invoke(command: string) {
-    if (command === "plugin:event|listen") return ++serial;
-    if (command.startsWith("list_")) return [];
-    if (command === "plugin:app|version") return "1.7.7";
-    if (command === "portable_mode") return false;
-    return null;
-  },
-};
+installBrowserHost("1.7.7");
 
 const initial = useStore.getState();
 const ID = "exit-session";
 
-const tab = (): Tab => ({
-  info: {
-    id: ID,
-    name: "exit",
-    kind: "ssh",
-    protocol: "ssh",
-    profileId: "p-exit",
-    address: "exit.internal",
-    color: null,
-    supportsRemoteFiles: false,
-    recording: null,
-    legacyAlgorithms: [],
-    sharedConnection: false,
-  },
-  profile: { id: "p-exit", name: "exit", kind: "ssh", host: "exit.internal", username: "deploy" },
-  number: 1,
-  ordinal: 0,
-  state: "connected",
-  commandActivity: "idle",
-  activityKind: "command",
-  paneId: "root",
-});
+const tab = () => sshTab(ID, { name: "exit" });
 
 const statusText = () =>
   document.querySelector<HTMLElement>(".status-message-text")?.textContent ?? "";
 
-const until = async (predicate: () => boolean, timeoutMs = 4000) => {
-  const started = Date.now();
-  while (!predicate() && Date.now() - started < timeoutMs) await wait(40);
-};
+const until = pollUntil(40);
 
 describe("command exit status", () => {
   beforeEach(() => {
@@ -81,6 +45,7 @@ describe("command exit status", () => {
     useStore.getState().setShortcuts(defaultShortcuts());
     useStore.setState({
       ...initial,
+      gutterMode: "both",
       tabs: [tab()],
       activeId: ID,
       panes: [{ id: "root", activeTabId: ID }],
@@ -100,6 +65,10 @@ describe("command exit status", () => {
 
     await write("\x1b]133;C\x07");
     await write("false\r\n");
+    // A delayed exit report must repaint the gutter even when no more text follows.
+    await expect
+      .poll(() => document.querySelector(".gutter-row.is-cursor .gutter-line")?.textContent)
+      .toBe("2");
     await write("\x1b]133;D;7\x07");
     await until(() => statusText().includes("exited with status 7"));
     expect(statusText()).toBe("Command exited with status 7");

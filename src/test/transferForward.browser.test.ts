@@ -13,7 +13,7 @@ import {
   targetSizeIssues,
   textContrastIssues,
 } from "../uiAudit";
-import { browserAfterEach, mount, twoFrames, wait } from "./browserHarness";
+import { browserAfterEach, mount, twoFrames, pollUntil } from "./browserHarness";
 import "../styles.css";
 
 /**
@@ -72,10 +72,7 @@ const transfer = (id: string, status: string, name: string) => ({
   options: { rateLimitBps: 0, preserveTimestamps: true, followLinks: false, permissions: false },
 });
 
-const until = async (predicate: () => boolean, timeoutMs = 4000) => {
-  const started = Date.now();
-  while (!predicate() && Date.now() - started < timeoutMs) await wait(40);
-};
+const until = pollUntil(40);
 
 const withMotionFrozen = async <T>(run: () => T): Promise<T> => {
   const style = document.createElement("style");
@@ -91,12 +88,8 @@ const withMotionFrozen = async <T>(run: () => T): Promise<T> => {
 const describeIssue = (issue: { path: string; detail: string; text: string }) =>
   issue.path + " | " + issue.detail + " | " + issue.text;
 
-const audit = async (root: HTMLElement, label: string) => {
-  // Keyboard modality only; the popover may keep focus on its trigger, which
-  // is fine — the sweep focuses each stop itself.
-  await userEvent.keyboard("{Tab}");
-  await twoFrames();
-  await withMotionFrozen(() => {
+const auditReadability = (root: HTMLElement, label: string) =>
+  withMotionFrozen(() => {
     const contrast = textContrastIssues(root);
     const targets = targetSizeIssues(root);
     const clips = clippedTextIssues(root);
@@ -109,6 +102,17 @@ const audit = async (root: HTMLElement, label: string) => {
     ).toBeGreaterThan(0);
     expect(targets.inspected, label + " targets inspected").toBeGreaterThan(0);
   });
+
+const audit = async (root: HTMLElement, label: string) => {
+  await auditReadability(root, label);
+  // The focus sweep blurs its final control. Start each pass at the trigger
+  // so Tab enters this popover even after a previous pass left focus on body.
+  const trigger = root.parentElement?.querySelector<HTMLElement>("button.status-item");
+  expect(trigger, label + " has a trigger").toBeTruthy();
+  trigger!.focus();
+  await userEvent.keyboard("{Tab}");
+  await twoFrames();
+  expect(root.contains(document.activeElement), label + " receives keyboard focus").toBe(true);
   const sweep = await withMotionFrozen(() => focusRingIssues(root));
   expect(sweep.inspected, label + " focus stops").toBeGreaterThan(0);
   expect(sweep.issues.map(describeIssue), label + " focus rings").toEqual([]);
@@ -236,10 +240,11 @@ describe("status bar surfaces", () => {
     expect(panel.querySelector(".forward-service-context")?.textContent).toContain("Training A");
     expect(panel.textContent).toContain("Local port listening");
     expect(panel.textContent).toContain("Connection refused");
-    await audit(panel, "tunnel centre with active SSH and a failed remote target");
+    await auditReadability(panel, "tunnel centre with active SSH and a failed remote target");
     await page.getByRole("button", { name: "Open 127.0.0.1:6006 in browser (HTTP)" }).click();
     await until(() => panel.textContent?.includes("Remote target connected") ?? false);
     expect(opened).toEqual(["http://127.0.0.1:41606/"]);
     expect(panel.textContent).toContain("Remote target connected");
+    await audit(panel, "tunnel centre after opening a service from the active SSH tab");
   });
 });
