@@ -179,6 +179,7 @@ async fn real_ssh_diff_monitor_and_forward_cross_tauri_ipc() {
     state.ssh_transports.register("fixture", &transport);
     let app = mock_builder()
         .manage(state)
+        .manage(crate::preview::Previews::default())
         .invoke_handler(tauri::generate_handler![
             commands::compare_files,
             commands::cancel_file_diff,

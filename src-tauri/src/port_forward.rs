@@ -721,39 +721,47 @@ async fn read_exact<R: AsyncRead + Unpin>(reader: &mut R, buffer: &mut [u8]) -> 
         .map_err(AppError::from)
 }
 
-async fn socks5(job: &Arc<Job>, transport: &SharedTransport, mut socket: TcpStream) -> Result<()> {
+async fn socks_handshake<S: AsyncRead + AsyncWrite + Unpin>(
+    socket: &mut S,
+) -> Result<(String, u16)> {
     let mut greeting = [0u8; 2];
-    read_exact(&mut socket, &mut greeting).await?;
+    read_exact(socket, &mut greeting).await?;
     if greeting[0] != SOCKS_VERSION {
         return Err(AppError::new("client is not speaking SOCKS5"));
     }
     let mut methods = vec![0u8; greeting[1] as usize];
-    read_exact(&mut socket, &mut methods).await?;
-    if greeting[1] == 0 {
+    read_exact(socket, &mut methods).await?;
+    if !methods.contains(&SOCKS_NO_AUTH) {
         let _ = socket.write_all(&[SOCKS_VERSION, 0xff]).await;
         return Err(AppError::new(
-            "SOCKS5 client offered no authentication method",
+            "SOCKS5 client did not offer unauthenticated access",
         ));
     }
     socket.write_all(&[SOCKS_VERSION, SOCKS_NO_AUTH]).await?;
     let mut request = [0u8; 4];
-    read_exact(&mut socket, &mut request).await?;
+    read_exact(socket, &mut request).await?;
     if request[0] != SOCKS_VERSION {
         return Err(AppError::new("SOCKS5 request version is not 5"));
     }
-    let target = match read_target(&mut socket, request[3]).await {
-        Ok(target) => target,
-        Err(error) => {
-            let _ = socket.write_all(&socks_reply(0x08)).await;
-            return Err(error);
-        }
-    };
+    // UDP ASSOCIATE can legitimately specify a zero port. Reject the
+    // unsupported command before applying CONNECT destination rules.
     if request[1] != SOCKS_CONNECT {
         let _ = socket.write_all(&socks_reply(0x07)).await;
         return Err(AppError::new(
             "SOCKS5 client asked for a command other than CONNECT",
         ));
     }
+    match read_target(socket, request[3]).await {
+        Ok(target) => Ok(target),
+        Err(error) => {
+            let _ = socket.write_all(&socks_reply(0x08)).await;
+            Err(error)
+        }
+    }
+}
+
+async fn socks5(job: &Arc<Job>, transport: &SharedTransport, mut socket: TcpStream) -> Result<()> {
+    let target = socks_handshake(&mut socket).await?;
     let origin = socket.peer_addr()?;
     let channel = match tokio::time::timeout(
         Duration::from_secs(5),
@@ -1635,6 +1643,33 @@ mod tests {
         dynamic.listen_host = "a;id".into();
         assert!(validate(&dynamic).is_err());
     }
+    #[tokio::test]
+    async fn socks5_negotiates_only_offered_methods_and_refuses_non_connect_commands() {
+        for method in 1..=u8::MAX {
+            let (mut client, mut server) = tokio::io::duplex(32);
+            client.write_all(&[5, 1, method]).await.unwrap();
+            client.shutdown().await.unwrap();
+            assert!(socks_handshake(&mut server).await.is_err());
+            let mut reply = [0; 2];
+            client.read_exact(&mut reply).await.unwrap();
+            assert_eq!(reply, [5, 0xff]);
+        }
+        for command in 0..=u8::MAX {
+            let (mut client, mut server) = tokio::io::duplex(32);
+            client
+                .write_all(&[5, 2, 2, 0, 5, command, 0, 1, 0, 0, 0, 0, 0, 0])
+                .await
+                .unwrap();
+            client.shutdown().await.unwrap();
+            assert!(socks_handshake(&mut server).await.is_err());
+            let mut reply = [0; 12];
+            client.read_exact(&mut reply).await.unwrap();
+            assert_eq!(reply[..2], [5, 0]);
+            let code = if command == SOCKS_CONNECT { 8 } else { 7 };
+            assert_eq!(reply[2..], socks_reply(code), "command {command}");
+        }
+    }
+
     #[tokio::test]
     async fn socks5_reads_ipv4_ipv6_and_domain_targets() {
         // The address type is read by the caller and passed in, so these
