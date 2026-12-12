@@ -228,8 +228,8 @@
 
       <h3><span data-i18n="en">Timestamp &amp; line-number gutter</span><span data-i18n="zh">时间戳与行号侧栏</span></h3>
       <p>
-        <span data-i18n="en">Every output line carries a <code>[HH:MM:SS.SSS]</code> timestamp and a cumulative line number, with the cursor line highlighted — invaluable when reading logs or reporting when something happened. Switch modes under <span class="menu-path">Session → Timestamp &amp; Line</span>:</span>
-        <span data-i18n="zh">每行输出都带有 <code>[HH:MM:SS.SSS]</code> 时间戳和累计行号，光标行高亮 —— 查日志、复盘「什么时候发生了什么」时非常有用。在 <span class="menu-path">Session → Timestamp &amp; Line</span> 下切换四种模式：</span>
+        <span data-i18n="en">Every output line carries a <code>[HH:MM:SS.SSS]</code> timestamp and a cumulative line number, with the cursor line highlighted — invaluable when reading logs or reporting when something happened. Switch modes under <span class="menu-path">View → Timestamp &amp; Line</span>:</span>
+        <span data-i18n="zh">每行输出都带有 <code>[HH:MM:SS.SSS]</code> 时间戳和累计行号，光标行高亮 —— 查日志、复盘「什么时候发生了什么」时非常有用。在 <span class="menu-path">视图 → 时间戳与行号</span> 下切换四种模式：</span>
       </p>
       <ul>
         <li><code>Timestamp + Line Number</code> — <span data-i18n="en">both columns (default);</span><span data-i18n="zh">时间戳和行号都显示（默认）；</span></li>
@@ -256,8 +256,16 @@
     <section id="filer">
       <h2><span class="sec-icon">🗂️</span><span data-i18n="en">Filer &amp; SFTP</span><span data-i18n="zh">Filer 与 SFTP</span></h2>
       <p>
-        <span data-i18n="en">Filer follows the active tab. With an SSH session it browses the remote host over SFTP on the open connection. Drop local files or folders onto the remote listing to upload, or select remote entries and choose <strong>Download…</strong>. Use <strong>Reveal in Filer</strong> to jump to the working directory reported by the shell.</span>
-        <span data-i18n="zh">文件面板随当前标签切换。SSH 会话通过已打开的连接使用 SFTP 浏览远端主机。将本地文件或文件夹拖入远端列表即可上传，选中远端条目后可下载。Shell 能报告工作目录时，可从「视图」菜单定位该目录。</span>
+        <span data-i18n="en">Filer follows the active tab. With an SSH session it browses the remote host over SFTP on the open connection. Drop local files or folders onto the remote listing to upload, or select remote entries and choose <strong>Download…</strong>. Choose <strong>View → Reveal in Filer</strong> to open this tab’s working directory. If the directory is unknown, Filer opens the session’s SFTP home and tells you in the status bar.</span>
+        <span data-i18n="zh">文件面板随当前标签切换。SSH 会话通过已打开的连接使用 SFTP 浏览远端主机。将本地文件或文件夹拖入远端列表即可上传，选中远端条目后可下载。选择<strong>视图 → 在文件面板中定位</strong>可打开当前标签的工作目录。若无法确定目录，则打开该会话的 SFTP 主目录，并在状态栏提示。</span>
+      </p>
+      <p>
+        <span data-i18n="en">To name a bookmarked SSH folder, open the star in Filer, click the pencil beside the folder, enter a display name and press <kbd>Enter</kbd>.</span>
+        <span data-i18n="zh">给 SSH 目录收藏起名时，点击文件面板的星标，再点收藏项旁的铅笔「修改显示名称」。输入名称后按 <kbd>Enter</kbd> 保存。</span>
+      </p>
+      <p>
+        <span data-i18n="en">Dragging a folder onto another folder in Filer shows the source and destination for confirmation. When browsing a directory with more than 2,000 entries, choose whether to load it in full or go back.</span>
+        <span data-i18n="zh">在文件面板里把文件夹拖到另一个文件夹上时，可以先核对来源和目标，再确认移动。打开超过 2,000 项的目录时，可以选择加载整个文件夹或返回。</span>
       </p>
       <p>
         <span data-i18n="en">Text files on local and SSH paths can be opened in the built-in editor. If another writer changes the source, review the conflict before saving. From the file panel’s <strong>More actions</strong> menu, choose <strong>Source Control</strong> to review and stage changes in the current Git worktree.</span>

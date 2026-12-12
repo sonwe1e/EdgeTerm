@@ -38,6 +38,28 @@
 
 ## SSH 配置导入与后续同步
 
-上游 PR #2 的 SSH 配置解析、批量选择和跳过重复项在本分支已有实现。多跳 ProxyJump 于 `dcefe9f` 在本地实现，每个会话按顺序保存 `jumpProfileIds`，旧单值字段在保存时迁移。导入与会话编辑分别见 `src-tauri/src/ssh_config.rs` 和 `src/test/sessionSetup.browser.test.ts`。本分支未合入该 PR，也未实现 HostKeyAlias。[上游 PR #2](https://github.com/miskin-lee/EdgeTerm/pull/2)
+上游 PR #2 的 SSH 配置解析、批量选择和跳过重复项在本分支已有实现。多跳 ProxyJump 于 `dcefe9f` 在本地实现，每个会话按顺序保存 `jumpProfileIds`，旧单值字段在保存时迁移。导入与会话编辑分别见 `src-tauri/src/ssh_config.rs` 和 `src/test/sessionSetup.browser.test.ts`。本分支独立实现了 HostKeyAlias 的导入、编辑、查找与记录，未合入整个 PR。[上游 PR #2](https://github.com/miskin-lee/EdgeTerm/pull/2)
 
 下次从 `0015880` 核对新增提交的语义和依赖，逐项登记处置及本地证据。直接移植用 `cherry-pick -x`，适配提交写明 `Upstream: <URL / 完整 SHA>`。单独评估上游删除的功能、签名密钥和下载入口。
+
+## 第一、二批本地适配
+
+以下功能按上游问题和提案在本地实现。上游同步起点仍为 `0015880`。
+
+| 批次 | 来源 | 本地行为 |
+| --- | --- | --- |
+| 一 | [同一主机多把密钥 #129](https://github.com/miskin-lee/EdgeTerm/issues/129) | 查完 `known_hosts` 的全部候选，任一密钥精确匹配即可连接。同算法有记录却全部不符时仍拦截，未见过的算法沿用原有首次信任策略。 |
+| 一 | [便携版 WebView2 环境变量](https://github.com/miskin-lee/EdgeTerm/issues/134#issuecomment-7469380247) | Windows 本地终端仅移除 EdgeTerm 便携版注入的 `WEBVIEW2_USER_DATA_FOLDER`，保留外部提供的值。 |
+| 一 | [默认本地 Shell #134](https://github.com/miskin-lee/EdgeTerm/issues/134) | 按会话命令、本机设置、系统默认的顺序选用。设置仅存本机，导入设置不会覆盖启动命令。 |
+| 二 | [连接时填写用户名 #90](https://github.com/miskin-lee/EdgeTerm/issues/90) | SSH 与 SFTP 高级设置可开启。保存时清除固定账号和已存密码，新登录时询问。复制已认证通道沿用当前账号。交互账号不共享目录书签。 |
+| 二 | [出站代理 #136](https://github.com/miskin-lee/EdgeTerm/issues/136) | SSH、SFTP、FTP 和 Telnet 支持免认证的 `http://host:port`（CONNECT）与 `socks5://host:port`。目标域名交给代理，失败不直连。多跳只在首跳配置，FTP 的控制和被动数据连接都走代理。代理不会为 FTP 或 Telnet 加密。 |
+| 二 | [文件属性与权限 #109](https://github.com/miskin-lee/EdgeTerm/issues/109) | 文件侧栏与双栏文件管理器均可右键查看属性。SFTP 普通文件和目录可提交三或四位八进制权限，成功后刷新列表。仅修改所选条目，不递归。本地、FTP、符号链接以及缺少权限信息的条目只读。 |
+| 二 | [HostKeyAlias PR #2](https://github.com/miskin-lee/EdgeTerm/pull/2) | 别名只用于主机密钥校验和保存，连接仍使用实际地址。非标准端口也使用别名原文。密钥变更时同时展示地址和别名。 |
+
+启用交互账号、变更主机密钥别名或更换明文协议的代理时，旧密码不沿用。只修改 SSH 代理可保留主机校验下的原有密码。私钥口令留在本机。
+
+### 验证范围
+
+- `./dev.ps1 test:rust` 在 Windows ConPTY 中启动 cmd.exe 和 PowerShell，分别验证应用注入值被移除、外部值被保留。环境值由测试注入，未启动打包的便携版。
+- SSH、FTP 与代理测试使用本机回环服务和临时密钥文件。SFTP 测试检查发出的 SETSTAT 请求，不修改外部服务器文件。
+- `./dev.ps1 test:browser` 在 Chromium 中通过模拟 IPC 验证 SSH 高级设置与右键属性提交流程。`./dev.ps1 test` 覆盖表单验证、偏好设置以及权限对话框的成功与失败分支。
