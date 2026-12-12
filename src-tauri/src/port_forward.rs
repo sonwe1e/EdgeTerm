@@ -233,10 +233,7 @@ pub(crate) fn validate(spec: &Spec) -> Result<()> {
     // A Dynamic (SOCKS5) forward names no target: each client's CONNECT
     // request brings one, the way `ssh -D` works.
     let target_ok = spec.direction == Direction::Dynamic
-        || (spec
-            .target_host
-            .as_deref()
-            .is_some_and(|host| valid_host(host))
+        || (spec.target_host.as_deref().is_some_and(valid_host)
             && spec.target_port.is_some_and(|port| port != 0));
     if !valid_host(&spec.listen_host) || !target_ok {
         return Err(AppError::new(
@@ -549,7 +546,7 @@ async fn run(
     }
     drop(listener);
     job.control.set(2);
-    while let Some(_) = flows.join_next().await {}
+    while flows.join_next().await.is_some() {}
     if spec.direction == Direction::Remote {
         transport
             .forward_routes()
@@ -772,7 +769,7 @@ async fn socks5(job: &Arc<Job>, transport: &SharedTransport, mut socket: TcpStre
         Ok(Ok(channel)) => channel,
         Ok(Err(error)) => {
             let _ = socket.write_all(&socks_reply(0x01)).await;
-            return Err(error.into());
+            return Err(error);
         }
         Err(_) => {
             let _ = socket.write_all(&socks_reply(0x01)).await;
@@ -860,7 +857,8 @@ fn parse_scan(text: &str) -> Discovery {
     let mut truncated = false;
     for line in text.lines().skip(1) {
         let fields: Vec<_> = line.split_whitespace().collect();
-        let index = if ss { 3 } else { 3 };
+        // Both ss and netstat report the local endpoint in column four.
+        let index = 3;
         if fields.len() <= index
             || (!ss && fields.first().is_none_or(|value| !value.starts_with("tcp")))
         {
@@ -1122,6 +1120,27 @@ mod tests {
 
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    async fn echo_server() -> (u16, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = tokio::spawn(async move {
+            let mut children = JoinSet::new();
+            loop {
+                tokio::select! {
+                    accepted = listener.accept() => {
+                        let (mut socket, _) = accepted.unwrap();
+                        children.spawn(async move {
+                            let (mut read, mut write) = socket.split();
+                            let _ = tokio::io::copy(&mut read, &mut write).await;
+                        });
+                    }
+                    Some(_) = children.join_next(), if !children.is_empty() => {}
+                }
+            }
+        });
+        (port, task)
+    }
+
     async fn settled(manager: &Forwards, id: &str) -> Snapshot {
         tokio::time::timeout(Duration::from_secs(8), async {
             loop {
@@ -1278,14 +1297,7 @@ mod tests {
             &root.join("known_hosts"),
         )
         .await;
-        let echo = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let echo_port = echo.local_addr().unwrap().port();
-        let echo_task = tokio::spawn(async move {
-            let mut children = JoinSet::new();
-            loop {
-                tokio::select! {accepted=echo.accept()=>{let(mut socket,_)=accepted.unwrap();children.spawn(async move{let mut bytes=[0u8;8192];loop{let n=socket.read(&mut bytes).await.unwrap_or(0);if n==0{break;}if socket.write_all(&bytes[..n]).await.is_err(){break;}}});},Some(_)=children.join_next(),if !children.is_empty()=>{}}
-            }
-        });
+        let (echo_port, echo_task) = echo_server().await;
         let manager = Forwards::default();
         let remote = manager
             .start(
@@ -1501,14 +1513,7 @@ mod tests {
             &root.join("known_hosts"),
         )
         .await;
-        let echo = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let echo_port = echo.local_addr().unwrap().port();
-        let echo_task = tokio::spawn(async move {
-            let mut children = JoinSet::new();
-            loop {
-                tokio::select! {accepted=echo.accept()=>{let(mut socket,_)=accepted.unwrap();children.spawn(async move{let mut bytes=[0u8;8192];loop{let n=socket.read(&mut bytes).await.unwrap_or(0);if n==0{break;}if socket.write_all(&bytes[..n]).await.is_err(){break;}}});},Some(_)=children.join_next(),if !children.is_empty()=>{}}
-            }
-        });
+        let (echo_port, echo_task) = echo_server().await;
         let manager = Forwards::default();
         let socks = manager
             .start(
@@ -1643,6 +1648,7 @@ mod tests {
         dynamic.listen_host = "a;id".into();
         assert!(validate(&dynamic).is_err());
     }
+    // Regression c09f80c
     #[tokio::test]
     async fn socks5_negotiates_only_offered_methods_and_refuses_non_connect_commands() {
         for method in 1..=u8::MAX {
@@ -1726,14 +1732,7 @@ mod tests {
             &root.join("known_hosts"),
         )
         .await;
-        let echo = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let echo_port = echo.local_addr().unwrap().port();
-        let echo_task = tokio::spawn(async move {
-            let mut children = JoinSet::new();
-            loop {
-                tokio::select! {accepted=echo.accept()=>{let(mut socket,_)=accepted.unwrap();children.spawn(async move{let mut bytes=[0u8;8192];loop{let n=socket.read(&mut bytes).await.unwrap_or(0);if n==0{break;}if socket.write_all(&bytes[..n]).await.is_err(){break;}}});},Some(_)=children.join_next(),if !children.is_empty()=>{}}
-            }
-        });
+        let (echo_port, echo_task) = echo_server().await;
         let manager = Forwards::default();
         for requested in ["0.0.0.0", "::1"] {
             let row = manager

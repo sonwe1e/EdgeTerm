@@ -17,6 +17,7 @@ for (const file of git(
   "--",
   "src/**/*.test.ts",
   "src/*.test.ts",
+  "src-tauri/src/*.rs",
 )
   .trim()
   .split("\n")) {
