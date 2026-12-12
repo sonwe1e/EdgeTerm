@@ -6,6 +6,7 @@
 
 | 公开版本 | 首次发布日期 | 标签对应源码 | 主要变化与说明 |
 | --- | --- | --- | --- |
+| [v1.9.0](https://github.com/sonwe1e/EdgeTerm/releases/tag/v1.9.0) | 2026-12-12 | [98fe4b1](https://github.com/sonwe1e/EdgeTerm/commit/98fe4b1f65b6c7f74b45dc14ca421e3241fc03ca) | [SSH 书签与隧道、出站代理、大目录和文件权限](release-1.9.0.zh-CN.md) |
 | [v1.8.1](https://github.com/sonwe1e/EdgeTerm/releases/tag/v1.8.1) | 2026-11-26 | [03c391d](https://github.com/sonwe1e/EdgeTerm/commit/03c391d597d595099d68e3c25ed84ae533ab2e9d) | [修复开发依赖告警](release-1.8.1.zh-CN.md) |
 | [v1.8.0](https://github.com/sonwe1e/EdgeTerm/releases/tag/v1.8.0) | 2026-11-26 | [dcb1470](https://github.com/sonwe1e/EdgeTerm/commit/dcb1470b57b06f106baae171f2c7b00bfff1a9ca) | [广播输入、Sender、深目录导航、终端回看与 Git 工作区](release-1.8.0.zh-CN.md) |
 | [v1.7.7](https://github.com/sonwe1e/EdgeTerm/releases/tag/v1.7.7) | 2026-11-18 | [ab5ee7b](https://github.com/sonwe1e/EdgeTerm/commit/ab5ee7b6cb77f8e167fa4b16f556ebf3e62a3ecd) | [Filer 拖拽移动、冲突处理与原子写入](release-1.7.7.zh-CN.md) |
