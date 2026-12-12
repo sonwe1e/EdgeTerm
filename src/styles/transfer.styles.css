@@ -249,11 +249,12 @@
 }
 
 .transfer-job-meta {
+  --meta-height: 20px;
   display: flex;
   flex: none;
   align-items: center;
   gap: var(--sp-8);
-  height: 20px;
+  height: var(--meta-height);
   min-width: 0;
 }
 
@@ -277,13 +278,11 @@
   font-size: var(--fs-sm);
 }
 
-/* The task-level error opens a copyable detail, so the line has to look
-   pressable: pointer cursor and the usual hover underline. The vertical
-   padding keeps the click target above the 16px WCAG floor without changing
-   the row's line box. */
+/* Use the full row for the details button even with a short system font. */
 .transfer-job-meta-text[role="button"] {
   cursor: pointer;
-  padding-block: 1px;
+  align-self: stretch;
+  line-height: var(--meta-height);
 }
 
 .transfer-job-meta-text[role="button"]:hover,

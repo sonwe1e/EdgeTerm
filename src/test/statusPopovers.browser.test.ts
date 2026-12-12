@@ -225,6 +225,15 @@ describe("status popovers", () => {
 
     const transfers = await openPopover("Transfers");
     expect(transfers.textContent, "the failure reason is shown").toContain("permission denied");
+    // Regression 2a93d4e
+    const detail = transfers.querySelector<HTMLElement>('.transfer-job-meta-text[role="button"]')!;
+    for (const family of ["monospace", "serif", "sans-serif"]) {
+      detail.style.fontFamily = family;
+      const height = detail.getBoundingClientRect().height;
+      expect(height, family).toBeGreaterThanOrEqual(16);
+      expect(height, family).toBe(detail.parentElement!.getBoundingClientRect().height);
+    }
+    detail.style.removeProperty("font-family");
     audit(transfers, "failed transfers");
     await closePopover("Transfers");
 
