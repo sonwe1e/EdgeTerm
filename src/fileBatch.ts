@@ -72,13 +72,59 @@ export function selectForMenu(selection: FileSelection, path: string): FileSelec
   return selection.paths.includes(path) ? selection : { paths: [path], anchor: path };
 }
 
+// Listings are immutable. Build a path index only when a cursor or a
+// repeated sparse selection needs it. A new listing or sort gets its own index.
+type Listing = readonly FileEntry[];
+const positions = new WeakMap<Listing, Map<string, number> | null>();
+
+function indexOfPaths(entries: Listing) {
+  let index = positions.get(entries);
+  if (!index) {
+    index = new Map();
+    for (let i = entries.length - 1; i >= 0; i--) index.set(entries[i].path, i);
+    positions.set(entries, index);
+  }
+  return index;
+}
+
+export function fileIndex(entries: Listing, path: string | null) {
+  return path === null ? -1 : (indexOfPaths(entries).get(path) ?? -1);
+}
+
+export function pickedEntries(entries: Listing, paths: ReadonlySet<string>): FileEntry[] {
+  if (!paths.size) return [];
+  // Dense selections are cheaper to scan. Defer indexing a new listing
+  // until the second sparse lookup, unless the cursor already built it.
+  if (paths.size === 1 || paths.size * 16 <= entries.length) {
+    const index = positions.has(entries) ? indexOfPaths(entries) : null;
+    if (!index) positions.set(entries, null);
+    // A path index loses multiplicity. Scan if any path occurs twice.
+    else if (index.size === entries.length) {
+      if (paths.size === 1) {
+        const row = index.get(paths.values().next().value!);
+        return row === undefined ? [] : [entries[row]];
+      }
+      const rows: number[] = [];
+      for (const path of paths) {
+        const row = index.get(path);
+        if (row !== undefined) rows.push(row);
+      }
+      return rows.sort((a, b) => a - b).map((row) => entries[row]);
+    }
+  }
+  if (paths.size === 1) {
+    const path = paths.values().next().value!;
+    return entries.filter((entry) => entry.path === path);
+  }
+  return entries.filter((entry) => paths.has(entry.path));
+}
+
 /** The selected entries in the order the list shows them. */
 export function selectedEntries(
   entries: readonly FileEntry[],
   selection: FileSelection,
 ): FileEntry[] {
-  const picked = new Set(selection.paths);
-  return entries.filter((entry) => picked.has(entry.path));
+  return pickedEntries(entries, new Set(selection.paths));
 }
 
 /**

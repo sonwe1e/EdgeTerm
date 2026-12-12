@@ -1,3 +1,4 @@
+import { fileIndex } from "./fileBatch";
 import type { FileEntry } from "./types";
 
 /**
@@ -61,7 +62,7 @@ export function typeToSelect(
   if (key.key === " " && !live) return null;
 
   const text = (live?.text ?? "") + key.key;
-  const current = anchor === null ? -1 : entries.findIndex((entry) => entry.path === anchor);
+  const current = fileIndex(entries, anchor);
   // A continued run keeps looking from its own entry (so a second letter may
   // still match the same name); a fresh run starts after the active one, which
   // is what makes the same letter pressed again step through the names.
@@ -74,11 +75,10 @@ export function typeToSelect(
 
 /**
  * The first entry from `start` on, wrapping around, whose name starts with
- * `prefix`. Anything with a `name` works, so lists that are not files — the
- * session tree — share this search instead of carrying a second copy of it.
+ * `prefix`. Null slots skip tree headings without changing row indices.
  */
 export function findByPrefix(
-  entries: readonly Pick<FileEntry, "name">[],
+  entries: readonly (Pick<FileEntry, "name"> | null)[],
   prefix: string,
   start: number,
 ): number {
@@ -86,7 +86,8 @@ export function findByPrefix(
   const from = Math.max(start, 0);
   for (let offset = 0; offset < entries.length; offset++) {
     const index = (from + offset) % entries.length;
-    if (foldName(entries[index].name).startsWith(wanted)) return index;
+    const entry = entries[index];
+    if (entry && foldName(entry.name).startsWith(wanted)) return index;
   }
   return -1;
 }

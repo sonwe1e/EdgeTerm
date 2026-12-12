@@ -5,6 +5,8 @@ import {
   batchCollisions,
   batchItemName,
   clickMode,
+  fileIndex,
+  pickedEntries,
   selectEntry,
   selectForMenu,
   selectedEntries,
@@ -104,6 +106,40 @@ describe("selectForMenu", () => {
 });
 
 describe("selectedEntries", () => {
+  it("agrees with a display-order scan before and after indexing every subset", () => {
+    for (const n of [0, 5, 31, 32, 100, 2000]) {
+      const rows = Array.from({ length: n }, (_, i) => entry(String(i)));
+      const paths = ["0", String(n - 1), "2", "10", "gone"].map((name) => entry(name).path);
+      for (const listing of [rows, [...rows].reverse(), [...rows, entry("0"), entry("0")]]) {
+        for (let mask = 0; mask < 32; mask++) {
+          const picked = new Set(paths.filter((_, i) => mask & (1 << i)));
+          const want = listing.filter((row) => picked.has(row.path));
+          const snapshot = Object.freeze([...listing]);
+          for (let pass = 0; pass < 3; pass++) {
+            const actual = pickedEntries(snapshot, picked);
+            expect(actual.length).toBe(want.length);
+            actual.forEach((row, i) => expect(row).toBe(want[i]));
+          }
+          for (const path of paths)
+            expect(fileIndex(snapshot, path)).toBe(listing.findIndex((row) => row.path === path));
+        }
+      }
+    }
+  });
+
+  it("resolves single selections against the current listing, including duplicate paths", () => {
+    const a = entry("a");
+    const b = entry("b");
+    const rows = [a, b];
+    const pick = { paths: [a.path], anchor: a.path };
+    expect(selectedEntries(rows, pick)).toEqual([a]);
+    expect(selectedEntries(rows, { paths: [b.path], anchor: b.path })).toEqual([b]);
+    expect(selectedEntries([b], pick)).toEqual([]);
+    const duplicates = [a, b, a];
+    expect(selectedEntries(duplicates, pick)).toEqual([a, a]);
+    expect(selectedEntries(duplicates, pick)).toEqual([a, a]);
+  });
+
   it("returns entries in list order, not in click order", () => {
     const entries = [entry("a"), entry("b"), entry("c")];
     const picked = selectedEntries(entries, {

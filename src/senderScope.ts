@@ -1,6 +1,7 @@
+import { readSetting, saveSetting } from "./settingsStorage";
 import type { Translate } from "./i18n";
 import { SENDER_SAVE_LEVEL_KEY } from "./persistKeys";
-import { effectiveGroupId, effectiveParentId, groupPath, kindLabels } from "./sessionGroups";
+import { effectiveGroupId, groupLineage, groupPath, kindLabels } from "./sessionGroups";
 import type { Tab } from "./store";
 import type { CommandScope, SessionGroup, SessionProfile } from "./types";
 
@@ -53,17 +54,10 @@ export function scopeChain(
     ? profiles.find((candidate) => candidate.id === tab.profile.id)
     : undefined;
   if (profile) {
-    // Walk up from the profile's group, then list the groups outermost first.
-    const lineage: CommandScope[] = [];
-    const seen = new Set<string>();
-    let groupId = effectiveGroupId(groups, profile);
-    while (groupId !== null && !seen.has(groupId)) {
-      seen.add(groupId);
-      lineage.unshift({ type: "group", id: groupId });
-      const group = groups.find((candidate) => candidate.id === groupId);
-      groupId = group ? effectiveParentId(groups, group) : null;
+    for (const group of groupLineage(groups, effectiveGroupId(groups, profile))) {
+      chain.push({ type: "group", id: group.id });
     }
-    chain.push(...lineage, { type: "profile", id: profile.id });
+    chain.push({ type: "profile", id: profile.id });
   }
   return chain;
 }
@@ -136,21 +130,10 @@ export function scopeForLevel(chain: readonly CommandScope[], level: ScopeLevel)
 // session: saving "restart nginx" on one host must not offer it on every
 // other host. A tab without a saved profile falls back to its kind.
 export function loadSaveLevel(): ScopeLevel {
-  try {
-    const stored = localStorage.getItem(SAVE_LEVEL_KEY);
-    if (stored === "profile" || stored === "group" || stored === "kind" || stored === "global") {
-      return stored;
-    }
-  } catch {
-    // Use the default when storage is unavailable.
-  }
-  return "profile";
+  const stored = readSetting(SAVE_LEVEL_KEY);
+  return stored === "group" || stored === "kind" || stored === "global" ? stored : "profile";
 }
 
 export function storeSaveLevel(level: ScopeLevel): void {
-  try {
-    localStorage.setItem(SAVE_LEVEL_KEY, level);
-  } catch {
-    // The choice still applies for this run when storage is unavailable.
-  }
+  saveSetting(SAVE_LEVEL_KEY, level);
 }

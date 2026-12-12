@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -7,9 +8,24 @@ import {
 } from "react";
 
 import type { FileEntry } from "../types";
-import type { SelectMode } from "../fileBatch";
+import { fileIndex, type SelectMode } from "../fileBatch";
 import { typeToSelect, type TypeRun } from "../fileTypeSelect";
 import { useStableCallback } from "../useStableCallback";
+
+import { sortFileEntries, type FileSort } from "../fileSort";
+
+/** The row pitch in styles.css, including the two-pixel gap. */
+export const rowPitch = (panelFontSize: number) => Math.max(24, panelFontSize + 10) + 2;
+
+/** Keep the expensive natural sort independent of filter keystrokes. */
+export function useVisibleFiles(entries: readonly FileEntry[], sort: FileSort, filter: string) {
+  const sorted = useMemo(() => sortFileEntries(entries, sort), [entries, sort]);
+  const needle = filter.trim().toLowerCase();
+  return useMemo(
+    () => (needle ? sorted.filter((entry) => entry.name.toLowerCase().includes(needle)) : sorted),
+    [sorted, needle],
+  );
+}
 
 interface FileListKeyboardOptions {
   /** The listing in display order; the cursor indexes into it. */
@@ -72,33 +88,14 @@ const revealBehavior = (): ScrollBehavior =>
     ? "auto"
     : "smooth";
 
-/**
- * The keyboard half of a file list: one Tab stop on the listbox, a cursor
- * announced through `aria-activedescendant`, and the keys that move it. It
- * mirrors the Filer panel's model rather than inventing one — the cursor
- * lives in a ref, selection follows it, and a row outside the virtual
- * window is reached by scrolling first and pointing aria only once the row
- * exists.
- *
- * What it deliberately does not carry: the actions a menu key would open.
- * The Filer panel dispatches a `contextmenu` on the cursor row and its own
- * row handler answers; a pane with no row menu gets the same dispatch, so
- * the key works the moment one exists.
- */
-export function useFileListKeyboard({
+/** Shared virtual cursor. Filer can move it independently of selection. */
+export function useFileCursor({
   entries,
   rowHeight,
   listRef,
   optionId,
   onSelect,
-  onActivate,
-  typeSelect = false,
-  onClearSelection,
-  onGoUp,
-  onDelete,
-  onRename,
-  onSelectAll,
-}: FileListKeyboardOptions): FileListKeyboard {
+}: Pick<FileListKeyboardOptions, "entries" | "rowHeight" | "listRef" | "optionId" | "onSelect">) {
   const activePathRef = useRef<string | null>(null);
   const [activeDescendant, setActiveDescendant] = useState<string | null>(null);
   /** Letters typed into the list since the last pause; see `typeToSelect`. */
@@ -110,7 +107,7 @@ export function useFileListKeyboard({
   useEffect(() => {
     typeRun.current = null;
     const path = activePathRef.current;
-    if (path !== null && !entries.some((entry) => entry.path === path)) {
+    if (path !== null && fileIndex(entries, path) < 0) {
       activePathRef.current = null;
       setActiveDescendant(null);
     }
@@ -173,6 +170,7 @@ export function useFileListKeyboard({
     }
     let attempts = 0;
     const settle = () => {
+      if (activePathRef.current !== path) return;
       const rendered = document.getElementById(id);
       if (rendered) {
         rendered.scrollIntoView({ block: "nearest", behavior: revealBehavior() });
@@ -185,16 +183,93 @@ export function useFileListKeyboard({
   };
 
   /** Moves the cursor to a row and lets the selection follow it. */
-  const moveTo = (index: number, mode: SelectMode = "replace") => {
+  const moveTo = (index: number, mode: SelectMode | null) => {
     if (entries.length === 0) return;
     const clamped = Math.max(0, Math.min(entries.length - 1, index));
     const entry = entries[clamped];
     if (!entry) return;
     activePathRef.current = entry.path;
-    onSelect(entry.path, mode);
+    if (mode) onSelect(entry.path, mode);
     revealActiveRow(clamped, entry.path);
   };
 
+  const navigate = (
+    event: ReactKeyboardEvent<HTMLDivElement>,
+    mode: SelectMode | null,
+    typeSelect: boolean,
+  ) => {
+    if (typeSelect) {
+      const typed = typeToSelect(
+        entries,
+        activePathRef.current,
+        typeRun.current,
+        event.nativeEvent,
+        performance.now(),
+      );
+      if (typed) {
+        event.preventDefault();
+        typeRun.current = typed.run;
+        if (entries[typed.index]) moveTo(typed.index, "replace");
+        return true;
+      }
+    }
+    const active = fileIndex(entries, activePathRef.current);
+    let next: number;
+    switch (event.key) {
+      case "ArrowDown":
+        next = active + 1;
+        break;
+      case "ArrowUp":
+        next = active < 0 ? entries.length - 1 : active - 1;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = entries.length - 1;
+        break;
+      case "PageUp":
+      case "PageDown": {
+        const page = Math.max(1, Math.floor((listRef?.current?.clientHeight ?? 0) / rowHeight));
+        next = Math.max(active, 0) + (event.key === "PageDown" ? page : -page);
+        break;
+      }
+      default:
+        return false;
+    }
+    event.preventDefault();
+    moveTo(next, mode);
+    return true;
+  };
+
+  const mark = (path: string) => {
+    activePathRef.current = path;
+    setActiveDescendant(optionId(path));
+  };
+  return { activePathRef, activeDescendant, setActiveDescendant, typeRun, mark, navigate };
+}
+
+export function useFileListKeyboard({
+  entries,
+  rowHeight,
+  listRef,
+  optionId,
+  onSelect,
+  onActivate,
+  typeSelect = false,
+  onClearSelection,
+  onGoUp,
+  onDelete,
+  onRename,
+  onSelectAll,
+}: FileListKeyboardOptions): FileListKeyboard {
+  const { activePathRef, activeDescendant, mark, navigate } = useFileCursor({
+    entries,
+    rowHeight,
+    listRef,
+    optionId,
+    onSelect,
+  });
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     // The menu key — and Shift+F10, which every platform reports as F10 with
     // Shift held — opens what a right-click would, so a keyboard user reaches
@@ -245,58 +320,15 @@ export function useFileListKeyboard({
       onSelectAll();
       return;
     }
-    // Type-to-select (upstream issue #108), when the list opted in: a
-    // printable key moves the cursor to the matching entry, and a key within
-    // a second extends the run. Only the listbox itself takes these keys — one
-    // that bubbled from an inline editor is that field's text — and modified
-    // keys, named keys and IME composition fall through to the handling below.
-    if (typeSelect && event.target === event.currentTarget) {
-      const typed = typeToSelect(
-        entries,
-        activePathRef.current,
-        typeRun.current,
-        event.nativeEvent,
-        performance.now(),
-      );
-      if (typed) {
-        // Consumed even when nothing matched: the key was typing, and it must
-        // not also trigger the platform's own find-as-you-type.
-        event.preventDefault();
-        typeRun.current = typed.run;
-        // No match leaves the cursor and the selection where they were.
-        if (entries[typed.index]) moveTo(typed.index);
-        return;
-      }
-    }
-    const path = activePathRef.current;
-    const active = path === null ? -1 : entries.findIndex((entry) => entry.path === path);
-    // Shift+arrow extends the range from the selection anchor, the way the
-    // Filer panel's keyboard does; a plain arrow replaces it.
-    const move = event.shiftKey ? "range" : "replace";
+    if (
+      navigate(
+        event,
+        event.shiftKey ? "range" : "replace",
+        typeSelect && event.target === event.currentTarget,
+      )
+    )
+      return;
     switch (event.key) {
-      case "ArrowDown":
-        event.preventDefault();
-        moveTo(active < 0 ? 0 : active + 1, move);
-        return;
-      case "ArrowUp":
-        event.preventDefault();
-        moveTo(active < 0 ? entries.length - 1 : active - 1, move);
-        return;
-      case "Home":
-        event.preventDefault();
-        moveTo(0, move);
-        return;
-      case "End":
-        event.preventDefault();
-        moveTo(entries.length - 1, move);
-        return;
-      case "PageUp":
-      case "PageDown": {
-        event.preventDefault();
-        const page = Math.max(1, Math.floor((listRef?.current?.clientHeight ?? 0) / rowHeight));
-        moveTo((active < 0 ? 0 : active) + (event.key === "PageDown" ? page : -page), move);
-        return;
-      }
       case "F2": {
         if (ctrl || event.altKey || event.metaKey || !onRename) return;
         event.preventDefault();
@@ -313,7 +345,7 @@ export function useFileListKeyboard({
         event.preventDefault();
         // The row the cursor is on, through the very path a double-click
         // takes: a folder is entered, a file is handed to its opener.
-        const entry = path === null ? undefined : entries.find((item) => item.path === path);
+        const entry = entries[fileIndex(entries, activePathRef.current)];
         if (entry) onActivate(entry);
         return;
       }
@@ -326,8 +358,7 @@ export function useFileListKeyboard({
    * the selection follows — the Filer panel's row press does the same.
    */
   const onRowSelect = useStableCallback((path: string, mode: SelectMode = "replace") => {
-    activePathRef.current = path;
-    setActiveDescendant(optionId(path));
+    mark(path);
     listRef?.current?.focus({ preventScroll: true });
     onSelect(path, mode);
   });

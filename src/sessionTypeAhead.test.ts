@@ -1,20 +1,41 @@
 import { describe, expect, it } from "vitest";
+import { typeToSelect } from "./fileTypeSelect";
+import type { FileEntry } from "./types";
 
-import {
-  nextTypeAheadBuffer,
-  nextTypeAheadRow,
-  TYPE_AHEAD_PAUSE_MS,
-  type TypeAheadRow,
-} from "./sessionTypeAhead";
+import { nextTypeAheadBuffer, nextTypeAheadRow, TYPE_AHEAD_PAUSE_MS } from "./sessionTypeAhead";
 
-const rows: TypeAheadRow[] = [
-  { index: 0, label: "Build server" },
-  { index: 2, label: "Lab box" },
-  { index: 3, label: "Lathe" },
-  { index: 5, label: "prod-db" },
+const rows = [
+  { name: "Build server" },
+  null,
+  { name: "Lab box" },
+  { name: "Lathe" },
+  null,
+  { name: "prod-db" },
 ];
 
 describe("nextTypeAheadRow", () => {
+  // Regression 66fc63a
+  it("matches file navigation across gaps, case, decomposed names and wraparound", () => {
+    const files = ["E\u0301cran", "build", "École", "Beta", "中文"].map(
+      (name, i) => ({ name, path: String(i) }) as FileEntry,
+    );
+    const tree = files.flatMap((file) => [null, file]);
+    for (const key of ["é", "B", "中", "?"])
+      for (let i = -1; i < files.length; i++) {
+        const event = { key, ctrlKey: false, metaKey: false, altKey: false, isComposing: false };
+        const hit = typeToSelect(files, files[i]?.path ?? null, null, event, 0)!.index;
+        const index = files.findIndex((_, k) =>
+          files[(k + i + 1) % files.length].name
+            .normalize("NFC")
+            .toLowerCase()
+            .startsWith(key.toLowerCase()),
+        );
+        const expected = index < 0 ? -1 : (index + i + 1) % files.length;
+        expect(hit).toBe(expected);
+        expect(nextTypeAheadRow(tree, 2 * i + 1, key)).toBe(expected < 0 ? null : 2 * expected + 1);
+      }
+  });
+
   it("finds the next row whose name starts with what was typed", () => {
     expect(nextTypeAheadRow(rows, 0, "l")).toBe(2);
     expect(nextTypeAheadRow(rows, 0, "P")).toBe(5);

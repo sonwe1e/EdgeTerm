@@ -1,42 +1,14 @@
 import { findByPrefix } from "./fileTypeSelect";
 
-/**
- * Type-ahead for the session tree: typing a letter while the tree has focus
- * walks to the next session whose name starts with what has been typed. It is
- * the behaviour every file manager and mail client has, and it costs nothing
- * until the reader types.
- */
-export interface TypeAheadRow {
-  /** Position in the tree's flattened row list. */
-  index: number;
-  label: string;
-}
-
-/**
- * The row to move to, or null when nothing matches.
- *
- * The search starts **after** the current row and wraps, so pressing the same
- * letter repeatedly walks through the names that share it. A growing buffer
- * ("b", then "bu") narrows the same search, which is why the caller resets the
- * buffer after a pause rather than on every keystroke.
- */
+/** Search in display order, skipping section and group rows. */
 export function nextTypeAheadRow(
-  rows: readonly TypeAheadRow[],
+  rows: readonly ({ name: string } | null)[],
   fromIndex: number,
   query: string,
 ): number | null {
   const needle = query.trim();
-  if (needle === "") return null;
-  const ordered = [...rows].sort((a, b) => a.index - b.index);
-  if (ordered.length === 0) return null;
-  // The same folding and wrap-around the file lists use: one search, not two.
-  const after = ordered.findIndex((row) => row.index > fromIndex);
-  const hit = findByPrefix(
-    ordered.map((row) => ({ name: row.label })),
-    needle,
-    after === -1 ? 0 : after,
-  );
-  return hit === -1 ? null : (ordered[hit]?.index ?? null);
+  const hit = needle ? findByPrefix(rows, needle, fromIndex + 1) : -1;
+  return hit < 0 ? null : hit;
 }
 
 /** How long a half-typed search lives: a longer pause starts a new one. */

@@ -69,103 +69,113 @@ interface GroupNode {
   depth: number;
 }
 
-/**
- * Case-insensitive, locale-aware name order. Every level of the Session tree
- * lists groups first, then profiles, each sorted with this comparator.
- */
-export const byName = (a: { name: string }, b: { name: string }) =>
-  a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+const names = new Intl.Collator(undefined, { sensitivity: "base" });
+export const byName = (a: { name: string }, b: { name: string }) => names.compare(a.name, b.name);
 
-/**
- * The parent a group is drawn under. A parent that no longer exists (a
- * hand-edited file) is treated as "none" so the group still shows up at the
- * kind root instead of silently disappearing with everything in it.
- */
-export function effectiveParentId(
-  groups: readonly SessionGroup[],
-  group: SessionGroup,
-): string | null {
-  const parentId = group.parentId ?? null;
-  if (parentId === null || parentId === group.id) return null;
-  if (!groups.some((g) => g.id === parentId && groupCategory(g.kind) === groupCategory(group.kind)))
-    return null;
-  // A parent that exists but whose own chain loops is just as broken as one
-  // that is missing: childGroups walks down from the kind root and only
-  // descends through groups whose effective parent is null, so neither group
-  // in a cycle is ever visited. The folders would vanish from the tree with
-  // every session inside them, and nothing in the app could repair them.
-  // Same rule the backend applies in detach_invalid_parents.
-  const seen = new Set<string>([group.id]);
-  let cursor: string | null = parentId;
-  while (cursor !== null) {
-    if (seen.has(cursor)) return null;
-    seen.add(cursor);
-    const up = groups.find((g) => g.id === cursor);
-    if (!up) return null;
-    cursor = up.parentId ?? null;
+/** Build ordered buckets without copying every earlier member on each insertion. */
+export function appendMember<K, V>(map: Map<K, V[]>, key: K, value: V) {
+  const members = map.get(key);
+  if (members) members.push(value);
+  else map.set(key, [value]);
+}
+
+type Groups = readonly SessionGroup[];
+type Children = Map<string | null, SessionGroup[]>;
+
+// Store edits replace the group array. Share one index per immutable snapshot
+// across the tree, session editor, Sender and broadcast menus.
+const indexes = new WeakMap<Groups, ReturnType<typeof buildIndex>>();
+
+function buildIndex(groups: Groups) {
+  const byId = new Map<string, SessionGroup>();
+  for (const group of groups) byId.set(group.id, group);
+  const children = new Map<SessionKind, Children>();
+  const parents = new Map<string, string | null>();
+  // Missing ancestors and cycles invalidate the entire chain. Resolve each
+  // chain once, independently of the order groups arrived in.
+  const valid = new Map<string, boolean>();
+  const path: string[] = [];
+  for (const group of byId.values()) {
+    if (!valid.has(group.id)) {
+      path.length = 0;
+      let id: string | null = group.id;
+      while (id !== null && byId.has(id) && !valid.has(id)) {
+        valid.set(id, false); // Revisiting an unfinished path means a cycle.
+        path.push(id);
+        id = byId.get(id)!.parentId ?? null;
+      }
+      if (id === null || valid.get(id)) {
+        for (const member of path) valid.set(member, true);
+      }
+    }
+    const kind = groupCategory(group.kind);
+    const parent =
+      group.parentId != null && valid.get(group.id) ? byId.get(group.parentId) : undefined;
+    const id = parent && groupCategory(parent.kind) === kind ? parent.id : null;
+    parents.set(group.id, id);
+    const levels = children.get(kind) ?? new Map<string | null, SessionGroup[]>();
+    children.set(kind, levels);
+    appendMember(levels, id, group);
   }
-  return parentId;
+  for (const levels of children.values()) {
+    for (const siblings of levels.values()) siblings.sort(byName);
+  }
+  return { byId, parents, children };
 }
 
-/** The group a profile is drawn in, or null for its kind's root. */
-export function effectiveGroupId(
-  groups: readonly SessionGroup[],
-  profile: SessionProfile,
-): string | null {
-  const groupId = profile.groupId ?? null;
-  if (groupId === null) return null;
-  return groups.some(
-    (g) => g.id === groupId && groupCategory(g.kind) === groupCategory(profile.kind),
-  )
-    ? groupId
-    : null;
+function indexOfGroups(groups: Groups) {
+  let index = indexes.get(groups);
+  if (!index) {
+    index = buildIndex(groups);
+    indexes.set(groups, index);
+  }
+  return index;
 }
 
-/** Direct subgroups of `parentId` (null = kind root), sorted by name. */
-export function childGroups(
-  groups: readonly SessionGroup[],
-  kind: SessionKind,
-  parentId: string | null,
-): SessionGroup[] {
-  return groups
-    .filter(
-      (g) =>
-        groupCategory(g.kind) === groupCategory(kind) && effectiveParentId(groups, g) === parentId,
-    )
-    .sort(byName);
+export function effectiveGroupId(groups: Groups, profile: SessionProfile): string | null {
+  if (profile.groupId == null) return null;
+  const group = indexOfGroups(groups).byId.get(profile.groupId);
+  return group && groupCategory(group.kind) === groupCategory(profile.kind) ? group.id : null;
+}
+
+export function childGroups(groups: Groups, kind: SessionKind, parentId: string | null): Groups {
+  return indexOfGroups(groups).children.get(groupCategory(kind))?.get(parentId) ?? [];
 }
 
 /** Every group of a kind, depth-first in the order the panel draws them. */
 export function flattenGroups(groups: readonly SessionGroup[], kind: SessionKind): GroupNode[] {
   const out: GroupNode[] = [];
-  const seen = new Set<string>();
-  const visit = (parentId: string | null, depth: number) => {
-    for (const group of childGroups(groups, kind, parentId)) {
-      // Defensive against a cycle in a hand-edited file.
-      if (seen.has(group.id)) continue;
-      seen.add(group.id);
-      out.push({ group, depth });
-      visit(group.id, depth + 1);
-    }
+  // Reverse-push siblings so a deep imported tree uses heap space and
+  // still visits the first child before its next sibling.
+  const pending: GroupNode[] = [];
+  const pushChildren = (id: string | null, depth: number) => {
+    const children = childGroups(groups, kind, id);
+    for (let i = children.length - 1; i >= 0; i--) pending.push({ group: children[i], depth });
   };
-  visit(null, 0);
+  pushChildren(null, 0);
+  while (pending.length) {
+    const node = pending.pop()!;
+    out.push(node);
+    pushChildren(node.group.id, node.depth + 1);
+  }
   return out;
 }
 
-/** Names from the kind root down to the group, e.g. ["prod", "eu"]. */
-export function groupPath(groups: readonly SessionGroup[], id: string | null): string[] {
-  const names: string[] = [];
-  const seen = new Set<string>();
-  let cursor = id;
-  while (cursor !== null && !seen.has(cursor)) {
-    seen.add(cursor);
-    const group = groups.find((g) => g.id === cursor);
+/** Validated ancestry from the kind root down to the group. */
+export function groupLineage(groups: Groups, id: string | null): SessionGroup[] {
+  const { byId, parents } = indexOfGroups(groups);
+  const path: SessionGroup[] = [];
+  while (id !== null) {
+    const group = byId.get(id);
     if (!group) break;
-    names.unshift(group.name);
-    cursor = effectiveParentId(groups, group);
+    path.push(group);
+    id = parents.get(id) ?? null;
   }
-  return names;
+  return path.reverse();
 }
+
+export const groupPath = (groups: Groups, id: string | null) =>
+  groupLineage(groups, id).map((group) => group.name);
 
 /** "SSH Sessions / prod / eu" — where a group or profile lives. */
 export function describeLocation(

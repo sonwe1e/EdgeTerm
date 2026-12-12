@@ -1,3 +1,4 @@
+import { fileIndex, pickedEntries } from "./fileBatch";
 import { useMemo, useRef, useState } from "react";
 import type { FileEntry } from "./types";
 import { useStableCallback } from "./useStableCallback";
@@ -14,9 +15,8 @@ export function useFileSelection(entries: readonly FileEntry[]) {
   const clear = useStableCallback(() => replace([]));
   const selectAll = useStableCallback(() => replace(entries.map((entry) => entry.path)));
   const select = useStableCallback((path: string, { toggle = false, range = false } = {}) => {
-    const from =
-      anchor.current === null ? -1 : entries.findIndex((entry) => entry.path === anchor.current);
-    const to = entries.findIndex((entry) => entry.path === path);
+    const from = range ? fileIndex(entries, anchor.current) : -1;
+    const to = fileIndex(entries, path);
     if (to < 0) return;
     if (!range || from < 0) anchor.current = path;
     setPaths((previous) => {
@@ -33,9 +33,6 @@ export function useFileSelection(entries: readonly FileEntry[]) {
       return next;
     });
   });
-  const selectedEntries = useMemo(
-    () => entries.filter((entry) => paths.has(entry.path)),
-    [entries, paths],
-  );
+  const selectedEntries = useMemo(() => pickedEntries(entries, paths), [entries, paths]);
   return { paths, selectedEntries, select, selectAll, clear, replace };
 }

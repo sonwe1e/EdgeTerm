@@ -15,8 +15,8 @@ import { importSshConfig } from "../../dataTransfer";
 import { t as translateMsg, type Language, type Translate } from "../../i18n";
 import { ask } from "../../nativeDialog";
 import {
+  appendMember,
   byName,
-  childGroups,
   describeLocation,
   effectiveGroupId,
   flattenGroups,
@@ -29,7 +29,6 @@ import {
   nextTypeAheadBuffer,
   nextTypeAheadRow,
   type TypeAheadBuffer,
-  type TypeAheadRow,
 } from "../../sessionTypeAhead";
 import { tabTitle, useStore } from "../../store";
 import {
@@ -93,7 +92,6 @@ function describeProfile(profile: SessionProfile, jumpHost?: SessionProfile): st
   const via = jumpHost ? `${translateMsg("session.via")}${jumpHost.name}` : "";
   switch (profile.kind) {
     case "ssh":
-      return `${profile.username ?? ""}@${profile.host ?? ""}:${profile.port ?? 22}${via}`;
     case "sftp":
       return `${profile.username ?? ""}@${profile.host ?? ""}:${profile.port ?? 22}${via}`;
     case "telnet":
@@ -116,44 +114,25 @@ function isOpen(open: Record<string, boolean>, key: string): boolean {
   return open[key] ?? key.startsWith("kind:");
 }
 
-type Row =
-  | {
-      type: "group";
-      group: SessionGroup;
-      depth: number;
-      /** Profiles in the group and all of its subgroups. */
-      count: number;
-      collapsed: boolean;
-    }
-  | { type: "profile"; profile: SessionProfile; depth: number };
+/** Rendering and keyboard navigation use the same visible rows. */
+type Row = { id: string; level: number } & (
+  | { type: "group"; group: SessionGroup; count: number; collapsed: boolean }
+  | { type: "profile"; profile: SessionProfile }
+);
 
 interface KindSection {
+  id: string;
+  type: "section";
+  level: number;
   kind: SessionKind;
-  label: string;
   count: number;
   collapsed: boolean;
   rows: Row[];
 }
 
-/**
- * One visible row of the tree, in on-screen order, for the arrow keys. The
- * kind headings are rows too: they fold and unfold like a group.
- */
-type TreeItem =
-  | {
-      id: string;
-      type: "section";
-      kind: SessionKind;
-      level: number;
-      collapsed: boolean;
-    }
-  | {
-      id: string;
-      type: "group";
-      level: number;
-      row: Extract<Row, { type: "group" }>;
-    }
-  | { id: string; type: "profile"; level: number; profile: SessionProfile };
+type Branch = KindSection | Extract<Row, { type: "group" }>;
+const openKey = (row: Branch) =>
+  row.type === "section" ? `kind:${row.kind}` : `group:${row.group.id}`;
 
 /** Row ids for aria-activedescendant; a profile name may contain spaces. */
 const profileRowId = (profile: SessionProfile): string =>
@@ -235,108 +214,80 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
 
   const filtering = filter.trim().length > 0;
 
-  const sections = useMemo<KindSection[]>(() => {
-    const needle = filter.trim().toLowerCase();
-    // The built-in row follows the interface language; a tab opened from it
-    // takes this name with it, so the strip and the tree agree.
+  const profilesById = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
+  const listings = useMemo(() => {
     const localShell = { ...LOCAL_SHELL_PROFILE, name: t("panel.localShell") };
-    // The filter reads the name and how the session connects (see
-    // sessionFilter.ts): people remember a machine by its host, not by the
-    // label they typed when they saved it.
-    // A session also answers to the group it lives in: people name groups
-    // after what they hold and then look for the group.
-    const inMatchingGroup = (profile: SessionProfile) =>
-      groupPathMatches(groupPath(groups, effectiveGroupId(groups, profile)), needle);
-    const visible = [localShell, ...profiles].filter(
-      (p) => sessionMatchesFilter(p, needle) || inMatchingGroup(p),
-    );
-
-    return SESSION_SECTIONS.map((section) => {
+    const all = [localShell, ...profiles];
+    return SESSION_SECTIONS.map(({ kind, kinds }) => {
       const byGroup = new Map<string | null, SessionProfile[]>();
-      for (const profile of visible) {
-        if (!section.kinds.includes(profile.kind)) continue;
-        const groupId = effectiveGroupId(groups, profile);
-        byGroup.set(groupId, [...(byGroup.get(groupId) ?? []), profile]);
+      for (const profile of all) {
+        if (!kinds.includes(profile.kind)) continue;
+        appendMember(byGroup, effectiveGroupId(groups, profile), profile);
       }
       for (const members of byGroup.values()) members.sort(byName);
+      return { kind, byGroup, nodes: flattenGroups(groups, kind) };
+    });
+  }, [groups, profiles, t]);
 
-      // Folders first, then the profiles at that level, both A→Z — the shape
-      // of a file tree. While filtering, empty groups are dropped and
-      // collapse state is ignored so every match is on screen.
-      const walk = (parentId: string | null, depth: number): { rows: Row[]; count: number } => {
-        const rows: Row[] = [];
-        let count = 0;
-        for (const group of childGroups(groups, section.kind, parentId)) {
-          const sub = walk(group.id, depth + 1);
-          // An empty folder is normally dropped while filtering, but one the
-          // query names stays: the field promises to find groups by name, and a
-          // just-created (still empty) group must not look like a failed create.
-          const named = groupPathMatches(groupPath(groups, group.id), needle);
-          // Whether anything survived, not the session count: a subgroup the
-          // query names can hold no sessions of its own, and dropping it on
-          // the count threw away the rows walk had already collected.
-          if (needle && sub.rows.length === 0 && !named) continue;
-          const isCollapsed = !needle && !isOpen(open, `group:${group.id}`);
-          rows.push({
-            type: "group",
-            group,
-            depth,
-            count: sub.count,
-            collapsed: isCollapsed,
-          });
-          if (!isCollapsed) rows.push(...sub.rows);
-          count += sub.count;
-        }
-        for (const profile of byGroup.get(parentId) ?? []) {
-          rows.push({ type: "profile", profile, depth });
+  const sections = useMemo<KindSection[]>(() => {
+    const needle = filter.trim().toLowerCase();
+    return listings.map(({ kind, byGroup, nodes }) => {
+      const rows: Row[] = [];
+      const collapsed = !needle && !isOpen(open, `kind:${kind}`);
+      // Finish each folder after its subfolders. The difference in the
+      // running profile count includes even the descendants hidden by a fold.
+      type Folder = Extract<Row, { type: "group" }>;
+      const stack: { row: Folder; matched: boolean; visible: boolean }[] = [];
+      let count = 0;
+      const appendProfiles = (
+        id: string | null,
+        level: number,
+        matched: boolean,
+        visible: boolean,
+      ) => {
+        for (const profile of byGroup.get(id) ?? []) {
+          if (needle && !matched && !sessionMatchesFilter(profile, needle)) continue;
+          if (visible) rows.push({ type: "profile", profile, id: profileRowId(profile), level });
           count++;
         }
-        return { rows, count };
       };
-
-      const { rows, count } = walk(null, 1);
-      return {
-        kind: section.kind,
-        label: sectionLabel(section.kind, t),
-        count,
-        collapsed: !needle && !isOpen(open, `kind:${section.kind}`),
-        rows,
+      const finish = () => {
+        const { row, matched, visible } = stack.pop()!;
+        appendProfiles(row.group.id, row.level + 1, matched, visible);
+        row.count = count - row.count;
+        if (needle && !matched && rows[rows.length - 1] === row) rows.pop();
       };
-    });
-  }, [profiles, groups, filter, open, t]);
-
-  /** Every visible row, in on-screen order, for the tree's arrow keys. */
-  const treeItems = useMemo<TreeItem[]>(() => {
-    const items: TreeItem[] = [];
-    for (const section of sections) {
-      items.push({
-        id: sectionRowId(section.kind),
-        type: "section",
-        kind: section.kind,
-        level: 1,
-        collapsed: section.collapsed,
-      });
-      if (section.collapsed) continue;
-      for (const row of section.rows) {
-        items.push(
-          row.type === "group"
-            ? {
-                id: groupRowId(row.group),
-                type: "group",
-                level: row.depth + 1,
-                row,
-              }
-            : {
-                id: profileRowId(row.profile),
-                type: "profile",
-                level: row.depth + 1,
-                profile: row.profile,
-              },
-        );
+      for (const { group, depth } of nodes) {
+        while (stack.length > depth) finish();
+        const parent = stack[depth - 1];
+        const matched = parent?.matched || (!!needle && groupPathMatches([group.name], needle));
+        const visible = parent?.visible ?? !collapsed;
+        const row: Folder = {
+          type: "group",
+          group,
+          id: groupRowId(group),
+          level: depth + 2,
+          count,
+          collapsed: !needle && !isOpen(open, `group:${group.id}`),
+        };
+        if (visible) rows.push(row);
+        stack.push({ row, matched, visible: visible && !row.collapsed });
       }
-    }
-    return items;
-  }, [sections]);
+      while (stack.length) finish();
+      appendProfiles(null, 2, false, !collapsed);
+      return { type: "section", id: sectionRowId(kind), kind, level: 1, count, collapsed, rows };
+    });
+  }, [listings, filter, open]);
+
+  const treeItems = useMemo(
+    () => sections.flatMap((section) => [section, ...section.rows]),
+    [sections],
+  );
+
+  const profileRows = useMemo(
+    () => treeItems.map((row) => (row.type === "profile" ? row.profile : null)),
+    [treeItems],
+  );
 
   /**
    * The row the keyboard acts on. This is not a selection — the tree has no
@@ -430,11 +381,6 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
       event.preventDefault();
       event.stopPropagation();
       if (nextKey.action === "search" && nextKey.buffer.text !== "") {
-        const profileRows: TypeAheadRow[] = [];
-        for (let at = 0; at < treeItems.length; at++) {
-          const row = treeItems[at];
-          if (row.type === "profile") profileRows.push({ index: at, label: row.profile.name });
-        }
         const target = nextTypeAheadRow(profileRows, index, nextKey.buffer.text);
         if (target !== null) moveTo(target);
       }
@@ -461,10 +407,8 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
         event.preventDefault();
         if (!item || index < 0) return;
         const next = treeItems[index + 1];
-        if (item.type === "section" && item.collapsed) {
-          toggle(`kind:${item.kind}`);
-        } else if (item.type === "group" && item.row.collapsed) {
-          toggle(`group:${item.row.group.id}`);
+        if (item.type !== "profile" && item.collapsed) {
+          toggle(item);
         } else if (next && next.level > item.level) {
           moveTo(index + 1);
         }
@@ -473,12 +417,8 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
       case "ArrowLeft": {
         event.preventDefault();
         if (!item || index < 0) return;
-        if (item.type === "section" && !item.collapsed) {
-          toggle(`kind:${item.kind}`);
-          return;
-        }
-        if (item.type === "group" && !item.row.collapsed) {
-          toggle(`group:${item.row.group.id}`);
+        if (item.type !== "profile" && !item.collapsed) {
+          toggle(item);
           return;
         }
         for (let cursor = index - 1; cursor >= 0; cursor--) {
@@ -497,7 +437,7 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
         event.preventDefault();
         if (!item) return;
         if (item.type === "profile") onEditProfile(item.profile);
-        else if (item.type === "group") setGroupDialog({ mode: "rename", group: item.row.group });
+        else if (item.type === "group") setGroupDialog({ mode: "rename", group: item.group });
         return;
       }
       case "Enter":
@@ -505,14 +445,16 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
         event.preventDefault();
         if (!item) return;
         if (item.type === "profile") void openSession(item.profile);
-        else if (item.type === "group") toggle(`group:${item.row.group.id}`);
-        else toggle(`kind:${item.kind}`);
+        else toggle(item);
         return;
       }
     }
   };
 
-  const toggle = (key: string) => setOpen((prev) => ({ ...prev, [key]: !isOpen(prev, key) }));
+  const toggle = (row: Branch) => {
+    const key = openKey(row);
+    setOpen((prev) => ({ ...prev, [key]: !isOpen(prev, key) }));
+  };
 
   const openMenu = (event: MouseEvent, items: MenuItem[]) => {
     event.preventDefault();
@@ -543,13 +485,14 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
   };
 
   const confirmDeleteGroup = async (group: SessionGroup) => {
+    const byId = new Map(groups.map((g) => [g.id, g]));
     const inSubtree = (groupId: string | null) => {
       let cursor = groupId;
       const seen = new Set<string>();
       while (cursor && !seen.has(cursor)) {
         if (cursor === group.id) return true;
         seen.add(cursor);
-        cursor = groups.find((g) => g.id === cursor)?.parentId ?? null;
+        cursor = byId.get(cursor)?.parentId ?? null;
       }
       return false;
     };
@@ -755,30 +698,26 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
     ];
   };
 
-  const renderProfile = (profile: SessionProfile, depth: number) => {
-    const id = profileRowId(profile);
+  const renderProfile = ({ id, profile, level }: Extract<Row, { type: "profile" }>) => {
+    const hops = profile.jumpProfileIds;
+    const jump = hops?.[hops.length - 1];
     return (
       <div
         key={profile.id || profile.name}
         id={id}
         role="treeitem"
-        aria-level={depth + 1}
+        aria-level={level}
         // Not a selection model: the row is never "selected", but a treeitem
         // without aria-selected reads as selectable to some screen readers.
         aria-selected={false}
         className={`row${currentId === id ? " is-active" : ""}`}
-        style={{ paddingLeft: 6 + INDENT * depth }}
+        style={{ paddingLeft: 6 + INDENT * (level - 1) }}
         onMouseDown={(event) => {
           if (event.button === 0) markActive(id, event.currentTarget);
         }}
         onDoubleClick={() => void openSession(profile)}
         onContextMenu={(event) => openMenu(event, profileMenu(profile))}
-        title={describeProfile(
-          profile,
-          profiles.find(
-            (p) => p.id && p.id === profile.jumpProfileIds?.[profile.jumpProfileIds.length - 1],
-          ),
-        )}
+        title={describeProfile(profile, jump ? profilesById.get(jump) : undefined)}
       >
         <span
           className="row-dot"
@@ -834,36 +773,40 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
     );
   };
 
-  const renderGroup = (row: Extract<Row, { type: "group" }>) => {
-    const id = groupRowId(row.group);
+  const renderBranch = (row: Branch) => {
+    const { id, level, collapsed } = row;
     return (
-      // Location breadcrumb doubles as the hint that a menu exists here.
       <div
-        key={`group:${row.group.id}`}
+        key={id}
         id={id}
         role="treeitem"
-        aria-level={row.depth + 1}
-        aria-expanded={!row.collapsed}
-        className={`row is-group${currentId === id ? " is-active" : ""}`}
-        style={{ paddingLeft: 6 + INDENT * row.depth }}
+        aria-level={level}
+        aria-expanded={!collapsed}
+        className={`row is-${row.type}${currentId === id ? " is-active" : ""}`}
+        style={row.type === "group" ? { paddingLeft: 6 + INDENT * (level - 1) } : undefined}
         onMouseDown={(event) => {
           if (event.button !== 0) return;
           markActive(id, event.currentTarget);
-          toggle(`group:${row.group.id}`);
+          toggle(row);
         }}
-        onContextMenu={(event) => openMenu(event, groupMenu(row.group))}
-        title={`${describeLocation(
-          groups,
-          row.group.kind,
-          row.group.id,
-          t,
-        )} · ${t("panel.rightClickOptions")}`}
+        onContextMenu={(event) =>
+          openMenu(event, row.type === "group" ? groupMenu(row.group) : kindMenu(row.kind))
+        }
+        title={
+          row.type === "group"
+            ? `${describeLocation(groups, row.group.kind, row.group.id, t)} · ${t("panel.rightClickOptions")}`
+            : t("panel.rightClickAddGroup")
+        }
       >
-        <span className={`row-caret${row.collapsed ? "" : " is-open"}`}>
+        <span className={`row-caret${collapsed ? "" : " is-open"}`}>
           <Icon name="chevron-right" />
         </span>
-        <Icon name={row.collapsed ? "folder" : "folder-opened"} className="row-folder" />
-        <span className="row-label">{row.group.name}</span>
+        {row.type === "group" && (
+          <Icon name={collapsed ? "folder" : "folder-opened"} className="row-folder" />
+        )}
+        <span className="row-label">
+          {row.type === "group" ? row.group.name : sectionLabel(row.kind, t)}
+        </span>
         <span className="row-meta">{row.count}</span>
       </div>
     );
@@ -965,38 +908,14 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
         }}
         onKeyDown={onTreeKeyDown}
       >
-        {sections.map((section) => {
-          const id = sectionRowId(section.kind);
-          return (
-            <div key={section.kind}>
-              <div
-                id={id}
-                role="treeitem"
-                aria-level={1}
-                aria-expanded={!section.collapsed}
-                className={`row is-section${currentId === id ? " is-active" : ""}`}
-                onMouseDown={(event) => {
-                  if (event.button !== 0) return;
-                  markActive(id, event.currentTarget);
-                  toggle(`kind:${section.kind}`);
-                }}
-                onContextMenu={(event) => openMenu(event, kindMenu(section.kind))}
-                title={t("panel.rightClickAddGroup")}
-              >
-                <span className={`row-caret${section.collapsed ? "" : " is-open"}`}>
-                  <Icon name="chevron-right" />
-                </span>
-                <span className="row-label">{sectionLabel(section.kind, t)}</span>
-                <span className="row-meta">{section.count}</span>
-              </div>
-
-              {!section.collapsed &&
-                section.rows.map((row) =>
-                  row.type === "group" ? renderGroup(row) : renderProfile(row.profile, row.depth),
-                )}
-            </div>
-          );
-        })}
+        {sections.map((section) => (
+          <div key={section.kind}>
+            {renderBranch(section)}
+            {section.rows.map((row) =>
+              row.type === "group" ? renderBranch(row) : renderProfile(row),
+            )}
+          </div>
+        ))}
         {/* Rows, not the session count: a folder the query names is a match
             too, and saying "nothing matched" above the thing that matched
             is the one message this panel must not print. */}
