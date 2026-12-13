@@ -142,6 +142,19 @@ describe("gutter line numbering", () => {
     controller.term.resize(10, 10);
     expect(metadata(controller).times[2]).toBe(blankTime);
   });
+  it("keeps history warning jumps on the same message across width changes", async () => {
+    const c = createController(100);
+    c.term.resize(32, 4);
+    await write(c, "abcdefghijklmnop\r\nwarning!\r\n");
+    await write(c, "ok\r\n".repeat(12));
+    expect(c.watchMarkLines()).toEqual([2]);
+    c.term.resize(10, 4);
+    expect(c.watchMarkLines()).toEqual([3]);
+    expect(row(c, 2)).toBe("warning!");
+    c.term.resize(32, 4);
+    expect(c.watchMarkLines()).toEqual([2]);
+  });
+
   it("dates new blank rows skipped by cursor-addressed ConPTY output", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(10000);

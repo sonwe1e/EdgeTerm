@@ -21,10 +21,17 @@ export async function measureWorkspace(page, seconds, cycles) {
     const sample = await page.evaluate(workspace);
     const loaded = await heap();
     const checkpoints = [];
+    const fullyColored = [];
     for (let cycle = 1; cycle <= cycles; cycle++) {
       const sizes = await page.evaluate((n) => window.runWorkspaceCycle(n), cycle);
       if (cycle % 12 === 0 || cycle === cycles)
         checkpoints.push({ cycle, sizes, ...(await heap()) });
+      // Compare equally populated caches after the buffer fills. A rapid
+      // rotation gives hidden tabs no time to finish their history pass.
+      if (cycle === 12 || (cycle > 12 && cycle === cycles)) {
+        await page.evaluate(() => window.visitAllTabs());
+        fullyColored.push({ cycle, ...(await heap()) });
+      }
     }
     await page.evaluate(() => window.settleWorkspace());
     const ready = cycles ? await heap() : loaded;
@@ -41,7 +48,7 @@ export async function measureWorkspace(page, seconds, cycles) {
         idleSeconds: end.Timestamp - start.Timestamp,
         idleTaskMs: 1000 * (end.TaskDuration - start.TaskDuration),
         duringIdle,
-        heap: { before, loaded, checkpoints, ready, idle, disposed },
+        heap: { before, loaded, checkpoints, fullyColored, ready, idle, disposed },
       },
     ];
   } finally {
@@ -213,6 +220,14 @@ async function workspace() {
       return buf.length;
     });
   };
+  window.visitAllTabs = async () => {
+    for (let i = 0; i < tabs.length; i++) {
+      show(tabs[active], false);
+      active = (active + 1) % tabs.length;
+      show(tabs[active], true);
+      await settle(tabs[active].c);
+    }
+  };
   window.settleWorkspace = async () => {
     await settle(tabs[active].c);
     reset();
@@ -223,6 +238,7 @@ async function workspace() {
       c.dispose();
       slot.remove();
     }
+    delete window.visitAllTabs;
     delete window.runWorkspaceCycle;
     delete window.settleWorkspace;
     delete window.finishWorkspace;

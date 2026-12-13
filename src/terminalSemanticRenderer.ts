@@ -43,7 +43,7 @@ export class TerminalSemanticRenderer {
   /** The backlog pass's next slice or its quiet wait; see scheduleBacklog. */
   private backlogTimer: number | null = null;
 
-  /** Where the backlog walk resumes, walking up; null starts at the bottom. */
+  /** Walk upwards. null starts at the bottom, -1 means fully scanned. */
   private backlogRow: number | null = null;
 
   /** Reused cell for buffer walks, to avoid per-cell allocation. */
@@ -59,7 +59,9 @@ export class TerminalSemanticRenderer {
     if (
       view &&
       view.buffer === buf &&
-      view.top === buf.viewportY &&
+      // Once the whole normal buffer is colored, scrolling alone exposes
+      // no new cells. A write or a reflow restarts the history pass.
+      (view.top === buf.viewportY || (buf.type === "normal" && this.backlogRow === -1)) &&
       view.rows === term.rows &&
       view.cols === term.cols &&
       view.cursor === buf.baseY + buf.cursorY
@@ -70,6 +72,7 @@ export class TerminalSemanticRenderer {
 
   invalidateViewport() {
     this.paintedView = null;
+    this.scheduleBacklog();
   }
 
   /**
@@ -308,10 +311,16 @@ export class TerminalSemanticRenderer {
    * program starts it.
    */
   scheduleBacklog() {
+    this.stopBacklog();
     this.backlogRow = null;
-    if (this.backlogTimer !== null) window.clearTimeout(this.backlogTimer);
-    this.backlogTimer = null;
+    this.resumeBacklog();
+  }
+
+  /** Changing tabs alone neither moves nor dirties any history rows. */
+  resumeBacklog() {
     if (
+      this.backlogRow === -1 ||
+      this.backlogTimer !== null ||
       this.context.disposed ||
       !this.context.visible ||
       this.context.term.buffer.active.type !== "normal"
@@ -343,18 +352,14 @@ export class TerminalSemanticRenderer {
       row = lo - 1;
     }
     if (this.context.term.buffer.active.type === "normal") this.refreshPaintedRows(first, last);
-    if (row < 0) {
-      this.backlogRow = null;
-      return;
-    }
     this.backlogRow = row;
+    if (row < 0) return;
     this.backlogTimer = window.setTimeout(() => this.runBacklog(), 0);
   }
 
   stopBacklog() {
     if (this.backlogTimer !== null) window.clearTimeout(this.backlogTimer);
     this.backlogTimer = null;
-    this.backlogRow = null;
   }
   constructor(private readonly context: Context) {}
 }

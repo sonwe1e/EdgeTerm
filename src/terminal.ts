@@ -990,10 +990,9 @@ export class TerminalController {
       // A hidden terminal paints nothing: its viewport is not on screen, and
       // `setVisible(true)` colors it before the first frame. Command tracking
       // still runs, since a background tab's busy / done state depends on it.
-      if (this.visible) {
-        this.semantic.refreshSemanticColors();
-        this.semantic.scheduleBacklog();
-      }
+      if (this.visible) this.semantic.refreshSemanticColors();
+      // Hidden writes invalidate the scan position without starting a timer.
+      this.semantic.scheduleBacklog();
       this.lineGutter.gutterContentDirty = true;
       this.commands.observeCommandEcho();
       this.commands.detectReturnedPrompt();
@@ -1224,7 +1223,7 @@ export class TerminalController {
       this.semantic.refreshSemanticColors();
       this.gpu.paintFallback();
       this.lineGutter.syncGutter();
-      this.semantic.scheduleBacklog();
+      this.semantic.resumeBacklog();
     } else {
       this.gpu.suspend();
       this.viewport.suspend();

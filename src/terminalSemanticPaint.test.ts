@@ -82,6 +82,26 @@ describe("resize and the semantic colors", () => {
     (controller as unknown as { semantic: { backlogTimer: number | null } }).semantic
       .backlogTimer !== null;
 
+  it("reuses completed history on scroll and return but scans output received while hidden", async () => {
+    const c = createController();
+    await write(c, "host 10.0.0.1 up\r\n".repeat(120));
+    await settle(c);
+    const semantic = (c as unknown as { semantic: { refreshSemanticColors(): void } }).semantic;
+    const scan = vi.spyOn(semantic, "refreshSemanticColors");
+    c.term.scrollToTop();
+    await Promise.resolve();
+    expect(scan).not.toHaveBeenCalled();
+    expect(fg(c, 0, 5)).toBe(IP_COLOR_REF);
+    c.setVisible(false);
+    c.setVisible(true);
+    expect(backlogPending(c)).toBe(false);
+    c.setVisible(false);
+    await write(c, "peer 10.0.0.2 up\r\n".repeat(120));
+    expect(backlogPending(c)).toBe(false);
+    c.setVisible(true);
+    expect(backlogPending(c)).toBe(true);
+  });
+
   it("does not recolor the history when only the height changes", async () => {
     const controller = createController();
     await write(controller, "host 10.0.0.1 up\r\n");

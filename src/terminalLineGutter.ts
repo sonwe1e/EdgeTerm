@@ -23,24 +23,31 @@ interface Context {
 /** No command rows to mark; shared so a suppressed gutter allocates nothing. */
 const EMPTY_COMMANDS: ReadonlySet<number> = new Set<number>();
 
-type LogicalGroup = { text: string; rows: { index: number }[] };
-
 /**
- * How many buffer rows a reflow pushed off the top.
- *
- * A reflow re-wraps rows - one logical line can go from one row to two - but
- * it never merges or splits logical lines, so the buffer afterwards holds a
- * suffix of the logical lines it held before. The missing ones are therefore
- * exactly the first `before.length - after.length` groups, and their row
- * counts add up to the rows that went. Counting rows that failed to match
- * by text instead does not work: a line that re-wrapped has a different row
- * count and looks unmatched.
+ * Physical row boundaries for each logical line, followed by an end sentinel.
+ * A resize preserves logical line order and may trim a prefix of history.
+ * Only soft wraps need text offsets. Avoid copying and hashing every log line.
  */
-const droppedRows = (before: LogicalGroup[], after: LogicalGroup[]): number => {
-  let dropped = 0;
-  for (let i = 0; i < before.length - after.length; i++) dropped += before[i].rows.length;
-  return dropped;
-};
+function reflowLayout(buf: Terminal["buffer"]["normal"]) {
+  let end = buf.baseY + buf.cursorY;
+  // Empty screen padding below the cursor has no timestamp identity.
+  for (let row = buf.length - 1; row > end; row--) {
+    if (buf.getLine(row)?.translateToString(true)) {
+      end = row;
+      break;
+    }
+  }
+  const starts = [0];
+  const offsets = new Uint32Array(end + 1);
+  for (let row = 1; row <= end; row++) {
+    if (buf.getLine(row)?.isWrapped) {
+      offsets[row] =
+        offsets[row - 1] + (buf.getLine(row - 1)?.translateToString(false).length ?? 0);
+    } else starts.push(row);
+  }
+  starts.push(end + 1);
+  return { starts, offsets };
+}
 
 export class TerminalLineGutter {
   rowPool: HTMLElement[] = [];
@@ -243,84 +250,52 @@ export class TerminalLineGutter {
       return;
     }
     this.followTrimmedLines();
-    const logical = () => {
-      const groups: { text: string; rows: { index: number; offset: number; time: number }[] }[] =
-        [];
-      const buf = term.buffer.normal;
-      let end = buf.baseY + buf.cursorY;
-      for (let i = buf.length - 1; i > end; i--) {
-        if (buf.getLine(i)?.translateToString(true)) {
-          end = i;
+    const before = reflowLayout(term.buffer.normal);
+    const previousTimes = this.lineTimes;
+    const previousStart = this.lineTimesStart;
+    const previousFirst = this.firstLineNumber;
+    const marks = this.watchByLine;
+    resize();
+    const buf = term.buffer.normal;
+    const after = reflowLayout(buf);
+    // Match repeated lines from the newest end, even when narrowing trims
+    // part of the oldest group. A row's time comes from its source offset.
+    const shift = before.starts.length - after.starts.length;
+    this.firstLineNumber = previousFirst + (before.starts[Math.max(0, shift)] ?? 0);
+    this.watchByLine = new Map();
+    const times: number[] = [];
+    const now = Date.now();
+    for (let group = 0; group < after.starts.length - 1; group++) {
+      const first = after.starts[group];
+      const end = after.starts[group + 1];
+      const old = group + shift;
+      if (old < 0) {
+        for (let row = first; row < end; row++) times.push(now);
+        continue;
+      }
+      let source = before.starts[old];
+      const oldEnd = before.starts[old + 1];
+      if (marks.size) {
+        // Marks follow their own logical line, never the row that took its place.
+        for (let i = source; i < oldEnd; i++) {
+          if (!marks.has(previousFirst + i)) continue;
+          for (let row = first; row < end; row++) {
+            this.recordWatch(
+              this.firstLineNumber + row,
+              buf.getLine(row)?.translateToString(true) ?? "",
+            );
+          }
           break;
         }
       }
-      // Unused screen padding has no produced-at identity. Including it
-      // would match real blank output with these later empty rows.
-      for (let i = 0; i <= end; i++) {
-        const line = buf.getLine(i)!;
-        if (!line.isWrapped || !groups.length) groups.push({ text: "", rows: [] });
-        const group = groups[groups.length - 1];
-        group.rows.push({
-          index: i,
-          offset: group.text.length,
-          time: this.lineTimes[this.lineTimesStart + i],
-        });
-        group.text += line.translateToString(!buf.getLine(i + 1)?.isWrapped);
-      }
-      return groups;
-    };
-    const before = logical();
-    resize();
-    const after = logical();
-    // Match from the newest end: narrowing a full buffer can trim older
-    // occurrences of identical log lines. They must not date the survivors.
-    const queues = new Map<string, typeof before>();
-    for (const group of before) {
-      const queue = queues.get(group.text) ?? [];
-      queue.push(group);
-      queues.set(group.text, queue);
-    }
-    const times: number[] = [];
-    for (let index = after.length - 1; index >= 0; index--) {
-      const group = after[index];
-      const old = queues.get(group.text)?.pop();
-      let sourceIndex = 0;
-      for (const row of group.rows) {
-        while (
-          old &&
-          sourceIndex + 1 < old.rows.length &&
-          old.rows[sourceIndex + 1].offset <= row.offset
-        )
-          sourceIndex++;
-        const source = old?.rows[sourceIndex];
-        times[row.index] = source?.time ?? Date.now();
+      for (let row = first; row < end; row++) {
+        while (source + 1 < oldEnd && before.offsets[source + 1] <= after.offsets[row]) source++;
+        times.push(previousTimes[previousStart + source] ?? now);
       }
     }
     this.setLineTimes(times);
-    this.noteReflowTrim(droppedRows(before, after));
     this.resetOutputTracking();
     this.resetTrimMarker();
-    this.invalidateGutter();
-  }
-
-  /**
-   * A reflow that pushes rows off the top of a full buffer. Nothing reports
-   * it, so the numbering has to notice it here: without this every row is
-   * numbered higher than it is after a width change, and the OSC 7 cwd
-   * attribution built on the same coordinate resolves old output against
-   * whatever directory the session walked into later.
-   *
-   * The line times were just rebuilt indexed by buffer row, so this moves
-   * only the numbering - `dropLeadingLines` would also shift the times.
-   */
-  private noteReflowTrim(dropped: number) {
-    if (dropped <= 0) return;
-    this.firstLineNumber += dropped;
-    // Watch marks are keyed by absolute line, so the dropped ones are stale;
-    // without the sweep the map would grow with the session's whole history.
-    for (const line of this.watchByLine.keys()) {
-      if (line < this.firstLineNumber) this.watchByLine.delete(line);
-    }
     this.invalidateGutter();
   }
 
