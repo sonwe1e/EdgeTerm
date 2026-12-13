@@ -355,11 +355,11 @@ function wholeLineStyle(
  */
 function isTableHeader(text: string): boolean {
   if (/[:=,"'`]/.test(text)) return false;
-  const tokens = text.trim().split(/\s+/);
-  if (tokens.length < 3) return false;
   // Prose in Title Case is not a header; columns are either upper-case or
   // padded apart by runs of spaces.
   if (!/\s{2,}/.test(text.trim()) && /[a-z]/.test(text)) return false;
+  const tokens = text.trim().split(/\s+/);
+  if (tokens.length < 3) return false;
   let capitalized = 0;
   for (const token of tokens) {
     if (/^[%A-Z][A-Za-z0-9%/()._+-]*$/.test(token)) capitalized += 1;
@@ -397,16 +397,18 @@ function windtermLine(text: string): SemanticLine {
     claimed.fill(1, start, end);
     ranges.push(underline ? { start, end, color, underline } : { start, end, color });
   };
+  // These local rules are global and consume at least one character per
+  // match. Direct exec avoids cloning a RegExp and iterator for every miss.
   const addMatches = (pattern: RegExp, color: string, underline?: boolean) => {
-    for (const match of text.matchAll(pattern)) {
-      if (match.index !== undefined) {
-        add(match.index, match.index + match[0].length, color, underline);
-      }
+    for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+      if (!pattern.global || !match[0]) throw new Error("Token rules must advance");
+      add(match.index, match.index + match[0].length, color, underline);
     }
   };
   const addCaptureMatches = (pattern: RegExp, capture: number, color: string) => {
-    for (const match of text.matchAll(pattern)) {
-      if (match.index === undefined || !match[capture]) continue;
+    for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+      if (!pattern.global || !match[0]) throw new Error("Token rules must advance");
+      if (!match[capture]) continue;
       const offset = match[0].indexOf(match[capture]);
       if (offset >= 0) {
         const start = match.index + offset;
@@ -436,7 +438,6 @@ function windtermLine(text: string): SemanticLine {
   const startsWithUnixPermissions = PERMISSION_LINE.test(text);
   const startsWithPowershellMode = POWERSHELL_MODE_LINE.test(text);
   const whole = wholeLineStyle(text, startsWithUnixPermissions, startsWithPowershellMode);
-  const wholeLine = whole !== null;
   if (whole) {
     add(0, text.length, whole.color);
     band = whole.band;
@@ -456,6 +457,9 @@ function windtermLine(text: string): SemanticLine {
       band = BANDS.warn;
     }
   }
+
+  // The whole row is already claimed. No subsequent token can change it.
+  if (whole) return band ? { ranges, band } : { ranges };
 
   // `ls -l` mode strings: type bit, then r/w/x bits each in their own hue,
   // with runs of the same color merged into one range. On a long listing the
@@ -490,8 +494,8 @@ function windtermLine(text: string): SemanticLine {
   // it may be half-typed (a line left behind by tab completion or Ctrl-C),
   // and the shell's own highlighting owns it anyway.
   let commandFrom = -1;
-  const windowsPrompt = wholeLine ? null : WINDOWS_PROMPT.exec(text);
-  const userPrompt = wholeLine || windowsPrompt ? null : USER_PROMPT.exec(text);
+  const windowsPrompt = WINDOWS_PROMPT.exec(text);
+  const userPrompt = windowsPrompt ? null : USER_PROMPT.exec(text);
   if (windowsPrompt) {
     addParts(windowsPrompt, [
       [windowsPrompt[1] ?? "", C.mint],
@@ -515,7 +519,7 @@ function windtermLine(text: string): SemanticLine {
       accountStart,
     );
     commandFrom = userPrompt[0].length;
-  } else if (!wholeLine) {
+  } else {
     const barePrompt = BARE_PROMPT.exec(text);
     if (barePrompt && (barePrompt[1] || barePrompt[2] !== "#")) {
       const sign = barePrompt[2];

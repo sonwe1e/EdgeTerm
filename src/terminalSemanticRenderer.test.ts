@@ -17,6 +17,24 @@ function write(term: Terminal, text: string): Promise<void> {
 }
 
 describe("semantic color coordinates", () => {
+  it("reconsiders the same text when an application drops its own ANSI style", async () => {
+    const term = new Terminal({ cols: 40, rows: 4, allowProposedApi: true });
+    terminals.push(term);
+    const renderer = new TerminalSemanticRenderer({ term, visible: true, disposed: false });
+    renderers.push(renderer);
+    await write(term, "\x1b[?1049h\x1b[38;2;17;34;51m10.0.0.1\x1b[0m\r\n");
+    renderer.refreshSemanticColors();
+    const color = () => term.buffer.active.getLine(0)?.getCell(0)?.getFgColor();
+    expect(color()).toBe(0x112233);
+    await write(term, "\x1b[H10.0.0.1\r\n");
+    renderer.refreshSemanticColors();
+    expect(color()).toBe(0x5fd7c0);
+    await write(term, "\x1b[H\x1b[38;2;17;34;51m10.0.0.1\x1b[0m 10.0.0.2\r\n");
+    renderer.refreshSemanticColors();
+    expect(color()).toBe(0x112233);
+    expect(term.buffer.active.getLine(0)?.getCell(9)?.getFgColor()).toBe(0x5fd7c0);
+  });
+
   it.each([
     { prefix: "host ", col: 5, cols: 24 },
     { prefix: "节点 ", col: 5, cols: 24 },

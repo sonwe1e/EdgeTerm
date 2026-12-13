@@ -2,6 +2,7 @@ import { Terminal, type IBuffer, type IBufferCell } from "@xterm/xterm";
 import { semanticLine, shellPromptEnd } from "./semanticColors";
 import {
   canPaint,
+  hasPlainText,
   internalLine,
   paintBackground,
   paintForeground,
@@ -168,7 +169,12 @@ export class TerminalSemanticRenderer {
     }
     // A live shell prompt has a stable prefix worth coloring. Other cursor
     // lines (echoed input, progress bars, full-screen redraws) stay plain.
-    const painted = complete && this.colorLogicalLine(buf, first, last, lines, onCursorLine);
+    // Keep mixed and wrapped lines intact: a token can span styled and
+    // unstyled rows. A fully ANSI-styled single row has no eligible text.
+    const painted =
+      complete &&
+      (first !== last || hasPlainText(lines[0])) &&
+      this.colorLogicalLine(buf, first, last, lines, onCursorLine);
     for (const line of lines) {
       this.paintRecords.set(line, { signature: rowSignature(line), cursor: onCursorLine });
     }

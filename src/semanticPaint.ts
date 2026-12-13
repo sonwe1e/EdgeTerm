@@ -36,6 +36,9 @@ const CM_RGB = 0x3000000;
 const COLOR_MASK = CM_MASK | RGB_MASK;
 const FG_INVERSE = 0x4000000;
 const FG_UNDERLINE = 0x10000000;
+const FG_STYLE = CM_MASK | FG_INVERSE | FG_UNDERLINE;
+// xterm's Content.HAS_CONTENT_MASK excludes the width of a padding cell.
+const HAS_CONTENT = 0x3fffff;
 const BG_HAS_EXTENDED = 0x10000000;
 /** Our tag: the one bit of the background word xterm does not use. */
 export const PAINTED = 0x80000000;
@@ -80,9 +83,9 @@ export function rgb(color: string): number {
 }
 
 /**
- * A row's content words and painted-cell count folded into one number: a
- * change in either means the row was rewritten (or its paint was) since it
- * was last colored. Cheap enough to check every row of a 20k-line buffer
+ * Include the style bits that prevent coloring. A TUI may rewrite identical
+ * text without its previous ANSI colors, making it newly eligible for paint.
+ * Cheap enough to check every row of a 20k-line buffer
  * in a few milliseconds, which is what lets the backlog pass restart from
  * the bottom after every burst of output.
  */
@@ -91,8 +94,10 @@ export function rowSignature(line: PaintLine): number {
   let hash = 0x811c9dc5;
   let painted = 0;
   for (let i = 0, end = line.length * CELL_SIZE; i < end; i += CELL_SIZE) {
-    hash = Math.imul(hash ^ data[i + CONTENT], 0x01000193);
-    if (data[i + BG] & PAINTED) painted += 1;
+    const bg = data[i + BG];
+    const style = (data[i + FG] & FG_STYLE) | (bg & CM_MASK);
+    hash = Math.imul(hash ^ data[i + CONTENT] ^ style, 0x01000193);
+    if (bg & PAINTED) painted += 1;
   }
   return Math.imul(hash ^ painted, 0x01000193) >>> 0;
 }
@@ -101,9 +106,19 @@ export function rowSignature(line: PaintLine): number {
 export function rowIsBlank(line: PaintLine): boolean {
   const data = line._data;
   for (let i = 0, end = line.length * CELL_SIZE; i < end; i += CELL_SIZE) {
-    if (data[i + CONTENT] || data[i + BG] & PAINTED) return false;
+    if (data[i + CONTENT] & HAS_CONTENT || data[i + BG] & PAINTED) return false;
   }
   return true;
+}
+
+/** After unpaint, a fully styled row has no text for semantic rules to color. */
+export function hasPlainText(line: PaintLine): boolean {
+  const data = line._data;
+  for (let i = 0; i < data.length; i += CELL_SIZE) {
+    if (data[i + CONTENT] & HAS_CONTENT && !(data[i + FG] & FG_STYLE) && !(data[i + BG] & CM_MASK))
+      return true;
+  }
+  return false;
 }
 
 /**
@@ -119,7 +134,7 @@ export function canPaint(line: PaintLine, start: number, end: number): boolean {
     const i = col * CELL_SIZE;
     const bg = data[i + BG];
     if (bg & PAINTED) continue;
-    if (data[i + FG] & (CM_MASK | FG_INVERSE | FG_UNDERLINE) || bg & CM_MASK) {
+    if (data[i + FG] & FG_STYLE || bg & CM_MASK) {
       return false;
     }
   }
