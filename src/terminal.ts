@@ -288,7 +288,7 @@ export class TerminalController {
   }
 
   /** The one live "you landed here" tint, so two jumps never fight. */
-  private commandFlash: { decoration: IDecoration; marker: IMarker } | null = null;
+  private commandFlash: { decoration: IDecoration; marker: IMarker; timer: number } | null = null;
 
   private flashCommandLine(absoluteLine: number) {
     this.clearCommandFlash();
@@ -307,19 +307,17 @@ export class TerminalController {
       return;
     }
     decoration.onRender((element) => element.classList.add("command-jump"));
-    const flash = { decoration, marker };
-    this.commandFlash = flash;
-    window.setTimeout(() => {
-      // A second jump replaced the flash; that one owns the cleanup.
-      if (this.commandFlash !== flash) return;
-      this.clearCommandFlash();
-    }, 1200);
+    const timer = window.setTimeout(() => this.clearCommandFlash(), 1200);
+    this.commandFlash = { decoration, marker, timer };
   }
 
   private clearCommandFlash() {
-    this.commandFlash?.decoration.dispose();
-    this.commandFlash?.marker.dispose();
+    const flash = this.commandFlash;
+    if (!flash) return;
     this.commandFlash = null;
+    window.clearTimeout(flash.timer);
+    flash.decoration.dispose();
+    flash.marker.dispose();
   }
 
   copyLastCommand(): boolean {
@@ -1324,8 +1322,8 @@ export class TerminalController {
       this.term.write("\x1b[?2026l\x1b[?25l");
       this.agentKeyPassthrough = false;
       this.clipboard.endSession();
-      this.commands.hidePopup();
-      this.commands.resetCommandTracking();
+      this.clearCommandFlash();
+      this.commands.endSession();
       // A reconnected shell starts over in its home directory; the old
       // report must not outlive the session it described.
       this.reported = null;
@@ -1657,14 +1655,15 @@ export class TerminalController {
   }
 
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
     this.backgroundWrites.dispose();
     document.removeEventListener("mousedown", this.clipboard.onSelectionMouseDown);
     window.removeEventListener("mouseup", this.clipboard.onSelectionMouseUp);
     this.host?.removeEventListener("mousemove", this.clipboard.onSelectionMouseMove, true);
-    this.commands.dropAnchor();
+    this.clearCommandFlash();
+    this.commands.endSession();
     this.lineGutter.resetTrimMarker();
-    this.commands.resetCommandTracking();
     if (this.transferNoticeTimer !== null) {
       window.clearTimeout(this.transferNoticeTimer);
       this.transferNoticeTimer = null;

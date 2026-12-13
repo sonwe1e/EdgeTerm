@@ -270,6 +270,27 @@ describe("terminal command activity", () => {
     expect(states).toEqual(["running", "complete", "running", "complete"]);
   });
 
+  it("discards unsettled command echoes on reconnect and records new input", async () => {
+    const commands: string[] = [];
+    const controller = createController([], commands);
+    controller.setSuggestions(true);
+    await write(controller, "alice@server:~$ ");
+    controller.term.input("old", true);
+    await write(controller, "old");
+    controller.term.input("\r", true);
+
+    controller.setLocked(true);
+    controller.setLocked(false);
+    await write(controller, "\r\x1b[2Kalice@server:~$ ");
+    controller.term.input("pwd", true);
+    await write(controller, "pwd");
+    controller.term.input("\r", true);
+    await write(controller, "\r\n/home/alice\r\nalice@server:~$ ");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(commands).toEqual(["pwd"]);
+  });
+
   it("does not record a full-screen program's own screen as a command", async () => {
     const states: string[] = [];
     const commands: string[] = [];

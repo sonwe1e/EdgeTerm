@@ -31,6 +31,7 @@ const COMMAND_HISTORY_LIMIT = 200;
 
 export class TerminalCommands {
   inputAnchor: InputAnchor | null = null;
+  private readonly pendingCaptures = new Map<number, IMarker>();
 
   /** Marker and prompt signature for detecting when the submitted command returns. */
   private commandMarker: IMarker | null = null;
@@ -383,7 +384,19 @@ export class TerminalCommands {
     return { command: this.lastCommandText, start: start.line, end: this.lastPrompt.line };
   }
 
-  resetCommandTracking() {
+  // A normal prompt can arrive before its echo capture fires. Only a
+  // session boundary invalidates every outstanding input row.
+  endSession() {
+    this.dropAnchor();
+    for (const [timer, marker] of this.pendingCaptures) {
+      window.clearTimeout(timer);
+      marker.dispose();
+    }
+    this.pendingCaptures.clear();
+    this.resetCommandTracking();
+  }
+
+  private resetCommandTracking() {
     this.commandMarker?.dispose();
     this.commandMarker = null;
     this.commandStartLine = -1;
@@ -582,7 +595,8 @@ export class TerminalCommands {
     }
 
     const snapshot = this.readInput(anchor);
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      this.pendingCaptures.delete(timer);
       const settled = this.context.disposed ? null : this.readInput(anchor);
       anchor.marker.dispose();
       const command = (settled ?? snapshot ?? "")
@@ -597,6 +611,7 @@ export class TerminalCommands {
       if (!this.context.disposed && this.context.suggestionsOn)
         this.context.callbacks.onCommand(command);
     }, 150);
+    this.pendingCaptures.set(timer, anchor.marker);
   }
 
   /**

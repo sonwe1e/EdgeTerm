@@ -12,10 +12,11 @@ import { TerminalController } from "./terminal";
 // for a command near the live end.
 const controllers: TerminalController[] = [];
 
-function createController(scrollback: number) {
+function createController(scrollback: number, onDispose?: () => void) {
   const controller = new TerminalController(
     "command-jump-test",
     {
+      onDispose,
       onData() {},
       onResize() {},
       onStatus() {},
@@ -50,6 +51,34 @@ afterEach(() => {
 });
 
 describe("command jumps", () => {
+  it("cancels replaced and pending highlights, including on repeated disposal", async () => {
+    const onDispose = vi.fn();
+    const controller = createController(200, onDispose);
+    await write(controller, "warning first\r\nwarning second\r\n$ ");
+    const scheduled = vi.spyOn(window, "setTimeout");
+    const cancelled = vi.spyOn(window, "clearTimeout");
+    try {
+      const jump = () => {
+        scheduled.mockClear();
+        expect(controller.jumpToWatchMark(-1)).toBe(true);
+        const index = scheduled.mock.calls.findIndex(([, delay]) => delay === 1200);
+        expect(index).toBeGreaterThanOrEqual(0);
+        return scheduled.mock.results[index].value;
+      };
+      const first = jump();
+      const second = jump();
+      expect(cancelled).toHaveBeenCalledWith(first);
+      expect(cancelled).not.toHaveBeenCalledWith(second);
+      controller.dispose();
+      controller.dispose();
+      expect(cancelled).toHaveBeenCalledWith(second);
+      expect(onDispose).toHaveBeenCalledTimes(1);
+    } finally {
+      scheduled.mockRestore();
+      cancelled.mockRestore();
+    }
+  });
+
   it("lands on the failed command after the scrollback trimmed", async () => {
     const controller = createController(200);
     // Fill the scrollback so the numbering has moved away from 1.
