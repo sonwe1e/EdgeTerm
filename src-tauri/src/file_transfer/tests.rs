@@ -646,6 +646,13 @@ fn recovery_refuses_foreign_checkpoints_and_keeps_files() {
             directory: false,
         }];
         write_journal(&root, "recover-refuse", &items, 0);
+        // Exercise the actual membership and path checks, not the earlier
+        // refusal of a checkpoint whose plan is missing.
+        local::save_json(
+            &root.join("recover-refuse/plan.json"),
+            &FrozenPlan { items: &items },
+        )
+        .unwrap();
         let key = checkpoint_key("recover-refuse", &items[0]);
         let foreign_item = Item {
             local: "/elsewhere".into(),
@@ -686,14 +693,82 @@ fn recovery_refuses_foreign_checkpoints_and_keeps_files() {
         let path = root.join("recover-refuse").join(format!("{}.json", cp.key));
         local::save_json(&path, &cp).unwrap();
         let manager = Transfers::with_root(root.clone());
-        assert!(
-            manager.read_persisted("recover-refuse").is_err(),
-            "{case} must be refused"
-        );
+        let error = manager
+            .read_persisted("recover-refuse")
+            .err()
+            .unwrap()
+            .to_string();
+        let reason = if case == "foreign-item" {
+            "not a row"
+        } else {
+            "partial paths"
+        };
+        assert!(error.contains(reason), "{case}: {error}");
         // Refusal claims nothing: journal and checkpoint are still there.
         assert!(root.join("recover-refuse/job.json").exists());
         assert!(path.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[test]
+fn recovery_round_trips_the_v2_plan_in_order_with_duplicates() {
+    let root = scratch();
+    let folder = Item {
+        local: "/src".into(),
+        remote: "/dst".into(),
+        upload: true,
+        directory: true,
+    };
+    let rows: Vec<_> = ["z", "子目录/b", "a", "z"]
+        .into_iter()
+        .map(|name| Item {
+            local: format!("/src/{name}"),
+            remote: format!("/dst/{name}"),
+            upload: true,
+            directory: false,
+        })
+        .collect();
+    let job = test_job(root.clone());
+    write_journal(&root, "journal", &[folder], 0);
+    job.save_plan(&rows).unwrap();
+    let encoded = std::fs::read(job.directory.join("plan.json")).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&encoded).unwrap(),
+        serde_json::json!({"items":rows})
+    );
+    let manager = Transfers::with_root(root.clone());
+    assert_eq!(manager.read_persisted("journal").unwrap().plan, Some(rows));
+    for invalid in ["{}", r#"{"items":null}"#, r#"{"items":[{}]}"#] {
+        std::fs::write(job.directory.join("plan.json"), invalid).unwrap();
+        assert!(manager.read_persisted("journal").is_err());
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+#[ignore = "in-memory comparison of recovery lookups; run with --release --ignored --nocapture"]
+fn benchmark_frozen_plan_membership() {
+    let plan: Vec<_> = (0..10_000)
+        .map(|n| Item {
+            local: format!("project/src/file-{n:05}"),
+            remote: format!("/dst/src/file-{n:05}"),
+            upload: true,
+            directory: false,
+        })
+        .collect();
+    let checkpoints = plan.clone();
+    for _ in 0..3 {
+        let start = Instant::now();
+        let scanned = checkpoints.iter().filter(|cp| plan.contains(cp)).count();
+        let scan = start.elapsed();
+        let start = Instant::now();
+        let rows = plan.iter().collect::<std::collections::HashSet<_>>();
+        let indexed = checkpoints.iter().filter(|cp| rows.contains(*cp)).count();
+        let lookup = start.elapsed();
+        assert_eq!(scanned, checkpoints.len());
+        assert_eq!(indexed, scanned);
+        eprintln!("10000 rows, membership only: scan={scan:?}, build and lookup={lookup:?}");
     }
 }
 

@@ -1,5 +1,12 @@
 use super::*;
 
+/// Serialize the existing plan envelope from a borrowed slice and decode
+/// directly into owned rows. Neither path needs a second JSON tree.
+#[derive(Serialize, Deserialize)]
+pub(super) struct FrozenPlan<T> {
+    pub items: T,
+}
+
 /// The only ids a journal directory may carry: 1–100 characters of ASCII
 /// alphanumerics and `-`. This excludes path separators, `..`, and every
 /// form of absolute or nested path, before any of them reach `join`.

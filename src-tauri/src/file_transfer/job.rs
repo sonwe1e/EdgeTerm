@@ -108,10 +108,7 @@ impl Job {
     /// files added or removed later never silently change what a resumed
     /// job claims to have done.
     pub fn save_plan(&self, items: &[Item]) -> TransferResult<()> {
-        local::save_json(
-            &self.directory.join("plan.json"),
-            &serde_json::json!({ "items": items }),
-        )
+        local::save_json(&self.directory.join("plan.json"), &FrozenPlan { items })
     }
     pub fn save(&self, checkpoint: &Checkpoint) -> TransferResult<()> {
         local::save_json(

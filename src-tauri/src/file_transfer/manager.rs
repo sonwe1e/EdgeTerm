@@ -477,15 +477,9 @@ impl Transfers {
         // re-plans from the top-level rows instead.
         let plan: Option<Vec<Item>> = match std::fs::read_to_string(directory.join("plan.json")) {
             Ok(text) => {
-                let parsed: serde_json::Value = serde_json::from_str(&text)
-                    .map_err(|e| AppError::new(format!("damaged transfer plan: {e}")))?;
-                let planned: Vec<Item> = serde_json::from_value(
-                    parsed
-                        .get("items")
-                        .cloned()
-                        .ok_or_else(|| AppError::new("damaged transfer plan: no items"))?,
-                )
-                .map_err(|e| AppError::new(format!("damaged transfer plan items: {e}")))?;
+                let FrozenPlan { items: planned }: FrozenPlan<Vec<Item>> =
+                    serde_json::from_str(&text)
+                        .map_err(|e| AppError::new(format!("damaged transfer plan: {e}")))?;
                 if planned
                     .iter()
                     .any(|item| item.directory || !checkpoint_belongs(item, &items))
@@ -514,6 +508,9 @@ impl Transfers {
         // derives. Anything else — a planted file, a saved path redirected
         // elsewhere — is not ours to claim.
         let mut checkpoints = HashMap::new();
+        // Build once on the first checkpoint. Keep the ordered plan for
+        // replay and compare whole rows, including direction and file kind.
+        let mut plan_index = None;
         let entries = std::fs::read_dir(&directory)
             .map_err(|e| AppError::new(format!("cannot read the transfer journal: {e}")))?;
         for entry in entries.flatten() {
@@ -544,7 +541,9 @@ impl Transfers {
                     "checkpoints exist without a saved plan; nothing was claimed",
                 ));
             };
-            if !plan.iter().any(|row| row == &cp.item) {
+            let rows = plan_index
+                .get_or_insert_with(|| plan.iter().collect::<std::collections::HashSet<_>>());
+            if !rows.contains(&cp.item) {
                 return Err(AppError::new(format!(
                     "checkpoint {stem} ({} → {}) is not a row of this journal's saved plan; nothing was claimed",
                     cp.item.local, cp.item.remote

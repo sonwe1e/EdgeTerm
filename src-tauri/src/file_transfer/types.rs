@@ -84,7 +84,7 @@ impl From<Failure> for AppError {
 }
 
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "bindings", serde(rename = "TransferItem"))]
 pub struct Item {
