@@ -18,6 +18,13 @@ const custom = new Map([
     { directory: "terminal-typing", run: (page) => measureTyping(page, process.argv.slice(4)) },
   ],
   [
+    "--typing-tui",
+    {
+      directory: "terminal-typing-tui",
+      run: (page) => measureTyping(page, process.argv.slice(4), true),
+    },
+  ],
+  [
     "--workspace",
     {
       directory: "terminal-workspace",
@@ -35,7 +42,7 @@ const custom = new Map([
 ]).get(flag);
 if (!/^[a-z0-9-]+$/.test(name) || (process.argv.length > 3 && !custom)) {
   console.error(
-    "usage: node scripts/check-multiterminal-output.mjs <new-results-name> [--typing [trace.json ...] | --workspace [idle-seconds [cycles]] | --lifecycle [rounds]]",
+    "usage: node scripts/check-multiterminal-output.mjs <new-results-name> [--typing [trace.json ...] | --typing-tui [trace.json ...] | --workspace [idle-seconds [cycles]] | --lifecycle [rounds]]",
   );
   process.exit(2);
 }
@@ -103,6 +110,9 @@ window.measureOutput = async (mode) => {
   // A message task breaks nested timer clamping without pacing the producer.
   const burst = mode.endsWith('-burst');
   const styled = mode === 'styled-burst';
+  const mixed = mode === 'mixed-burst';
+  // Full repaint with a stable transcript and six live progress rows.
+  const transcript = n => '\\x1b[38;2;80;160;224m工作区\\x1b[0m host 10.0.0.1 GET /api/items 已完成 ' + n;
   const channel = new MessageChannel();
   const yieldTask = () => new Promise(resolve => {
     channel.port1.onmessage = () => resolve();
@@ -120,7 +130,7 @@ window.measureOutput = async (mode) => {
     const row = 'message ' + batch + ' host 10.0.0.1 GET /api/items completed with synthetic text';
     const payload = mode === 'normal-scroll'
       ? (row + '\\r\\n').repeat(lines)
-      : '\\x1b[H' + Array.from({ length: lines }, (_, n) => '\\x1b[2K' + row + ' row ' + n + '\\r\\n').join('');
+      : '\\x1b[H' + Array.from({ length: lines }, (_, n) => '\\x1b[2K' + (mixed && n < 18 ? transcript(n) : row) + ' row ' + n + '\\r\\n').join('');
     const bytes = encoder.encode(styled ? '\\x1b[38;2;80;160;224m' + payload + '\\x1b[0m' : payload);
     const round = performance.now();
     await Promise.all(items.map(({ controller }) => write(controller, bytes)));
@@ -141,6 +151,15 @@ window.measureOutput = async (mode) => {
     }
     const row = lines.findIndex(line => line.includes('message ' + (batches - 1)));
     if (row < 0) return false;
+    if (mixed) {
+      for (let n = 0; n < 18; n++) {
+        const line = buf.getLine(buf.viewportY + n);
+        if (!lines[n].endsWith('已完成 ' + n + ' row ' + n) ||
+            line?.getCell(0)?.getFgColor() !== 0x50a0e0 ||
+            (controller === items[0].controller && line?.getCell(12)?.getFgColor() !== 0x5fd7c0))
+          return false;
+      }
+    }
     if (styled && buf.getLine(buf.viewportY + row)?.getCell(0)?.getFgColor() !== 0x50a0e0) return false;
     return true;
   });
@@ -182,7 +201,14 @@ try {
   const samples = custom ? await custom.run(page) : [];
   for (const mode of custom
     ? []
-    : ["normal-scroll", "alternate-redraw", "alternate-idle", "plain-burst", "styled-burst"]) {
+    : [
+        "normal-scroll",
+        "alternate-redraw",
+        "alternate-idle",
+        "plain-burst",
+        "styled-burst",
+        "mixed-burst",
+      ]) {
     for (let i = 0; i < 3; i++) {
       samples.push(await page.evaluate((scenario) => window.measureOutput(scenario), mode));
     }
@@ -194,7 +220,7 @@ try {
     browser: browser.version(),
     channel: process.env.PERF_BROWSER || "msedge",
     scope:
-      flag === "--typing"
+      flag === "--typing" || flag === "--typing-tui"
         ? "Simulated keystrokes and local echo or recorded responses, headless browser with simulated IPC. No model, network or native process timing."
         : "Synthetic streams; headless browser only. Timings include instrumentation and are not native or OpenCode measurements.",
     samples,

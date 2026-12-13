@@ -5,7 +5,7 @@ import path from "node:path";
 // Never persist terminal contents in the result.
 const keys = "please review test shell output " + "sample ".repeat(5) + "edgeprobe";
 
-export async function measureTyping(page, files) {
+export async function measureTyping(page, files, tui = false) {
   const traces = [
     {
       mode: "echo",
@@ -24,19 +24,19 @@ export async function measureTyping(page, files) {
   }
   const samples = [];
   for (const trace of traces) {
-    for (const hidden of [0, 5]) {
+    for (const hidden of tui ? [5] : [0, 5]) {
       for (let run = 0; run < 3; run++)
-        samples.push(await page.evaluate(replay, { ...trace, keys, hidden }));
+        samples.push(await page.evaluate(replay, { ...trace, keys, hidden, tui }));
     }
   }
   for (const hidden of [1, 5]) {
     for (let run = 0; run < 3; run++)
-      samples.push(await page.evaluate(replay, { ...traces[0], hidden, drain: true }));
+      samples.push(await page.evaluate(replay, { ...traces[0], hidden, tui, drain: true }));
   }
   return samples;
 }
 
-async function replay({ mode, frames, keys, hidden, drain }) {
+async function replay({ mode, frames, keys, hidden, tui, drain }) {
   const { TerminalController, callbacks, nextFrame } = window.fixture;
   const stage = document.getElementById("stage");
   stage.style.width = "980px";
@@ -83,11 +83,48 @@ async function replay({ mode, frames, keys, hidden, drain }) {
   await write(front, initial);
   await nextFrame();
   await nextFrame();
-  const logs = replies.map((_, i) =>
-    encoder.encode(
-      ("log " + i + " host 10.0.0.1 GET /api/items completed with synthetic text\r\n").repeat(512),
-    ),
-  );
+  // Saturate hidden parsers with cursor addressing, color changes and wide text.
+  const burst = tui && !drain ? 3 : 1;
+  if (tui) {
+    const enter = encoder.encode("\x1b[?1049h");
+    await Promise.all(others.map(({ controller }) => write(controller, enter)));
+  }
+  const screen = (i) =>
+    Array.from(
+      { length: 34 },
+      (_, row) =>
+        "\x1b[" +
+        (row + 1) +
+        ";1H\x1b[2K" +
+        "\x1b[38;2;80;160;224m任务\x1b[0m".repeat(24) +
+        " frame " +
+        i +
+        " row " +
+        row,
+    ).join("");
+  const logs = tui
+    ? Array.from({ length: replies.length * burst }, (_, i) => encoder.encode(screen(i)))
+    : replies.map((_, i) =>
+        encoder.encode(
+          ("log " + i + " host 10.0.0.1 GET /api/items completed with synthetic text\r\n").repeat(
+            512,
+          ),
+        ),
+      );
+  function screenMatches(controller) {
+    const buf = controller.term.buffer.active;
+    return (
+      buf.type === "alternate" &&
+      Array.from({ length: 34 }, (_, i) => {
+        const row = buf.getLine(i);
+        return (
+          row?.getCell(0)?.getFgColor() === 0x50a0e0 &&
+          row.translateToString(true) ===
+            "任务".repeat(24) + " frame " + (logs.length - 1) + " row " + i
+        );
+      }).every(Boolean)
+    );
+  }
   const dispose = () => {
     for (const { controller, slot, off } of items) {
       off();
@@ -131,6 +168,7 @@ async function replay({ mode, frames, keys, hidden, drain }) {
     cancelAnimationFrame(frame);
     const backgroundBytes = hidden * logs.reduce((n, b) => n + b.length, 0);
     const lastText = others.map(({ controller }) => {
+      if (tui) return screenMatches(controller);
       const buf = controller.term.buffer.normal;
       const lines = logs.length * 512;
       if (
@@ -206,7 +244,17 @@ async function replay({ mode, frames, keys, hidden, drain }) {
     // Start a burst ahead of the input task. Drain each burst before the
     // next one so fast machines never get a different amount of work.
     const queued = performance.now();
-    const pending = others.map(({ controller }) => write(controller, logs[i]));
+    const pending = others.map(({ controller }) => {
+      if (!tui) return write(controller, logs[i]);
+      let next = 0;
+      return Promise.all(
+        logs.slice(i * burst, (i + 1) * burst).map((bytes, n) =>
+          write(controller, bytes).then(() => {
+            if (next++ !== n) throw new Error("Out-of-order TUI output credit");
+          }),
+        ),
+      );
+    });
     await new Promise((resolve) => setTimeout(resolve, 0));
     const sent = performance.now();
     dispatch.push(sent - queued);
@@ -244,6 +292,7 @@ async function replay({ mode, frames, keys, hidden, drain }) {
       { length: controller.term.rows },
       (_, row) => buf.getLine(buf.viewportY + row)?.translateToString(true) ?? "",
     );
+    if (i && tui) return screenMatches(controller);
     if (i) return rows.some((row) => row.includes("log " + (keys.length - 1) + " host"));
     // OpenCode wraps the draft inside a bordered editor.
     return rows
