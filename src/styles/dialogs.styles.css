@@ -1126,6 +1126,48 @@ dialog.dialog-backdrop.is-fallback[open] {
   width: min(420px, calc(100vw - 40px));
 }
 
+.persistent-dialog {
+  width: min(460px, calc(100vw - 40px));
+  max-height: calc(100vh - 40px);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.persistent-list {
+  display: grid;
+  flex-shrink: 0;
+  gap: var(--sp-4);
+  max-height: 34vh;
+  overflow-y: auto;
+}
+
+.persistent-dialog .session-field-hint {
+  display: block;
+  margin-top: var(--sp-6);
+  white-space: normal;
+}
+
+.persistent-list .btn {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.65fr) auto;
+  text-align: left;
+  gap: var(--sp-8);
+  color: var(--accent);
+}
+
+.persistent-list strong,
+.persistent-list span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--fg);
+  font-family: var(--font-mono);
+}
+
+.persistent-list span {
+  color: var(--fg-dim);
+}
+
 .confirm-dialog-body {
   gap: var(--sp-6);
   line-height: 1.5;

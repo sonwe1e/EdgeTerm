@@ -105,6 +105,92 @@ fn profile_from_env(var: &str) -> SessionProfile {
     profile
 }
 
+/// Requires a disposable OpenSSH account with tmux. Drop the entire first
+/// transport, then check both the live shell and its in-memory variable.
+#[tokio::test]
+#[ignore = "needs EDGETERM_TEST_TARGET and EDGETERM_TEST_KEY on isolated OpenSSH"]
+async fn tmux_reconnects_to_the_original_pty() {
+    let profile = profile_from_env("EDGETERM_TEST_TARGET");
+    let scratch = KnownHosts::new();
+    let connect = || {
+        super::test_transport(
+            profile.host.as_deref().unwrap(),
+            profile.port.unwrap(),
+            profile.username.as_deref().unwrap(),
+            profile.private_key_path.as_deref().unwrap(),
+            scratch.path(),
+        )
+    };
+    let mut target = super::TmuxTarget {
+        name: format!("check-{}", uuid::Uuid::new_v4().simple()),
+        create: true,
+    };
+    async fn read_until(conn: &mut super::SshConnection, marker: &str) {
+        let mut output = Vec::new();
+        let seen = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                match conn.channel.wait().await {
+                    Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                        output.extend_from_slice(&data);
+                        if output.windows(marker.len()).any(|w| w == marker.as_bytes()) {
+                            return true;
+                        }
+                    }
+                    Some(ChannelMsg::Eof | ChannelMsg::Close) | None => return false,
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap_or(false);
+        assert!(
+            seen,
+            "missing {marker:?}: {:?}",
+            String::from_utf8_lossy(&output)
+        );
+    }
+    let mut first = connect_on(connect().await, &profile, Some(&target))
+        .await
+        .unwrap();
+    read_until(&mut first, "\x1b[?1049h").await;
+    first
+        .channel
+        .data_bytes(b"ET_PROBE=4367; echo ready-$ET_PROBE\r".to_vec())
+        .await
+        .unwrap();
+    read_until(&mut first, "ready-4367").await;
+    drop(first);
+    let next = connect().await;
+    let rows = super::persistent_sessions(next.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(rows.iter().any(|row| row.name == target.name));
+    target.create = false;
+    let mut resumed = connect_on(next.clone(), &profile, Some(&target))
+        .await
+        .unwrap();
+    read_until(&mut resumed, "\x1b[?1049h").await;
+    resumed
+        .channel
+        .data_bytes(b"echo resumed-$ET_PROBE\r".to_vec())
+        .await
+        .unwrap();
+    read_until(&mut resumed, "resumed-4367").await;
+    resumed
+        .channel
+        .data_bytes(b"exit\r".to_vec())
+        .await
+        .unwrap();
+    read_until(&mut resumed, "[exited]").await;
+    assert!(!super::persistent_sessions(next)
+        .await
+        .unwrap()
+        .unwrap()
+        .iter()
+        .any(|row| row.name == target.name));
+}
+
 /// End-to-end check of a tunnelled connection against real servers, so
 /// it is ignored by default. Run it with
 /// `EDGETERM_TEST_JUMP=user@host:port EDGETERM_TEST_TARGET=user@host:port
@@ -155,7 +241,7 @@ async fn shell_and_sftp_open_through_a_jump_host() {
     // A shell through the tunnel: what the shell prints comes back. The
     // marker is computed so the echoed command line cannot match it.
     let transport = through_jump(&target, &jump, &prompter, scratch.path()).await;
-    let mut conn = connect_on(transport, &target)
+    let mut conn = connect_on(transport, &target, None)
         .await
         .expect("shell through the jump host");
     conn.channel
@@ -589,10 +675,10 @@ async fn a_duplicated_session_is_another_channel_of_the_same_connection() {
     let profile = profile_for(address);
 
     let transport = transport_to(address, file.path()).await;
-    let first = open_shell(transport.clone(), &profile)
+    let first = open_shell(transport.clone(), &profile, None)
         .await
         .expect("the first shell");
-    let second = connect_on(transport.clone(), &profile)
+    let second = connect_on(transport.clone(), &profile, None)
         .await
         .expect("a second shell on the same connection");
 
@@ -608,7 +694,7 @@ async fn a_duplicated_session_is_another_channel_of_the_same_connection() {
     // than where the tab says is worse than logging in again.
     let mut elsewhere = profile.clone();
     elsewhere.host = Some("10.0.0.9".into());
-    let refused = match connect_on(transport.clone(), &elsewhere).await {
+    let refused = match connect_on(transport.clone(), &elsewhere, None).await {
         Ok(_) => panic!("a profile for another server was let onto this connection"),
         Err(error) => error.to_string(),
     };
@@ -2400,9 +2486,9 @@ async fn real_workspace_directories_restore_and_stay_separate_on_shared_transpor
     }
     let mut profile = crate::tests::profile(SessionKind::Ssh);
     profile.cwd = Some(first_path.clone());
-    let first = open_shell(transport.clone(), &profile).await.unwrap();
+    let first = open_shell(transport.clone(), &profile, None).await.unwrap();
     profile.cwd = Some(second_path.clone());
-    let second = open_shell(transport.clone(), &profile).await.unwrap();
+    let second = open_shell(transport.clone(), &profile, None).await.unwrap();
     async fn wait_cwd(transport: &Arc<SharedTransport>, token: &str, path: &str) {
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
@@ -2427,7 +2513,7 @@ async fn real_workspace_directories_restore_and_stay_separate_on_shared_transpor
     wait_cwd(&transport, &second.cwd_token, &second_path).await;
     // A deleted starting directory still opens a shell at home.
     profile.cwd = Some(format!("{root}/gone"));
-    let fallback = open_shell(transport.clone(), &profile).await.unwrap();
+    let fallback = open_shell(transport.clone(), &profile, None).await.unwrap();
     wait_cwd(&transport, &fallback.cwd_token, &home).await;
     for connection in [&first, &second, &fallback] {
         connection.channel.close().await.unwrap();

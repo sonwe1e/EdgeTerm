@@ -3,6 +3,19 @@ use std::future::Future;
 use super::*;
 use crate::diagnostics::Request;
 
+#[tauri::command]
+#[cfg_attr(feature = "bindings", specta::specta)]
+pub async fn list_tmux_sessions(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<Vec<session::ssh::TmuxSession>>> {
+    let transport = state
+        .ssh_transports
+        .get(&id)
+        .ok_or_else(|| AppError::new("SSH connection is unavailable"))?;
+    session::ssh::persistent_sessions(transport).await
+}
+
 /// The SSH connection a new session asked to share, when the session named
 /// still has one and it is still up. `None` means the session opens its own:
 /// a connection that went down in the meantime has nothing left to share.
@@ -29,6 +42,7 @@ pub async fn open_session(
     reuse_session_id: Option<String>,
     auto_reuse: Option<bool>,
     default_shell: Option<String>,
+    tmux: Option<session::ssh::TmuxTarget>,
     // The raw channel this session's terminal bytes stream out on, opened by
     // the same invoke that opens the session; see OutputPump. File sessions
     // (FTP, SFTP) never write to it.
@@ -54,6 +68,7 @@ pub async fn open_session(
             reuse_session_id,
             auto_reuse,
             default_shell,
+            tmux,
             on_output,
             output_token,
             &request,
@@ -104,6 +119,7 @@ async fn open_session_inner(
     reuse_session_id: Option<String>,
     auto_reuse: Option<bool>,
     default_shell: Option<String>,
+    tmux: Option<session::ssh::TmuxTarget>,
     on_output: Channel<InvokeResponseBody>,
     output_token: String,
     request: &Request,
@@ -111,6 +127,13 @@ async fn open_session_inner(
     // A profile may arrive by id (from the tree) or inline (quick connect).
     let mut profile = if !profile.id.is_empty() {
         match state.store.get(&profile.id)? {
+            // Reopening an old tab must not attach its named shell to
+            // another account after an edit or profile import.
+            Some(saved)
+                if tmux.is_some() && !session::ssh::same_ssh_destination(&saved, &profile) =>
+            {
+                return Err(err("SSH destination changed since the terminal was opened"));
+            }
             // Prefer a secret supplied by the dialog over the saved credential.
             Some(saved) => merge_secrets(saved, profile),
             None => profile,
@@ -119,6 +142,12 @@ async fn open_session_inner(
         profile
     };
 
+    if let Some(target) = &tmux {
+        if profile.kind != SessionKind::Ssh {
+            return Err(err("persistent terminals require SSH"));
+        }
+        target.validate()?;
+    }
     session::proxy::validate(&profile)?;
     apply_default_shell(&mut profile, default_shell);
     let prompter = AuthPrompter::ui(&app, &state.auth_prompts, &id);
@@ -220,7 +249,7 @@ async fn open_session_inner(
                         "opening another shell channel on the shared connection",
                     );
                     Some(
-                        session::ssh::connect_on(transport, &profile)
+                        session::ssh::connect_on(transport, &profile, tmux.as_ref())
                             .await
                             .map_err(|e| {
                                 AppError::connection_failed(format!(
@@ -245,14 +274,22 @@ async fn open_session_inner(
                         {
                             session::reuse::TransportOutcome::Ready(transport, reused) => {
                                 info.shared_connection = reused;
-                                session::ssh::connect_on(transport, &profile).await?
+                                session::ssh::connect_on(transport, &profile, tmux.as_ref()).await?
                             }
                             session::reuse::TransportOutcome::HostKeyChanged(change) => {
                                 return Ok(OpenSessionOutcome::HostKeyChanged { change })
                             }
                         }
                     } else {
-                        match session::ssh::connect(&profile, &jumps, &prompter, request).await? {
+                        match session::ssh::connect(
+                            &profile,
+                            &jumps,
+                            &prompter,
+                            request,
+                            tmux.as_ref(),
+                        )
+                        .await?
+                        {
                             ConnectOutcome::Ready(conn) => conn,
                             // Nothing was opened; the user decides whether to trust
                             // the new key and the frontend retries with the same

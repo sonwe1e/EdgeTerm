@@ -26,6 +26,7 @@ import { reopenClosedTab } from "../actions";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { Icon } from "./icons";
 import { AgentTabActions } from "./AgentTabActions";
+import { PersistentTerminalDialog } from "./PersistentTerminalDialog";
 import { useAccelerator } from "./TerminalPane";
 
 /** Pointer travel before a press on a tab turns into a drag. */
@@ -212,6 +213,8 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
   // Which tab's name is being edited, and whether the escape key asked for
   // the old one back (blur commits, so cancel has to be remembered).
   const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [persistentId, setPersistentId] = useState<string | null>(null);
+  const closePersistent = useCallback(() => setPersistentId(null), []);
   const renameCancel = useRef(false);
   // The strip captures the pointer for its drag, so the browser's own
   // dblclick is not reliable here: the second press within this window is
@@ -490,6 +493,15 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
               icon: "copy",
               action: () =>
                 void (canDuplicateSshChannel(tab) ? duplicateSshChannel(id) : duplicateSession(id)),
+            } satisfies MenuItem,
+          ]
+        : []),
+      ...(tab && canDuplicateSshChannel(tab)
+        ? [
+            {
+              label: t("tmux.menu"),
+              icon: "history",
+              action: () => setPersistentId(id),
             } satisfies MenuItem,
           ]
         : []),
@@ -1061,6 +1073,7 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
         />
       )}
 
+      {persistentId && <PersistentTerminalDialog id={persistentId} onClose={closePersistent} />}
       {tabMenu && (
         <ContextMenu
           x={tabMenu.x}

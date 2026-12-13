@@ -1,4 +1,4 @@
-import { sameConnectionIdentity } from "./connectionIdentity";
+import { connectionIdentity, sameConnectionIdentity } from "./connectionIdentity";
 import {
   connectSession,
   ensureController,
@@ -78,7 +78,10 @@ export function restoreWorkspace(snapshot: WorkspaceSnapshot): Tab[] {
   const tabs: Tab[] = snapshot.tabs.map((saved) => {
     const profile =
       profiles.find((profile) => profile.id && profile.id === saved.profile.id) ?? saved.profile;
+    const changed =
+      !!saved.tmuxName && connectionIdentity(profile) !== connectionIdentity(saved.profile);
     return {
+      tmuxName: changed ? undefined : saved.tmuxName,
       info: pendingSessionInfo(idMap.get(saved.id)!, profile),
       profile,
       number: saved.number,
@@ -92,7 +95,7 @@ export function restoreWorkspace(snapshot: WorkspaceSnapshot): Tab[] {
       // A tab the reader had disconnected comes back disconnected: dialling it
       // again logs in — and may ask for a password or an MFA code — without
       // being asked.
-      state: saved.paused ? "closed" : "connecting",
+      state: saved.paused || changed ? "closed" : "connecting",
       commandActivity: "idle",
       activityKind: "command",
     };

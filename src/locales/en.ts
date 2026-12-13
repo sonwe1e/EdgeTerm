@@ -1245,6 +1245,23 @@ export const en = {
   "tab.closeRight": "Close to the Right",
   "tab.closeAll": "Close All",
   "tab.saveSession": "Save Session…",
+  "tmux.menu": "Persistent Terminals…",
+  "tmux.title": "Persistent terminals · tmux",
+  "tmux.create": "New Terminal",
+  "tmux.restore": "Resume",
+  "tmux.attached": "Open active",
+  "tmux.name": "New terminal name",
+  "tmux.hint":
+    "Start Pi, OpenCode or any command in a new terminal. Reconnect the tab to resume after a disconnect.",
+  "tmux.missing": "tmux is unavailable on this SSH server. Ordinary SSH terminals still work.",
+  "tmux.invalid":
+    "Use 1–48 letters (A–Z, a–z), digits, hyphens or underscores. Start with a letter or digit.",
+  "tmux.conflict": "This name is in use. Select the terminal above to resume it.",
+  "tmux.exit":
+    "Closing a tab leaves the shell running. To end it, quit the program and type exit in the shell. Login scripts are skipped.",
+  "tmux.close": "The remote tmux session will keep running. Resume it from the SSH tab menu.",
+  "tmux.changed":
+    "The SSH destination has changed. Open the original host to resume this terminal.",
   "tab.duplicateSsh": "Duplicate SSH Channel",
   "tab.duplicate": "Duplicate Session",
   "tab.closeSession": "Close session",

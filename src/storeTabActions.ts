@@ -99,7 +99,7 @@ export const createTabActions: StateCreator<
 > = (set, get) => ({
   closedTabs: [],
   zoomedPaneId: null,
-  addTab(info, profile, state = "connected") {
+  addTab(info, profile, state = "connected", tmuxName) {
     const { tabs, panes, activePaneId } = get();
     const taken = new Set(tabs.map((tab) => tab.number));
     let number = 1;
@@ -111,6 +111,7 @@ export const createTabActions: StateCreator<
     let ordinal = 0;
     while (ordinals.has(ordinal)) ordinal += 1;
     const tab: Tab = {
+      tmuxName,
       info,
       profile,
       number,
@@ -191,6 +192,7 @@ export const createTabActions: StateCreator<
           ? pushClosedTab(current.closedTabs, {
               info: closingTab.info,
               profile: closingTab.profile,
+              tmuxName: closingTab.tmuxName,
               title: closingTab.title,
               paneId: closingTab.paneId,
             })

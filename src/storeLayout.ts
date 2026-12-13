@@ -13,9 +13,12 @@ export const sessionKey = (info: SessionInfo): string => info.profileId ?? info.
  * name plus its ordinal. A custom name replaces the ordinal suffix too — the
  * point of naming a tab is to stop guessing which of the two it is.
  */
-export const tabTitle = (tab: Pick<Tab, "info" | "ordinal"> & { title?: string }): string => {
+export const tabTitle = (
+  tab: Pick<Tab, "info" | "ordinal"> & { title?: string; tmuxName?: string },
+): string => {
   const custom = tab.title?.trim();
   if (custom) return custom;
+  if (tab.tmuxName) return `${tab.info.name} · ${tab.tmuxName}`;
   return tab.ordinal ? `${tab.info.name} (${tab.ordinal})` : tab.info.name;
 };
 

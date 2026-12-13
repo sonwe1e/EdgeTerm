@@ -22,6 +22,7 @@ import type {
 
 /** What a closed tab is remembered by, for "Reopen Closed Tab". */
 export interface ClosedTab {
+  tmuxName?: string;
   info: SessionInfo;
   profile: SessionProfile;
   /** The name the reader gave the tab, so reopening keeps it. */
@@ -34,6 +35,8 @@ export interface ClosedTab {
 export type ActivityKind = "command" | "ai";
 
 export interface Tab {
+  /** Remote tmux shell, independent of the local tab id and saved profile. */
+  tmuxName?: string;
   info: SessionInfo;
   /**
    * The profile the tab was opened with, secrets included, so the session
@@ -387,7 +390,12 @@ export interface AppStore {
   removeGroup: (id: string) => Promise<void>;
 
   /** Opens a tab in the active pane and focuses it. */
-  addTab: (info: SessionInfo, profile: SessionProfile, state?: SessionState) => void;
+  addTab: (
+    info: SessionInfo,
+    profile: SessionProfile,
+    state?: SessionState,
+    tmuxName?: string,
+  ) => void;
   updateTabInfo: (id: string, info: SessionInfo) => void;
   /**
    * Replaces a tab's own copy of the profile, for work that changes the

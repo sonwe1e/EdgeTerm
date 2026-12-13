@@ -52,6 +52,10 @@ impl Endpoint {
     }
 }
 
+pub(crate) fn same_ssh_destination(a: &SessionProfile, b: &SessionProfile) -> bool {
+    a.kind == b.kind && a.ask_username == b.ask_username && Endpoint::of(a) == Endpoint::of(b)
+}
+
 impl SharedTransport {
     pub fn forward_routes(&self) -> &crate::port_forward::ForwardRoutes {
         &self.forwards
@@ -763,6 +767,7 @@ pub async fn connect(
     jumps: &[SessionProfile],
     prompter: &AuthPrompter<'_>,
     request: &Request,
+    tmux: Option<&TmuxTarget>,
 ) -> Result<ConnectOutcome> {
     let transport = match connect_handle(
         profile,
@@ -780,7 +785,7 @@ pub async fn connect(
         }
     };
     Ok(ConnectOutcome::Ready(
-        open_shell(transport.share(profile), profile).await?,
+        open_shell(transport.share(profile), profile, tmux).await?,
     ))
 }
 
@@ -791,9 +796,10 @@ pub async fn connect(
 pub async fn connect_on(
     transport: Arc<SharedTransport>,
     profile: &SessionProfile,
+    tmux: Option<&TmuxTarget>,
 ) -> Result<SshConnection> {
     transport.carries(profile)?;
-    open_shell(transport, profile).await
+    open_shell(transport, profile, tmux).await
 }
 
 /// Requests one interactive shell — a channel with a PTY on it — of an
@@ -801,6 +807,7 @@ pub async fn connect_on(
 pub(super) async fn open_shell(
     transport: Arc<SharedTransport>,
     profile: &SessionProfile,
+    tmux: Option<&TmuxTarget>,
 ) -> Result<SshConnection> {
     let channel = transport.handle.channel_open_session().await?;
     channel
@@ -823,7 +830,9 @@ pub(super) async fn open_shell(
     if let Some(lang) = locale::ssh_lang(profile) {
         let _ = channel.set_env(false, "LANG", lang).await;
     }
-    if let Some(cwd) = profile.cwd.as_deref().filter(|cwd| !cwd.is_empty()) {
+    if let Some(target) = tmux {
+        channel.exec(true, target.command()?).await?;
+    } else if let Some(cwd) = profile.cwd.as_deref().filter(|cwd| !cwd.is_empty()) {
         let command = crate::session::start_directory::ssh_start_command(cwd, &cwd_token)?;
         channel.exec(true, command).await?;
     } else {

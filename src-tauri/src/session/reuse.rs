@@ -633,8 +633,12 @@ mod tests {
         let registry = ssh::SshTransports::default();
         registry.register("first", &first);
         registry.register("second", &second);
-        let channel1 = ssh::connect_on(first.clone(), &profile).await.unwrap();
-        let channel2 = ssh::connect_on(second.clone(), &profile).await.unwrap();
+        let channel1 = ssh::connect_on(first.clone(), &profile, None)
+            .await
+            .unwrap();
+        let channel2 = ssh::connect_on(second.clone(), &profile, None)
+            .await
+            .unwrap();
         registry.forget("first");
         drop(channel1);
         drop(first);

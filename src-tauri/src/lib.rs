@@ -488,6 +488,7 @@ pub fn run() {
             commands::git_branches,
             commands::git_mutate,
             commands::preview_image_file,
+            commands::list_tmux_sessions,
             commands::coding_agent_inspect,
             commands::start_port_forward,
             commands::list_port_forwards,

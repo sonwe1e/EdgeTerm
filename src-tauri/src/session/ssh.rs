@@ -39,6 +39,8 @@ mod algorithms;
 use algorithms::*;
 mod host_keys;
 pub use host_keys::*;
+mod tmux;
+pub use tmux::*;
 mod transport;
 pub use transport::*;
 mod shell;

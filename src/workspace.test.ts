@@ -109,6 +109,21 @@ afterEach(() => {
 });
 
 describe("workspace persistence", () => {
+  it("keeps independent tmux targets across new tab IDs and never follows an edited host", () => {
+    const saved = fixture();
+    saved.tabs[0].tmuxName = "pi-main";
+    saved.tabs[1].tmuxName = "opencode";
+    saved.tabs[2].tmuxName = "local";
+    const restored = restoreWorkspace(parseWorkspace(JSON.stringify(saved))!);
+    expect(restored.map((tab) => tab.tmuxName)).toEqual(["pi-main", "opencode", undefined]);
+    const next = parseWorkspace(JSON.stringify(snapshotWorkspace(useStore.getState())))!;
+    expect(next.tabs[0].tmuxName).toBe("pi-main");
+    useStore.setState({ profiles: [{ ...profile, host: "other" }] });
+    const changed = restoreWorkspace(next);
+    expect(changed[0].tmuxName).toBeUndefined();
+    expect(changed[0].state).toBe("closed");
+  });
+
   it("restores duplicates, tab order, pane selection, numbers and separate directories with fresh IDs", () => {
     useStore.setState({ profiles: [{ ...profile, password: "new-secret" }] });
     const tabs = restoreWorkspace(parseWorkspace(JSON.stringify(fixture()))!);

@@ -265,6 +265,7 @@ export const commands = {
 	gitHistory: (target: GitTarget, head: string) => __TAURI_INVOKE<GitCommit[]>("git_history", { target, head }),
 	gitBranches: (target: GitTarget) => __TAURI_INVOKE<string[]>("git_branches", { target }),
 	gitMutate: (target: GitTarget, action: GitAction) => __TAURI_INVOKE<null>("git_mutate", { target, action }),
+	listTmuxSessions: (id: string) => __TAURI_INVOKE<TmuxSession[] | null>("list_tmux_sessions", { id }),
 	codingAgentInspect: (id: string, tool: string) => __TAURI_INVOKE<AgentInstallation>("coding_agent_inspect", { id, tool }),
 	localHome: () => __TAURI_INVOKE<string>("local_home"),
 	/**
@@ -1848,6 +1849,12 @@ export type TextWrite = {
 export type Theme = "dark" | "light" |
 /**  The two palettes ported from serialX; see `ThemeMode` in `src/types.ts`. */
 "serialx-dark" | "serialx-light";
+
+export type TmuxSession = {
+	name: string,
+	attached: boolean,
+	program: string,
+};
 
 /**
  *  Display identity captured at submission, independent of the lifetime of a tab.

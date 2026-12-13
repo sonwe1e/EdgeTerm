@@ -26,7 +26,11 @@ export interface WorkspaceDirectories {
   local?: string;
 }
 
+export const validTmuxName = (name: unknown): name is string =>
+  typeof name === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/.test(name);
+
 interface SavedTab {
+  tmuxName?: string;
   id: string;
   profile: SessionProfile;
   number: number;
@@ -227,6 +231,8 @@ export function parseWorkspace(raw: string | null): WorkspaceSnapshot | null {
         number: claimSlot(numbers, item.number, 1),
         ordinal: claimSlot(siblings, item.ordinal, 0),
         title: workspaceTitle(item.title),
+        tmuxName:
+          profile.kind === "ssh" && validTmuxName(item.tmuxName) ? item.tmuxName : undefined,
         pinned: item.pinned === true ? true : undefined,
         paused: item.paused === true ? true : undefined,
         paneId: id(item.paneId) ? item.paneId : "root",
@@ -289,6 +295,7 @@ export function snapshotWorkspace(state: PaneState, localFilerPath?: string): Wo
         // Omitted entirely when unset, so workspaces without renamed tabs keep
         // the payload they had.
         title: workspaceTitle(tab.title),
+        tmuxName: tab.tmuxName,
         pinned: tab.pinned === true ? true : undefined,
         paused: tab.state === "closed" ? true : undefined,
         paneId: tab.paneId,

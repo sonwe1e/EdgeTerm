@@ -328,6 +328,22 @@ describe("connection attempt ownership", () => {
     expect(api.writeSession).toHaveBeenCalledWith(id, "ls -l");
   });
 
+  it("reattaches only the named terminal and drops keys typed during its handshake", async () => {
+    const id = "persistent";
+    ids.push(id);
+    const tab = makeTab(id, "connecting");
+    tab.tmuxName = "work-2";
+    tab.profile = { id, name: id, kind: "ssh", host: "server", username: "ops" };
+    tab.info.kind = "ssh";
+    useStore.setState({ tabs: [tab], activeId: id });
+    const controller = await ensureController(id);
+    press(controller, "y\r");
+    vi.mocked(api.openSession).mockResolvedValue({ status: "connected", info: tab.info });
+    await connectSession(id, tab.profile);
+    expect(vi.mocked(api.openSession).mock.calls[0][6]).toEqual({ name: "work-2", create: false });
+    expect(api.writeSession).not.toHaveBeenCalled();
+  });
+
   it("forgets keystrokes typed into an attempt that fails", async () => {
     const id = "typed-into-a-failed-connect";
     ids.push(id);

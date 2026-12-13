@@ -1,8 +1,8 @@
 import { createElement as h } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
-import { openSession } from "../actions";
+import { openSession, disconnectSession, reconnectSession, reopenClosedTab } from "../actions";
 import App from "../App";
 import { defaultShortcuts } from "../shortcuts";
 import { useStore } from "../store";
@@ -16,6 +16,8 @@ import "../styles.css";
  */
 
 const WRITES: { id: string; data: string }[] = [];
+const opens: Record<string, unknown>[] = [];
+let tmuxAvailable = true;
 /** Set to make the next write fail, the way a dead broker would. */
 let writeFails = false;
 let serial = 0;
@@ -25,7 +27,15 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
   transformCallback: () => ++serial,
   unregisterCallback() {},
   async invoke(command: string, args: Record<string, unknown>) {
+    if (command === "list_tmux_sessions")
+      return tmuxAvailable
+        ? [
+            { name: "pi-main", attached: false, program: "node" },
+            { name: "api", attached: true, program: "opencode" },
+          ]
+        : null;
     if (command === "open_session") {
+      opens.push(args);
       const profile = args.profile as { id: string; name: string; kind: string; host?: string };
       return {
         status: "connected",
@@ -82,12 +92,71 @@ describe("the command a profile runs after connecting", () => {
   beforeEach(() => {
     localStorage.clear();
     WRITES.length = 0;
+    opens.length = 0;
+    tmuxAvailable = true;
     useStore.setState({ ...initial, startupCommands: {} });
   });
 
   afterEach(async () => {
     await browserAfterEach();
     useStore.setState(initial, true);
+  });
+
+  it("creates, reconnects and reopens a persistent SSH tab without replaying login commands", async () => {
+    await freshWindow();
+    const source = await openSession({
+      id: "p4",
+      name: "box",
+      kind: "ssh",
+      host: "box.internal",
+      username: "ops",
+    });
+    useStore.getState().setStartupCommand("p4", "cd /srv/app");
+    const menu = async () => {
+      await userEvent.click(document.querySelector<HTMLElement>(`[data-tab-id="${source}"]`)!, {
+        button: "right",
+      });
+      await userEvent.click(page.getByText("Persistent Terminals…"));
+    };
+    tmuxAvailable = false;
+    await menu();
+    await expect.element(page.getByText(/tmux is unavailable/)).toBeVisible();
+    tmuxAvailable = true;
+    await userEvent.click(page.getByText("Retry", { exact: true }));
+    const input = page.getByRole("textbox", { name: "New terminal name" });
+    await expect.element(input).toBeVisible();
+    const create = page.getByRole("button", { name: "New Terminal", exact: true });
+    await userEvent.fill(input, "bad;name");
+    await expect.element(create).toBeDisabled();
+    await userEvent.fill(input, "pi-main");
+    await expect.element(create).toBeDisabled();
+    await userEvent.fill(input, "test-2");
+    const hint = document.querySelector<HTMLElement>(".persistent-dialog .session-field-hint")!;
+    expect(hint.scrollWidth).toBeLessThanOrEqual(hint.clientWidth);
+    await page.screenshot({ path: "./__screenshots__/startupCommand.browser.test.ts/tmux.png" });
+    await userEvent.click(create);
+    await until(() => opens.length === 2);
+    expect(opens[1]).toMatchObject({
+      reuseSessionId: source,
+      tmux: { name: "test-2", create: true },
+    });
+    const id = String(opens[1].sessionId);
+    await disconnectSession(id);
+    await reconnectSession(id);
+    expect(opens[2].tmux).toEqual({ name: "test-2", create: false });
+    await useStore.getState().closeTab(id);
+    await reopenClosedTab();
+    expect(opens[3].tmux).toEqual({ name: "test-2", create: false });
+    await menu();
+    await expect.element(page.getByText("pi-main", { exact: true })).toBeVisible();
+    useStore.getState().setLanguage("zh-CN");
+    await twoFrames();
+    await page.screenshot({ path: "./__screenshots__/startupCommand.browser.test.ts/tmux-zh.png" });
+    await userEvent.click(page.getByText("pi-main", { exact: true }));
+    await until(() => opens.length === 5);
+    expect(opens[4].tmux).toEqual({ name: "pi-main", create: false });
+    await wait(500);
+    expect(WRITES).toEqual([]);
   });
 
   it("types the stored command once the shell is connected", async () => {

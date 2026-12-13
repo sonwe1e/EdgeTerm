@@ -79,7 +79,7 @@ export function CloseSessionDialog({ tabs, onConfirm, onCancel }: Props) {
             )}
           </>
         )}
-        <span className="confirm-dialog-hint">{hint}</span>
+        <span className="confirm-dialog-hint">{single?.tmuxName ? t("tmux.close") : hint}</span>
       </div>
       <div className="dialog-footer confirm-dialog-footer">
         <span className="confirm-dialog-keys">

@@ -313,6 +313,7 @@ export const openSession = (
   reuseSessionId?: string,
   autoReuse = true,
   defaultShell?: string,
+  tmux?: { name: string; create: boolean },
 ) => {
   const output = new Channel<ArrayBuffer | number[]>();
   const outputToken = crypto.randomUUID();
@@ -334,6 +335,7 @@ export const openSession = (
     reuseSessionId: reuseSessionId ?? null,
     autoReuse,
     defaultShell: defaultShell ?? null,
+    ...(tmux && { tmux }),
   }).then(
     (outcome) => {
       if (outcome.status !== "connected") retireOutput(sessionId, outputToken);

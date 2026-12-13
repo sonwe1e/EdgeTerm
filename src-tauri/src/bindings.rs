@@ -104,6 +104,7 @@ fn export_bindings() {
             commands::git_history,
             commands::git_branches,
             commands::git_mutate,
+            commands::list_tmux_sessions,
             commands::coding_agent_inspect,
             commands::local_home,
             commands::session_cwd,

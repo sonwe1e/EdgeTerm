@@ -1,6 +1,6 @@
 import * as api from "./api";
 import { useAgents } from "./agents/model";
-import { sameConnectionIdentity } from "./connectionIdentity";
+import { connectionIdentity, sameConnectionIdentity } from "./connectionIdentity";
 import { errorInfo, errorText } from "./errorInfo";
 import { beginFileEditorOpen, isFileEditorOpenCurrent, openFileEditor } from "./fileEditor";
 import { beginGitOpen, isGitOpenCurrent, openGitWorkspace, pickGitFolder } from "./gitWorkspace";
@@ -309,6 +309,7 @@ export async function openSession(
   profile: SessionProfile,
   reuseSessionId?: string,
   attemptTabId?: string,
+  tmux?: { name: string; create: boolean },
 ): Promise<string | null> {
   const id = attemptTabId ?? newSessionId();
   if (isConnectionClosing(id)) return null;
@@ -325,7 +326,7 @@ export async function openSession(
     }));
     useStore.getState().setActive(id);
   } else {
-    useStore.getState().addTab(pendingSessionInfo(id, profile), profile, "connecting");
+    useStore.getState().addTab(pendingSessionInfo(id, profile), profile, "connecting", tmux?.name);
   }
   // Cancellation can happen during the first lazy terminal import, before
   // connectSession has a backend attempt to retire. Reserve its intent now.
@@ -340,7 +341,7 @@ export async function openSession(
   ) {
     return null;
   }
-  return connectSession(id, profile, reuseSessionId);
+  return connectSession(id, profile, reuseSessionId, tmux?.create);
 }
 
 /**
@@ -363,7 +364,12 @@ export async function reopenClosedTab(paneId?: string): Promise<string | null> {
   const pane = paneId && store.panes.some((item) => item.id === paneId) ? paneId : undefined;
   if (pane) store.setActivePane(pane);
   const before = new Set(store.tabs.map((item) => item.info.id));
-  const opened = await openSession(closed.profile);
+  const opened = await openSession(
+    closed.profile,
+    undefined,
+    undefined,
+    closed.tmuxName ? { name: closed.tmuxName, create: false } : undefined,
+  );
   // The id is the caller's answer, but a connect that fails still leaves its
   // tab: the name has to go on whichever tab this call created.
   const id =
@@ -389,6 +395,24 @@ export async function duplicateSshChannel(id: string): Promise<string | null> {
   // the user last worked in; openSession opens into the active one.
   store.setActivePane(tab.paneId);
   return openSession(tab.profile, tab.info.id);
+}
+
+export function openPersistentTerminal(id: string, name: string, create: boolean) {
+  const store = useStore.getState();
+  const tab = store.tabs.find((item) => item.info.id === id);
+  if (!tab || !canDuplicateSshChannel(tab)) return;
+  const existing = store.tabs.find(
+    (item) => item.tmuxName === name && sameConnectionIdentity(item.profile, tab.profile),
+  );
+  if (existing && !create) {
+    store.setActive(existing.info.id);
+    if (existing.state === "closed" || existing.state === "error") {
+      void reconnectSession(existing.info.id);
+    }
+    return;
+  }
+  store.setActivePane(tab.paneId);
+  void openSession(tab.profile, id, undefined, { name, create });
 }
 
 /** Whether `tab` has a live SSH connection to open another channel on. */
@@ -569,12 +593,17 @@ export async function connectSession(
   id: string,
   profile: SessionProfile,
   reuseSessionId?: string,
+  createTmux = false,
 ): Promise<string | null> {
   const store = useStore.getState();
   const pending = store.tabs.find((item) => item.info.id === id);
   if (isConnectionClosing(id)) return null;
   if (!pending) {
     disposeController(id);
+    return null;
+  }
+  if (pending.tmuxName && connectionIdentity(pending.profile) !== connectionIdentity(profile)) {
+    failSession(id, t("tmux.changed"), false);
     return null;
   }
   const label = tabTitle(pending);
@@ -646,6 +675,7 @@ export async function connectSession(
         reuseSessionId,
         useStore.getState().sshAutoReuse,
         profile.kind === "local" ? useStore.getState().defaultShell.trim() || undefined : undefined,
+        pending.tmuxName ? { name: pending.tmuxName, create: createTmux } : undefined,
       )
       .catch((error: unknown) => {
         handshake.cancelled = errorInfo(error).code === "cancelled";
@@ -711,14 +741,20 @@ export async function connectSession(
     // Whatever was typed while the handshake ran goes out now that there is a
     // session to receive it.
     const typedWhileConnecting = takePendingInput(id);
-    if (typedWhileConnecting) {
+    // A reattached process may be waiting for an approval or other input.
+    if (typedWhileConnecting && !pending.tmuxName) {
       void api.writeSession(id, typedWhileConnecting).catch(() => undefined);
     }
 
     // The profile's own first command, after whatever the reader already typed:
     // a login script is a starting point, not a queue jumper.
     const startupCommand = useStore.getState().startupCommands[profile.id];
-    if (startupCommand && !typedWhileConnecting && (info.kind === "ssh" || info.kind === "local")) {
+    if (
+      !pending.tmuxName &&
+      startupCommand &&
+      !typedWhileConnecting &&
+      (info.kind === "ssh" || info.kind === "local")
+    ) {
       scheduleStartupCommand(id, startupCommand);
     }
 

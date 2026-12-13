@@ -98,6 +98,18 @@ The two SSH fixtures use the WebView2 target above and dedicated local OpenSSH u
 
 **Windows Pi 1.4.0 mouse repair.** `patch-pi-windows-mouse.mjs` changes the local package selected by `EDGETERM_PI_ROOT`. It checks the version and source of both the SDK and bundled npm entry, and keeps `.edgeterm-windows-mouse.bak` originals. Restart Pi after applying the repair. Use `--restore` to undo. The separate `fullscreenExitOutput: "resume-hint"` preference controls normal exit replay. [Terminal input findings](../docs/terminal-input-fixes.zh-CN.md)
 
+## Persistent terminal recovery (opt-in OpenSSH test)
+
+Use an isolated account with a POSIX shell, tmux in the non-interactive SSH path and an unused `edgeterm` tmux socket. The test opens a named terminal, sets an in-memory shell variable, drops the transport, logs in again and verifies that the variable survived. It then exits that shell and checks the remote listing. If interrupted, inspect `tmux -L edgeterm list-sessions` on the test account for the `check-` session.
+
+```powershell
+$env:EDGETERM_TEST_TARGET = 'edgeterm@127.0.0.1:2222'
+$env:EDGETERM_TEST_KEY = 'C:\bench\disposable-test-key'
+./dev.ps1 test:rust tmux_reconnects_to_the_original_pty '--' '--ignored'
+```
+
+For an interactive check, start Pi or OpenCode in a new persistent terminal, type a unique draft without pressing Enter, disconnect and reconnect. Compare the draft and the foreground process before and after. The browser test in `src/test/startupCommand.browser.test.ts` uses simulated IPC to verify creation, exact reattachment and suppression of profile startup commands.
+
 ## SFTP transfer matrix (opt-in real OpenSSH test)
 
 The ignored Rust test `benchmark_real_server_transfer_matrix` runs the production transfer engine against a disposable OpenSSH account with key authentication. Use an **existing, writable, isolated absolute POSIX directory** as the remote base. The test uses LSTAT to reject symlinks, missing or non-directory bases and existing destinations. Each run prints its UUID child path before writing. Local scratch data is removed automatically. Remote fixtures remain for the operator to review and remove, including after a failed run. [Benchmark implementation](../src-tauri/src/file_transfer/sftp_tests.rs)

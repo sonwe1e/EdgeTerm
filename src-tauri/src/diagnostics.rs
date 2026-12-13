@@ -911,7 +911,8 @@ mod tests {
         {
             let _default = tracing::subscriber::set_default(subscriber);
             let request = Request::begin("open_session").with_session("tab-diag");
-            let result = crate::session::ssh::connect(&profile, &[], &prompter, &request).await;
+            let result =
+                crate::session::ssh::connect(&profile, &[], &prompter, &request, None).await;
             request.finish(result.map(|_| ())).unwrap_err();
         }
         drop(guard);
