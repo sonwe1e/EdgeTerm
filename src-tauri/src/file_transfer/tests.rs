@@ -148,6 +148,17 @@ async fn pause_interrupts_a_pending_operation_and_can_resume() {
     assert_eq!(control.run(async { Ok(7) }).await.unwrap(), 7);
 }
 #[test]
+fn legacy_transfer_options_and_channel_limits() {
+    let mut options: Options =
+        serde_json::from_str(r#"{"files":8,"requests":32,"chunkKib":128}"#).unwrap();
+    assert_eq!(options.sftp_channels, 1);
+    for channels in 0..=5 {
+        options.sftp_channels = channels;
+        assert_eq!(options.validate().is_ok(), (1..=4).contains(&channels));
+    }
+}
+
+#[test]
 fn concurrency_has_a_fixed_upper_bound() {
     assert!(Options::default().validate().is_ok());
     assert!(Options {

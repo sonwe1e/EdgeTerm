@@ -1331,6 +1331,11 @@ export const zhCN: Catalog = {
   "transfer.chunkHint": "每次请求 16–256 KiB。",
   "transfer.filesLabel": "并发文件数",
   "transfer.filesHint": "单个传输同时传输的文件数（1–32）。",
+  "transfer.channelsLabel": "SFTP 通道数",
+  "transfer.channelsUsed": "SFTP 通道 {used}/{limit}",
+  "transfer.channelsNote": "多文件共用一个 SSH 连接",
+  "transfer.channelsHint":
+    "每批最多使用 1–4 个通道。服务器限制通道数时自动减少，单文件只用一个通道。",
   "transfer.rateLimitLabel": "限速 (KiB/s)",
   "transfer.rateLimitHint": "0 表示不限速。",
   "transfer.durableLabel": "持久化写入 (fsync)",

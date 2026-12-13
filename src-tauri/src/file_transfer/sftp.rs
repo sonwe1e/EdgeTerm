@@ -78,15 +78,17 @@ impl From<Error> for Failure {
     }
 }
 
-/// One job's SFTP session over a shared transport. Private to the engine
-/// and its tests.
+type DirectoryListings = HashMap<String, HashSet<String>>;
+
+/// One SFTP subsystem. A job may share its SSH transport and budgets
+/// across several subsystems, each with its own handles and idle timer.
 pub(super) struct Remote {
     raw: RawSftpSession,
     extensions: HashMap<String, String>,
     read_len: usize,
     write_len: usize,
     files: usize,
-    requests: Semaphore,
+    requests: Arc<Semaphore>,
     /// Shared payload slots, held from before allocation until consumption.
     /// A file can use the entire window when siblings are waiting or done,
     /// without multiplying buffered payloads by the number of file lanes.
@@ -105,7 +107,7 @@ pub(super) struct Remote {
     /// not hold lets a fresh upload skip its per-file probe; a parent
     /// without a listing (a download, a direct copy, an unlistable
     /// directory) keeps the probe.
-    listings: Mutex<HashMap<String, HashSet<String>>>,
+    listings: Arc<Mutex<DirectoryListings>>,
     /// When the last reply arrived. Requests may queue behind one another on
     /// a slow link; only total silence counts against this.
     last_response: Mutex<Instant>,
@@ -192,6 +194,19 @@ impl Remote {
             }
         };
         *job.transport.lock() = Some(transport.clone());
+        Self::from_stream(job, transport, stream, None)
+            .await
+            .map(Arc::new)
+    }
+
+    async fn from_stream(
+        job: &Job,
+        transport: Arc<SharedTransport>,
+        stream: russh::ChannelStream<russh::client::Msg>,
+        primary: Option<&Remote>,
+    ) -> TransferResult<Self> {
+        #[cfg(test)]
+        let stream = tests::MeasuredStream::new(stream, job.directory.clone());
         let mut raw = RawSftpSession::new(stream);
         raw.set_timeout(REQUEST_TIMEOUT_SECS);
         let version = job
@@ -216,22 +231,71 @@ impl Remote {
                 false,
             ));
         }
-        Ok(Arc::new(Self {
+        Ok(Self {
             raw,
             extensions: version.extensions,
             read_len: job.pace_slice(read_len),
             write_len: job.pace_slice(write_len),
             files: file_width(job.options.files, &limits),
-            requests: Semaphore::new(job.options.requests),
-            buffers: Arc::new(Semaphore::new(job.options.requests)),
+            requests: primary
+                .map(|r| r.requests.clone())
+                .unwrap_or_else(|| Arc::new(Semaphore::new(job.options.requests))),
+            buffers: primary
+                .map(|r| r.buffers.clone())
+                .unwrap_or_else(|| Arc::new(Semaphore::new(job.options.requests))),
             readback: job.options.requests,
             pacer: job.pacer.clone(),
-            listings: Mutex::new(HashMap::new()),
+            listings: primary.map(|r| r.listings.clone()).unwrap_or_default(),
             last_response: Mutex::new(Instant::now()),
             idle_timeout: IDLE_TIMEOUT,
             transport: Some(transport),
-        }))
+        })
     }
+    // All subsystems use the primary's authenticated transport.
+    // Keep the channels already accepted when MaxSessions or a slow server
+    // prevents more. Never clear the working transport or start a new login.
+    async fn additional_channels(&self, job: &Job, parallel: usize) -> TransferResult<Vec<Self>> {
+        let mut extras = Vec::new();
+        let Some(transport) = &self.transport else {
+            return Ok(extras);
+        };
+        let target = job.options.sftp_channels.min(parallel);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        for _ in 1..target {
+            let open = async {
+                let stream = transport
+                    .transfer_channel()
+                    .await
+                    .map_err(Failure::network)?;
+                Self::from_stream(job, transport.clone(), stream, Some(self)).await
+            };
+            let result = tokio::select! {
+                biased;
+                _ = job.control.stopped() => { job.control.check()?; unreachable!() },
+                result = tokio::time::timeout_at(deadline, open) => result,
+            };
+            match result {
+                Ok(Ok(extra))
+                    if extra.files >= parallel
+                        && (!job.options.durable
+                            || extra.extensions.contains_key("fsync@openssh.com")) =>
+                {
+                    extras.push(extra)
+                }
+                _ => {
+                    job.control.check()?;
+                    tracing::debug!(
+                        requested = target,
+                        available = 1 + extras.len(),
+                        "continuing with fewer SFTP channels"
+                    );
+                    break;
+                }
+            }
+        }
+        Ok(extras)
+    }
+
     /// Runs one SFTP exchange under the job's control and the idle deadline.
     /// Every reply moves the deadline, so a pipeline backlogged on a slow link
     /// keeps running; only a server that answers nothing at all is a stall.
@@ -329,6 +393,22 @@ impl Remote {
             permit = self.buffers.clone().acquire_owned() => permit.map_err(Failure::network),
         }
     }
+    // A different channel can hold the entire job-wide request budget.
+    // Start the server silence deadline only when a request is ready to send.
+    async fn request_slot(
+        &self,
+        control: &Control,
+    ) -> TransferResult<tokio::sync::SemaphorePermit<'_>> {
+        control.check()?;
+        if let Ok(slot) = self.requests.try_acquire() {
+            return Ok(slot);
+        }
+        tokio::select! {
+            biased;
+            _ = control.stopped() => { control.check()?; unreachable!() },
+            slot = self.requests.acquire() => slot.map_err(Failure::network),
+        }
+    }
     async fn read(
         &self,
         handle: &str,
@@ -336,67 +416,81 @@ impl Remote {
         count: usize,
         control: &Control,
     ) -> TransferResult<Vec<u8>> {
-        self.exchange(control, async {
-            let _permit = self.requests.acquire().await.map_err(Failure::network)?;
-            let mut result = Vec::new();
-            // A short DATA packet is legal; only explicit EOF terminates a read.
-            while result.len() < count {
-                let size = (count - result.len()).min(self.read_len);
-                // The charge is taken here, where this future is first
-                // polled and the request actually goes out — creating a
-                // pipeline of futures charges nothing until each one
-                // runs, so the burst the server ever sees is bounded by
-                // the bucket, not by the pipeline's depth.
-                if let Some(pacer) = &self.pacer {
-                    super::paced(pacer, control, size as u64).await?;
-                }
-                let bytes = self
-                    .raw
-                    .read(handle, offset + result.len() as u64, size as u32)
-                    .await?;
-                if bytes.data.is_empty() || bytes.data.len() > size {
-                    return Err(Failure::conflict(
-                        "unexpected short or oversized remote file",
-                    ));
-                }
-                if let Some(pacer) = &self.pacer {
-                    pacer.refund((size - bytes.data.len()) as u64);
-                }
-                // A full DATA reply already owns exactly the buffer we need.
-                // Allocate an assembly buffer only for split/short replies.
-                if bytes.data.len() == count {
-                    return Ok(bytes.data);
-                }
-                if result.is_empty() {
-                    result.reserve_exact(count);
-                }
-                result.extend_from_slice(&bytes.data);
+        let _permit = self.request_slot(control).await?;
+        let mut result = Vec::new();
+        // A short DATA packet is legal; only explicit EOF terminates a read.
+        while result.len() < count {
+            let size = (count - result.len()).min(self.read_len);
+            // The charge is taken here, where this future is first
+            // polled and the request actually goes out — creating a
+            // pipeline of futures charges nothing until each one
+            // runs, so the burst the server ever sees is bounded by
+            // the bucket, not by the pipeline's depth.
+            if let Some(pacer) = &self.pacer {
+                super::paced(pacer, control, size as u64).await?;
             }
-            Ok(result)
-        })
-        .await
+            let bytes = self
+                .exchange(control, async {
+                    self.raw
+                        .read(handle, offset + result.len() as u64, size as u32)
+                        .await
+                        .map_err(Failure::from)
+                })
+                .await?;
+            if bytes.data.is_empty() || bytes.data.len() > size {
+                return Err(Failure::conflict(
+                    "unexpected short or oversized remote file",
+                ));
+            }
+            if let Some(pacer) = &self.pacer {
+                pacer.refund((size - bytes.data.len()) as u64);
+            }
+            // A full DATA reply already owns exactly the buffer we need.
+            // Allocate an assembly buffer only for split/short replies.
+            if bytes.data.len() == count {
+                return Ok(bytes.data);
+            }
+            if result.is_empty() {
+                result.reserve_exact(count);
+            }
+            result.extend_from_slice(&bytes.data);
+        }
+        Ok(result)
     }
     async fn write(
         &self,
         handle: &str,
         offset: u64,
         bytes: Vec<u8>,
-        control: &Control,
+        job: &Job,
     ) -> TransferResult<()> {
+        let control = &job.control;
+        #[cfg(test)]
+        let waiting = Instant::now();
+        let _permit = self.request_slot(control).await?;
+        // Charged as the write request — carrying its whole payload —
+        // is about to go out.
+        if let Some(pacer) = &self.pacer {
+            super::paced(pacer, control, bytes.len() as u64).await?;
+        }
+        // Acquire after pacing, so a rate-limited job cannot reserve
+        // another job's share of the interactive window while asleep.
+        let _window = match &self.transport {
+            Some(transport) => tokio::select! {
+                biased;
+                _ = control.stopped() => { control.check()?; unreachable!() },
+                window = transport.upload_window.acquire(bytes.len()) => window,
+            },
+            None => None,
+        };
+        #[cfg(test)]
+        local::save_counts::record_wait(&job.directory, "admission", waiting);
+        #[cfg(test)]
+        let sent = Instant::now();
         self.exchange(control, async {
-            let _permit = self.requests.acquire().await.map_err(Failure::network)?;
-            // Charged as the write request — carrying its whole payload —
-            // is about to go out.
-            if let Some(pacer) = &self.pacer {
-                super::paced(pacer, control, bytes.len() as u64).await?;
-            }
-            // Acquire after pacing, so a rate-limited job cannot reserve
-            // another job's share of the interactive window while asleep.
-            let _window = match &self.transport {
-                Some(transport) => transport.upload_window.acquire(bytes.len()).await,
-                None => None,
-            };
             self.raw.write(handle, offset, bytes).await?;
+            #[cfg(test)]
+            local::save_counts::record_wait(&job.directory, "request_ack", sent);
             Ok(())
         })
         .await
@@ -588,7 +682,7 @@ impl Remote {
         result
     }
     /// Records the planning listings, keyed by resolved parent path.
-    fn set_listings(&self, listings: HashMap<String, HashSet<String>>) {
+    fn set_listings(&self, listings: DirectoryListings) {
         *self.listings.lock() = listings;
     }
     /// Whether planning's listing of the destination's parent proves the
@@ -625,19 +719,38 @@ pub(super) async fn copy_files(job: &Job, remote: &Remote, files: Vec<Item>) -> 
     // Lazy chunk producers share Remote's payload slots. A lane that is
     // waiting for a large-file slot, disk I/O, or commit reserves no window;
     // the remaining files can use it without increasing the job's ceiling.
-    let depth = job.options.requests.max(1);
+    let extras = remote.additional_channels(job, parallel).await?;
+    let count = extras.len() + 1;
+    job.snapshot.lock().sftp_channels_used = Some(count);
     let large = Semaphore::new(2);
+    let run = |channel: usize, item| {
+        let owner = if channel == 0 {
+            remote
+        } else {
+            &extras[channel - 1]
+        };
+        let large = &large;
+        async move {
+            let result = copy(job, owner, item, job.options.requests.max(1), large).await;
+            (channel, result)
+        }
+    };
     let mut pending = files.into_iter();
     let mut active = FuturesUnordered::new();
     let mut failures = Vec::new();
-    for _ in 0..parallel {
+    let mut retired = HashSet::new();
+    for lane in 0..parallel {
         if let Some(item) = pending.next() {
-            active.push(copy(job, &remote, item, depth, &large));
+            active.push(run(lane % count, item));
         }
     }
     job.phase("transferring");
-    while let Some(result) = active.next().await {
+    while let Some((channel, result)) = active.next().await {
         if let Err(e) = result {
+            // Keep new files off a failing subsystem while in-flight commits drain.
+            if e.retryable && channel != 0 {
+                retired.insert(channel);
+            }
             if !e.stopped() {
                 failures.push(e);
             }
@@ -646,7 +759,12 @@ pub(super) async fn copy_files(job: &Job, remote: &Remote, files: Vec<Item>) -> 
         // in-progress rename would leave the destination state ambiguous.
         if job.control.value() == 0 {
             if let Some(item) = pending.next() {
-                active.push(copy(job, &remote, item, depth, &large));
+                let next = if retired.contains(&channel) {
+                    0
+                } else {
+                    channel
+                };
+                active.push(run(next, item));
             }
         }
     }
@@ -994,7 +1112,7 @@ pub(super) async fn plan(job: &Job, remote: &Remote) -> TransferResult<Vec<Item>
         }
     }
     if !wanted.is_empty() || !created.is_empty() {
-        let mut listings: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut listings: DirectoryListings = HashMap::new();
         let mut queue = wanted.into_iter();
         let mut lists = FuturesOrdered::new();
         loop {
@@ -1643,7 +1761,7 @@ fn upload_chunks<'a>(
             let end = offset + bytes.len() as u64;
             #[cfg(test)]
             let writing = Instant::now();
-            remote.write(handle, offset, bytes, &job.control).await?;
+            remote.write(handle, offset, bytes, job).await?;
             #[cfg(test)]
             local::save_counts::record_wait(&job.directory, "write", writing);
             Ok((end, prefix, permit))
@@ -2048,13 +2166,13 @@ pub async fn cleanup(job: &Job) -> TransferResult<()> {
             read_len: 31 * 1024,
             write_len: 31 * 1024,
             files: 1,
-            requests: Semaphore::new(8),
+            requests: Arc::new(Semaphore::new(8)),
             buffers: Arc::new(Semaphore::new(8)),
             readback: 8,
             // Cleanup only removes partials; it reads no file content, and
             // a stopped job's control would interrupt any paced wait anyway.
             pacer: None,
-            listings: Mutex::new(HashMap::new()),
+            listings: Default::default(),
             last_response: Mutex::new(Instant::now()),
             idle_timeout: IDLE_TIMEOUT,
             transport: Some(transport),

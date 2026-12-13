@@ -14,6 +14,7 @@ describe("transfer option preferences", () => {
       requests: 32,
       chunkKib: 128,
       files: 16,
+      sftpChannels: 1,
       durable: false,
       tar: false,
       rateLimitBps: 0,
@@ -29,10 +30,23 @@ describe("transfer option preferences", () => {
       requests: 8,
       chunkKib: 64,
       files: 2,
+      sftpChannels: 1,
       durable: false,
       tar: false,
       rateLimitBps: 0,
     });
+  });
+
+  it("persists a bounded channel count without resetting unrelated preferences", () => {
+    saveTransferOptions({ ...DEFAULT_TRANSFER_OPTIONS, sftpChannels: 4, files: 3 });
+    expect(readTransferOptions()).toMatchObject({ sftpChannels: 4, files: 3 });
+    for (const sftpChannels of [0, 5, 1.5, "3", null]) {
+      localStorage.setItem(
+        "edgeterm.transfer-options",
+        JSON.stringify({ ...DEFAULT_TRANSFER_OPTIONS, sftpChannels, files: 3 }),
+      );
+      expect(readTransferOptions()).toMatchObject({ sftpChannels: 1, files: 3 });
+    }
   });
 
   it("preserves an explicit durable preference", () => {

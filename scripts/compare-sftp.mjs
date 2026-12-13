@@ -114,6 +114,9 @@ console.table(
       variant,
       workload: rows[0].workload,
       direction: rows[0].direction,
+      channels: rows[0].effective?.channels
+        ? [...new Set(rows.map((row) => row.effective.channels))].sort().join(", ")
+        : "—",
       runs: times.length,
       min_ms: Math.round(times[0]),
       median_ms: Math.round(elapsed),

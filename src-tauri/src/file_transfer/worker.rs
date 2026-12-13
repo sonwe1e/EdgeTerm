@@ -41,6 +41,7 @@ pub(super) async fn run_job(job: &Arc<Job>, limit: Arc<Semaphore>) -> TransferRe
         {
             let mut snapshot = job.snapshot.lock();
             snapshot.attempt += 1;
+            snapshot.sftp_channels_used = None;
             snapshot.failed_files.clear();
         }
         job.status("running", None);

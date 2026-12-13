@@ -92,7 +92,16 @@ const job = (status: FileTransfer["status"]): FileTransfer => ({
   failedFiles: [],
   error: null,
   attempt: 1,
-  options: { requests: 32, chunkKib: 128, files: 8, durable: false, tar: false, rateLimitBps: 0 },
+  sftpChannelsUsed: null,
+  options: {
+    requests: 32,
+    chunkKib: 128,
+    files: 8,
+    sftpChannels: 1,
+    durable: false,
+    tar: false,
+    rateLimitBps: 0,
+  },
 });
 
 beforeEach(async () => {

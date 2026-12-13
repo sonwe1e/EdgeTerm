@@ -74,10 +74,12 @@ vi.mock("../api", async (original) => ({
         failedFiles: [],
         error: null,
         attempt: 1,
+        sftpChannelsUsed: null,
         options: {
           requests: 32,
           chunkKib: 128,
           files: 16,
+          sftpChannels: 1,
           durable: false,
           tar: false,
           rateLimitBps: 0,

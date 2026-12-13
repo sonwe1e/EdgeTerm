@@ -519,6 +519,11 @@ export function TransferCenter() {
       `${transferBytes(job.transferred)} / ${transferBytes(job.total)}`,
     ];
     const phase = transferPhase(job, t);
+    if (job.options.sftpChannels > 1 && job.sftpChannelsUsed != null) {
+      parts.unshift(
+        t("transfer.channelsUsed", { used: job.sftpChannelsUsed, limit: job.options.sftpChannels }),
+      );
+    }
     if (phase) parts.unshift(phase);
     if (job.status === "running" && ["transferring", "tar streaming"].includes(job.phase)) {
       if (job.bytesPerSecond > 0) parts.push(`${transferBytes(job.bytesPerSecond)}/s`);
@@ -1016,6 +1021,21 @@ export function TransferCenter() {
               }}
             />
           </label>
+          <label title={t("transfer.channelsHint")}>
+            {t("transfer.channelsLabel")}
+            <NumericSettingInput
+              aria-label={t("transfer.channelsLabel")}
+              min={1}
+              max={4}
+              value={options.sftpChannels}
+              onCommit={(sftpChannels) => {
+                const next = { ...options, sftpChannels };
+                setOptions(next);
+                saveTransferOptions(next);
+              }}
+            />
+          </label>
+          <span className="transfer-channel-note">{t("transfer.channelsNote")}</span>
           <label className="transfer-settings-toggle" title={t("transfer.durableHint")}>
             <input
               type="checkbox"

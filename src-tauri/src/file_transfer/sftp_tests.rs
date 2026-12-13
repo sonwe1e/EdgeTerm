@@ -5,6 +5,82 @@ use bytes::{Buf, Bytes};
 use parking_lot::Mutex;
 use russh_sftp::protocol::{Attrs, Data, Handle, Version};
 
+use std::pin::Pin;
+use std::task::{Context as TaskContext, Poll};
+use tokio::io::{AsyncWrite, ReadBuf};
+
+// Benchmark only. Observe when russh cannot accept more bytes from the
+// subsystem writer. Never inspect the payload or infer TCP/server timings.
+pub(super) struct MeasuredStream<S> {
+    stream: S,
+    directory: PathBuf,
+    blocked: Option<Instant>,
+}
+
+impl<S> MeasuredStream<S> {
+    pub(super) fn new(stream: S, directory: PathBuf) -> Self {
+        Self {
+            stream,
+            directory,
+            blocked: None,
+        }
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for MeasuredStream<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for MeasuredStream<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let result = Pin::new(&mut self.stream).poll_write(cx, buf);
+        if result.is_pending() {
+            self.blocked.get_or_insert_with(Instant::now);
+        } else if let Some(start) = self.blocked.take() {
+            local::save_counts::record_wait(&self.directory, "ssh_backpressure", start);
+        }
+        result
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
+#[tokio::test]
+async fn waiting_for_other_channels_does_not_start_the_server_idle_timer() {
+    let f = Fixture::new(Server {
+        idle_timeout_ms: 30,
+        ..Default::default()
+    })
+    .await;
+    let job = f.job();
+    let _busy = f.remote.requests.acquire_many(32).await.unwrap();
+    let mut waiting = std::pin::pin!(f.remote.read("blocked", 0, 1, &job.control));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(80), &mut waiting)
+            .await
+            .is_err()
+    );
+    job.control.set(1);
+    assert_eq!(waiting.await.unwrap_err().code, "paused");
+}
+
 #[derive(Default)]
 struct Server {
     files: HashMap<String, Vec<u8>>,
@@ -204,11 +280,11 @@ impl Fixture {
             read_len,
             write_len,
             files: 4,
-            requests: Semaphore::new(32),
+            requests: Arc::new(Semaphore::new(32)),
             buffers: Arc::new(Semaphore::new(32)),
             readback: 32,
             pacer,
-            listings: Mutex::new(HashMap::new()),
+            listings: Default::default(),
             last_response: Mutex::new(std::time::Instant::now()),
             idle_timeout,
             transport: None,
@@ -1833,10 +1909,15 @@ async fn bench_transfer(workers: usize) {
                 .expect("numeric EDGETERM_BENCH_CHUNK_KIB")
         })
         .unwrap_or(128);
+    let sftp_channels = std::env::var("EDGETERM_BENCH_CHANNELS")
+        .ok()
+        .map(|v| v.parse::<usize>().expect("numeric EDGETERM_BENCH_CHANNELS"))
+        .unwrap_or(1);
     let options = super::super::Options {
         files,
         requests,
         chunk_kib,
+        sftp_channels,
         ..Default::default()
     };
     options.validate().unwrap();
@@ -2109,9 +2190,9 @@ async fn bench_transfer(workers: usize) {
         record["files_completed"] = snapshot.completed_files.into();
         record["bytes_reported_total"] = snapshot.total.into();
         record["bytes_reported"] = snapshot.transferred.into();
-        record["configured"] = serde_json::json!({ "files": files, "requests": requests, "chunk_kib": options.chunk_kib });
+        record["configured"] = serde_json::json!({ "files": files, "requests": requests, "chunk_kib": options.chunk_kib, "channels": sftp_channels });
         record["effective"] = serde_json::json!({
-            "files_ceiling": effective_files, "read_bytes": remote.read_len, "write_bytes": remote.write_len
+            "files_ceiling": effective_files, "channels":snapshot.sftp_channels_used, "read_bytes": remote.read_len, "write_bytes": remote.write_len
         });
         record["time_ms"] = serde_json::json!({
             "ssh": ssh_ms, "sftp": sftp_ms, "plan": planned_ms, "copy": copied_ms
@@ -2258,7 +2339,15 @@ fn record_upload_activity(
         "journal_without_write_ms": (combined-write).max(0.0),
         "neither_ms": (copied_ms-combined).max(0.0),
     });
-    for phase in ["journal", "write", "buffer", "read_hash"] {
+    for phase in [
+        "journal",
+        "write",
+        "buffer",
+        "read_hash",
+        "admission",
+        "request_ack",
+        "ssh_backpressure",
+    ] {
         let mut times: Vec<_> = intervals
             .iter()
             .filter(|row| row.0 == phase)
@@ -2944,11 +3033,7 @@ async fn resumed_download_counts_unstarted_files_before_copying() {
 fn paced_copy_options() -> super::super::Options {
     super::super::Options {
         requests: 4,
-        chunk_kib: 128,
-        files: 16,
-        durable: false,
-        tar: false,
-        rate_limit_bps: 0,
+        ..Default::default()
     }
 }
 

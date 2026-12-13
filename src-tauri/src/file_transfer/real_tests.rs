@@ -234,6 +234,7 @@ async fn resume_directory_upload(disconnect: bool) {
     //    server. Either pause without cleanup or break the transport
     //    after a resumable prefix is on disk.
     let transport = ssh_transport(&scratch.root).await;
+    let channels = if disconnect { 3 } else { 1 };
     let id = "real-sftp-upload";
     let job = engine_job(
         &journal_root,
@@ -245,6 +246,7 @@ async fn resume_directory_upload(disconnect: bool) {
             directory: true,
         },
         Options {
+            sftp_channels: channels,
             // Paced so the interruption lands mid-file, not after the
             // loopback server has already taken the whole tree.
             rate_limit_bps: 4 * 1024 * 1024,
@@ -293,6 +295,9 @@ async fn resume_directory_upload(disconnect: bool) {
         interrupted.is_err(),
         "the interrupted run must stop, not finish: {interrupted:?}"
     );
+    assert!(
+        matches!(job.snapshot.lock().sftp_channels_used, Some(n) if (1..=channels).contains(&n))
+    );
     drop(transport);
     drop(job);
     drop(remote);
@@ -308,6 +313,7 @@ async fn resume_directory_upload(disconnect: bool) {
         "the interrupted job must be listed: {listed:?}"
     );
     let journal = manager.read_persisted(id).unwrap();
+    assert_eq!(journal.options.sftp_channels, channels);
     let resumed = manager
         .adopt(
             None,
@@ -335,7 +341,10 @@ async fn resume_directory_upload(disconnect: bool) {
             upload: false,
             directory: true,
         },
-        Options::default(),
+        Options {
+            sftp_channels: channels,
+            ..Default::default()
+        },
         &profile,
         Some(ssh_transport(&scratch.root).await),
     )

@@ -7,6 +7,7 @@ export const DEFAULT_TRANSFER_OPTIONS: TransferOptions = {
   requests: 32,
   chunkKib: 128,
   files: 16,
+  sftpChannels: 1,
   durable: false,
   tar: false,
   rateLimitBps: 0,
@@ -38,13 +39,18 @@ export function readTransferOptions(): TransferOptions {
     value.files >= 1 &&
     value.files <= 32
   ) {
-    // Saved preferences predate `durable`, `tar` and `rateLimitBps`; they
-    // keep their concurrency and pick up the defaults instead of being
-    // discarded whole. A rate limit outside the backend's range is
-    // dropped to unlimited, not clamped to a speed nobody chose.
+    // Preserve file and request limits from old preferences. Each newer
+    // field falls back independently to its default.
     return {
       ...DEFAULT_TRANSFER_OPTIONS,
       ...value,
+      sftpChannels:
+        typeof value.sftpChannels === "number" &&
+        Number.isInteger(value.sftpChannels) &&
+        value.sftpChannels >= 1 &&
+        value.sftpChannels <= 4
+          ? value.sftpChannels
+          : DEFAULT_TRANSFER_OPTIONS.sftpChannels,
       durable: value.durable === true,
       tar: value.tar === true,
       rateLimitBps: validRateLimitBps(value.rateLimitBps) ? value.rateLimitBps : 0,

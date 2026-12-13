@@ -170,6 +170,8 @@ export const commands = {
 	requests: number,
 	chunkKib: number,
 	files: number,
+	/**  Maximum SFTP subsystems on one authenticated connection for parallel files. */
+	sftpChannels?: number,
 	/**
 	 *  Flush every uploaded file on the server's disk (fsync@openssh.com)
 	 *  before committing it. Off by default: the flush waits for the
@@ -861,6 +863,7 @@ export type FileTransfer = {
 	failedFiles: string[],
 	error: Failure | null,
 	attempt: number,
+	sftpChannelsUsed: number | null,
 	options: TransferOptions,
 };
 
@@ -1881,6 +1884,8 @@ export type TransferOptions = {
 	requests: number,
 	chunkKib: number,
 	files: number,
+	/**  Maximum SFTP subsystems on one authenticated connection for parallel files. */
+	sftpChannels?: number,
 	/**
 	 *  Flush every uploaded file on the server's disk (fsync@openssh.com)
 	 *  before committing it. Off by default: the flush waits for the

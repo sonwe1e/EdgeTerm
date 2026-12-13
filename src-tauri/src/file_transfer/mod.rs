@@ -70,6 +70,7 @@ fn test_job_items(root: PathBuf, items: Vec<Item>) -> Arc<Job> {
             failed_files: vec![],
             error: None,
             attempt: 0,
+            sftp_channels_used: None,
             options,
         }),
         progress: Mutex::new(HashMap::new()),

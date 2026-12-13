@@ -35,7 +35,16 @@ const job = (id: string, changes: Partial<FileTransfer> = {}): FileTransfer => (
   failedFiles: [],
   error: null,
   attempt: 1,
-  options: { requests: 32, chunkKib: 128, files: 8, durable: false, tar: false, rateLimitBps: 0 },
+  sftpChannelsUsed: null,
+  options: {
+    requests: 32,
+    chunkKib: 128,
+    files: 8,
+    sftpChannels: 1,
+    durable: false,
+    tar: false,
+    rateLimitBps: 0,
+  },
   ...changes,
 });
 let changed: (job: FileTransfer) => void;
@@ -149,6 +158,7 @@ describe("background transfer state", () => {
       requests: 8,
       chunkKib: 64,
       files: 2,
+      sftpChannels: 1,
       durable: true,
       tar: false,
       rateLimitBps: 0,
@@ -186,6 +196,7 @@ describe("background transfer state", () => {
       requests: 8,
       chunkKib: 64,
       files: 2,
+      sftpChannels: 1,
       durable: false,
       tar: false,
       rateLimitBps: 512 * 1024,
@@ -207,6 +218,7 @@ describe("background transfer state", () => {
               requests: 4,
               chunkKib: 32,
               files: 3,
+              sftpChannels: 1,
               durable: false,
               tar: false,
               rateLimitBps: 64 * 1024,
@@ -252,6 +264,7 @@ describe("background transfer state", () => {
       requests: 8,
       chunkKib: 32,
       files: 2,
+      sftpChannels: 1,
       durable: true,
       tar: false,
       rateLimitBps: 0,
@@ -260,6 +273,7 @@ describe("background transfer state", () => {
       requests: 8,
       chunkKib: 32,
       files: 2,
+      sftpChannels: 1,
       durable: true,
       tar: false,
       rateLimitBps: 0,
@@ -269,6 +283,7 @@ describe("background transfer state", () => {
       requests: 32,
       chunkKib: 128,
       files: 16,
+      sftpChannels: 1,
       durable: false,
       tar: false,
       rateLimitBps: 0,
@@ -277,10 +292,12 @@ describe("background transfer state", () => {
   it("shows a running job's own limit beside its measured rate", async () => {
     api.listFileTransfers.mockResolvedValue([
       job("paced", {
+        sftpChannelsUsed: 2,
         options: {
           requests: 8,
           chunkKib: 64,
           files: 2,
+          sftpChannels: 4,
           durable: false,
           tar: false,
           rateLimitBps: 256 * 1024,
@@ -297,6 +314,7 @@ describe("background transfer state", () => {
         .map((n) => n.textContent)
         .join("\n");
       expect(line).toContain("limit 256.0 KiB/s");
+      expect(line).toContain("SFTP channels 2/4");
     } finally {
       act(() => root.unmount());
       host.remove();

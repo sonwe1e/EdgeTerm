@@ -522,6 +522,12 @@
   font-size: var(--fs-sm);
 }
 
+.transfer-channel-note {
+  align-self: center;
+  color: var(--fg-dim);
+  font-size: var(--fs-xs);
+}
+
 .transfer-settings-grid input[type="number"] {
   flex: none;
   width: 64px;

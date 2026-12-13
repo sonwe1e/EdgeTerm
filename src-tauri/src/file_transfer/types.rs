@@ -103,6 +103,9 @@ pub struct Options {
     pub requests: usize,
     pub chunk_kib: usize,
     pub files: usize,
+    /// Maximum SFTP subsystems on one authenticated connection for parallel files.
+    #[serde(default = "one_channel")]
+    pub sftp_channels: usize,
     /// Flush every uploaded file on the server's disk (fsync@openssh.com)
     /// before committing it. Off by default: the flush waits for the
     /// server's disk on every file and paces small-file batches. Unsupported
@@ -135,12 +138,17 @@ pub struct Options {
     pub rate_limit_bps: u64,
 }
 
+fn one_channel() -> usize {
+    1
+}
+
 impl Default for Options {
     fn default() -> Self {
         Self {
             requests: 32,
             chunk_kib: 128,
             files: 16,
+            sftp_channels: one_channel(),
             durable: false,
             tar: false,
             rate_limit_bps: 0,
@@ -153,6 +161,7 @@ impl Options {
         if !(1..=32).contains(&self.requests)
             || !(16..=256).contains(&self.chunk_kib)
             || !(1..=32).contains(&self.files)
+            || !(1..=4).contains(&self.sftp_channels)
         {
             return Err(AppError::new("invalid transfer concurrency or chunk size"));
         }
@@ -204,6 +213,7 @@ pub struct Snapshot {
     pub failed_files: Vec<String>,
     pub error: Option<Failure>,
     pub attempt: usize,
+    pub sftp_channels_used: Option<usize>,
     pub options: Options,
 }
 

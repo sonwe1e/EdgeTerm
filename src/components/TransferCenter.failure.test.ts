@@ -37,7 +37,16 @@ const job = (id: string, changes: Partial<FileTransfer> = {}): FileTransfer => (
   failedFiles: [],
   error: { code: "io", message: "Permission denied (os error 13)", retryable: false },
   attempt: 1,
-  options: { requests: 32, chunkKib: 128, files: 8, durable: false, tar: false, rateLimitBps: 0 },
+  sftpChannelsUsed: null,
+  options: {
+    requests: 32,
+    chunkKib: 128,
+    files: 8,
+    sftpChannels: 1,
+    durable: false,
+    tar: false,
+    rateLimitBps: 0,
+  },
   ...changes,
 });
 const scroll = vi.fn();

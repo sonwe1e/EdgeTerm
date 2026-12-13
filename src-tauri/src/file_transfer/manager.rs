@@ -187,6 +187,7 @@ impl Transfers {
                 failed_files: vec![],
                 error: None,
                 attempt: 0,
+                sftp_channels_used: None,
                 options,
             }),
             progress: Mutex::new(HashMap::new()),

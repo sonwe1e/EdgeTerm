@@ -1401,6 +1401,11 @@ export const en = {
   "transfer.chunkHint": "16–256 KiB per request.",
   "transfer.filesLabel": "Concurrent files",
   "transfer.filesHint": "Files one transfer moves at once (1–32).",
+  "transfer.channelsLabel": "SFTP channels",
+  "transfer.channelsUsed": "SFTP channels {used}/{limit}",
+  "transfer.channelsNote": "Channels share one SSH connection",
+  "transfer.channelsHint":
+    "Set the channel limit for parallel files (1–4). Single files use one channel. Server limits may reduce the number used.",
   "transfer.rateLimitLabel": "Rate limit (KiB/s)",
   "transfer.rateLimitHint": "0 is unlimited.",
   "transfer.durableLabel": "Durable writes (fsync)",

@@ -6,6 +6,7 @@ import { TransferCenter } from "../components/TransferCenter";
 import { useFileTransfers } from "../fileTransfers";
 import { useStore } from "../store";
 import type { FileTransfer } from "../api";
+import { readTransferOptions } from "../transferSettings";
 import "../styles.css";
 
 vi.mock("../api", async (original) => ({
@@ -49,7 +50,16 @@ it("keeps the failure actions inside a large-font Chinese transfer row", async (
     failedFiles: ["permission denied"],
     error: { code: "sftp", message: "Permission denied", retryable: true },
     attempt: 1,
-    options: { requests: 4, chunkKib: 128, files: 1, durable: false, tar: false, rateLimitBps: 0 },
+    sftpChannelsUsed: null,
+    options: {
+      requests: 4,
+      chunkKib: 128,
+      files: 1,
+      sftpChannels: 1,
+      durable: false,
+      tar: false,
+      rateLimitBps: 0,
+    },
   });
   mount(h("div", { className: "app", style: { "--panel-font-size": "18px" } }, h(TransferCenter)));
   useFileTransfers.getState().setOpen(true);
@@ -92,7 +102,16 @@ it("reveals complete transfer routes and failure messages to keyboard users", as
     failedFiles: [failure],
     error: { code: "sftp", message: "Permission denied", retryable: true },
     attempt: 1,
-    options: { requests: 4, chunkKib: 128, files: 1, durable: false, tar: false, rateLimitBps: 0 },
+    sftpChannelsUsed: null,
+    options: {
+      requests: 4,
+      chunkKib: 128,
+      files: 1,
+      sftpChannels: 1,
+      durable: false,
+      tar: false,
+      rateLimitBps: 0,
+    },
   };
   useFileTransfers.getState().update(job);
   mount(h("div", { className: "app" }, h(TransferCenter)));
@@ -125,6 +144,27 @@ it("opens transfer settings expanded and moves keyboard focus to their summary",
   expect(document.activeElement).toBe(document.querySelector(".transfer-settings summary"));
   const input = document.querySelector<HTMLInputElement>(".transfer-settings input")!;
   expect(input.getBoundingClientRect().height).toBeGreaterThan(0);
+});
+
+it("sets the SFTP channel limit independently of file concurrency", async () => {
+  localStorage.clear();
+  await page.viewport(900, 560);
+  useStore.getState().setLanguage("zh-CN");
+  mount(h(TransferCenter));
+  useFileTransfers.getState().openSettings();
+  const channels = page.getByRole("spinbutton", { name: "SFTP 通道数" });
+  await expect.element(channels).toHaveValue(1);
+  await userEvent.clear(channels);
+  await userEvent.type(channels, "3");
+  await userEvent.keyboard("{Enter}");
+  expect(readTransferOptions()).toMatchObject({ sftpChannels: 3, files: 16, requests: 32 });
+  await userEvent.clear(channels);
+  await userEvent.type(channels, "8");
+  await userEvent.keyboard("{Tab}");
+  await expect.element(channels).toHaveValue(4);
+  expect(readTransferOptions().sftpChannels).toBe(4);
+  const grid = document.querySelector<HTMLElement>(".transfer-settings-grid")!;
+  expect(grid.scrollWidth).toBeLessThanOrEqual(grid.clientWidth + 1);
 });
 
 it("lets keyboard users clear and type multi-digit Chunk (KiB) values", async () => {

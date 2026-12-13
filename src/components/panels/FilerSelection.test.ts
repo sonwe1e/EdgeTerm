@@ -540,7 +540,16 @@ const transferJob = (
   failedFiles: [],
   error: null,
   attempt: status === "queued" ? 0 : 1,
-  options: { requests: 32, chunkKib: 128, files: 16, durable: false, tar: false, rateLimitBps: 0 },
+  sftpChannelsUsed: null,
+  options: {
+    requests: 32,
+    chunkKib: 128,
+    files: 16,
+    sftpChannels: 1,
+    durable: false,
+    tar: false,
+    rateLimitBps: 0,
+  },
 });
 
 describe("Filer multiple selection at the real panel entry", () => {
