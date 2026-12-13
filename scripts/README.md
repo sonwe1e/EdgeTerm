@@ -102,7 +102,7 @@ The two SSH fixtures use the WebView2 target above and dedicated local OpenSSH u
 
 The ignored Rust test `benchmark_real_server_transfer_matrix` runs the production transfer engine against a disposable OpenSSH account with key authentication. Use an **existing, writable, isolated absolute POSIX directory** as the remote base. The test uses LSTAT to reject symlinks, missing or non-directory bases and existing destinations. Each run prints its UUID child path before writing. Local scratch data is removed automatically. Remote fixtures remain for the operator to review and remove, including after a failed run. [Benchmark implementation](../src-tauri/src/file_transfer/sftp_tests.rs)
 
-Each direction transfers 512 MiB of deterministic binary data. `small` creates 512 × 1 MiB files across 32 directories, `single` creates one 512 MiB file, and `four` creates four 128 MiB files. Reserve at least **2 GiB local scratch** and **512 MiB remote per completed run**. Three repetitions of all six combinations leave **9 GiB remote** until cleaned up.
+Each run uses deterministic binary data. `tiny` creates 1,024 × 4 KiB files across 32 directories (4 MiB total). The other cases each transfer 512 MiB. `small` creates 512 × 1 MiB files across 32 directories, `single` creates one 512 MiB file, and `four` creates four 128 MiB files. Reserve at least **2 GiB local scratch** and **512 MiB remote per completed run**. Three repetitions of the six 512 MiB combinations leave **9 GiB remote per engine** until cleaned up.
 
 Set these PowerShell values to the disposable fixture. The output directory and chosen scratch base must exist.
 
@@ -118,9 +118,27 @@ $env:EDGETERM_BENCH_DIRECTION = 'upload'
 $env:EDGETERM_BENCH_COMMIT = (git rev-parse HEAD).Trim()
 $env:EDGETERM_BENCH_LOCAL_TEMP_BASE = 'C:\bench\scratch'
 $env:EDGETERM_BENCH_OUTPUT = 'C:\bench\sftp-matrix.jsonl'
-./dev.ps1 test:rust --release benchmark_real_server_transfer_matrix -- --ignored --nocapture
+./dev.ps1 test:rust --release benchmark_real_server_transfer_matrix '--' '--ignored' '--nocapture'
 ```
 
-Use each of `small`, `single` and `four` with `upload` and `download`. Optional `EDGETERM_BENCH_FILES` (default 16) and `EDGETERM_BENCH_REQUESTS` (default 32) accept 1–32. Server limits can reduce negotiated concurrency. `EDGETERM_BENCH_SERVER_LABEL` records an anonymized server label. Omitting `EDGETERM_BENCH_LOCAL_TEMP_BASE` uses system temp. Record its filesystem to distinguish RAM-backed scratch from disk. Without `EDGETERM_BENCH_OUTPUT`, capture the `EDGETERM_SFTP_BENCH_JSON` log line.
+Use each case with `upload` and `download`. Optional `EDGETERM_BENCH_FILES` (default 16) and `EDGETERM_BENCH_REQUESTS` (default 32) accept 1–32. Server limits can reduce negotiated concurrency. `EDGETERM_BENCH_SERVER_LABEL` records an anonymized server label. Omitting `EDGETERM_BENCH_LOCAL_TEMP_BASE` uses system temp. Record its filesystem to distinguish RAM-backed scratch from disk. Without `EDGETERM_BENCH_OUTPUT`, capture the `EDGETERM_SFTP_BENCH_JSON` log line.
 
 Run 3–5 successful repetitions per combination, alternating order. Record commit, software versions, RTT, storage and concurrent load. Include only `status=pass` runs with all expected files, bytes, sizes and SHA-256 checks. Compare median and range for `copy` and `plan_copy` separately. SSH handshake, SFTP setup, download seeding and post-transfer verification have separate timing boundaries. This benchmark covers backend transfer with tar, rate limiting and durable fsync off.
+
+### Compare against rclone on the same OpenSSH fixture
+
+Keep the environment above. Set the absolute path to a trusted rclone binary. Use a disposable key without a passphrase. The runner rotates engine order for the selected case and direction and prints the median and range. It stops on failed transfers or verification. Every engine writes to a new UUID destination and receives the same size and SHA-256 checks. For downloads EdgeTerm seeds each source before timing begins.
+
+```powershell
+$env:EDGETERM_BENCH_RCLONE = 'C:\bench\rclone.exe'
+$env:EDGETERM_BENCH_RCLONE_TUNED = '1' # optional third run per round
+./dev.ps1 script scripts/compare-sftp.mjs 3
+$env:EDGETERM_BENCH_RCLONE = $null
+$env:EDGETERM_BENCH_RCLONE_TUNED = $null
+```
+
+Schema 2 adds `engine`, `time_ms.total` and `throughput_mib_s.total`. EdgeTerm total includes SSH, SFTP, planning and copying. rclone total is elapsed time for a fresh `rclone copy` process, including startup, connection and its normal checks. It uses an empty configuration and the host key observed during fixture preflight. The optional OpenSSH preset sets 16 transfers, 32 concurrent requests per file and 128 KiB chunks. EdgeTerm shares its request limit across files. Compare total times across engines. Fixture generation, preflight and independent verification are excluded. Record the runner CPU budget including `GOMAXPROCS`.
+
+### Check responsiveness during a transfer
+
+Clear the rclone variables first. Set `$env:EDGETERM_BENCH_ECHO = '1'` and repeat the single-engine command above on a server allowing `exec cat`. Clear the variable afterwards. The probe sends one byte at a time over a second channel of the same SSH transport, waiting 20 ms between replies and the next send. It reports completed round trips in `echo_idle_ms` (20 after warmup) and `echo_copy_ms` (count, median, nearest-rank P95, maximum). A final unfinished sample is excluded. Check sample counts before comparing percentiles. This measures SSH channel latency only. Use the native terminal tests for input and rendering.

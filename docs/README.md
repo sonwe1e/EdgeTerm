@@ -17,6 +17,7 @@
 | --- | --- |
 | Windows 窗口卡住、拖动侧栏无响应 | [现场采集与复现](sidebar-freeze-diagnostics.zh-CN.md) |
 | 多标签终端输出或滚动变慢 | [终端性能](terminal-performance.zh-CN.md) · [长历史和批量传输的测量与后续工作](roadmap-scrollback-and-bulk-transfer.zh-CN.md) |
+| 比较文件传输速度和共享连接的响应时间 | [SFTP 与 rclone 对照记录](sftp-performance.zh-CN.md) |
 | Pi、OpenCode 等终端程序的按键、滚轮或选区异常 | [终端输入](terminal-input-fixes.zh-CN.md) · [Coding Agent 交互](coding-agents.zh-CN.md) |
 | 评估 React Compiler | [实验开关与对照方法](compiler-experiment.zh-CN.md) |
 

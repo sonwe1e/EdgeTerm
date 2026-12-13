@@ -1637,8 +1637,8 @@ fn walk_count(dir: &Path) -> usize {
         .sum()
 }
 
-/// A real-server benchmark for the two workloads absent from the historical
-/// 4 KiB fixture: many ~1 MiB image-sized files and large files. This test is
+/// A real-server benchmark for tiny files, image-sized files and large files.
+/// EdgeTerm and rclone use the same fixtures and verification. This test is
 /// intentionally opt-in, writes only into a unique child of an explicitly
 /// supplied disposable remote directory, and NEVER cleans up that remote
 /// child (the operator must inspect the results before removing it).
@@ -1657,8 +1657,8 @@ async fn benchmark_real_server_transfer_matrix() {
     );
     let workload = var("EDGETERM_BENCH_CASE");
     assert!(
-        matches!(workload.as_str(), "small" | "single" | "four"),
-        "EDGETERM_BENCH_CASE must be small, single or four"
+        matches!(workload.as_str(), "tiny" | "small" | "single" | "four"),
+        "EDGETERM_BENCH_CASE must be tiny, small, single or four"
     );
     let direction = var("EDGETERM_BENCH_DIRECTION");
     assert!(
@@ -1797,32 +1797,151 @@ async fn benchmark_real_server_transfer_matrix() {
             "refusing to upload over an existing remote path"
         );
     }
-    let started = Instant::now();
-    let items = plan(&job, &remote).await.unwrap();
-    let planned_ms = bench_ms(started.elapsed());
-    let planned_files = items.len();
-    let started = Instant::now();
-    let copied = copy_files(&job, &remote, items).await;
-    let copied_ms = bench_ms(started.elapsed());
-    let snapshot = job.snapshot.lock().clone();
-
-    // Verification is explicitly excluded from transfer timings. For upload
-    // re-read EVERY remote file through SFTP; for download hash local files.
-    let started = Instant::now();
-    let mut verified = 0usize;
-    let mut error = copied.as_ref().err().map(|e| e.to_string());
-    if error.is_none()
-        && (planned_files != expected.len()
+    let mut record = serde_json::json!({
+        "schema": 2,
+        "run_id": run_id,
+        "commit": std::env::var("EDGETERM_BENCH_COMMIT").ok(),
+        "release_build": !cfg!(debug_assertions),
+        "server_label": std::env::var("EDGETERM_BENCH_SERVER_LABEL")
+            .unwrap_or_else(|_| "fixture".into()),
+        "workload": workload,
+        "direction": direction,
+        "remote_path": remote_path,
+        "local_scratch_path": scratch.0.to_string_lossy(),
+        "local_scratch_filesystem": "not_detected",
+        "files_expected": expected.len(),
+        "bytes_expected": expected_bytes,
+        "remote_cleanup_required": true
+    });
+    let mut error = None;
+    let elapsed_ms;
+    let mib = expected_bytes as f64 / (1024.0 * 1024.0);
+    if let Some(exe) = std::env::var_os("EDGETERM_BENCH_RCLONE") {
+        // Preflight and verification still use the fixture transport. rclone
+        // opens its own connection, pinned to the very same fixture key.
+        let version = tokio::process::Command::new(&exe)
+            .arg("version")
+            .output()
+            .await
+            .unwrap();
+        assert!(version.status.success());
+        record["engine"] = "rclone".into();
+        record["version"] = String::from_utf8_lossy(&version.stdout)
+            .lines()
+            .next()
+            .unwrap()
+            .into();
+        let mut command = tokio::process::Command::new(exe);
+        for (key, _) in std::env::vars_os() {
+            if key
+                .to_string_lossy()
+                .to_ascii_uppercase()
+                .starts_with("RCLONE_")
+            {
+                command.env_remove(key);
+            }
+        }
+        let target = format!(":sftp:{remote_path}");
+        command
+            .args([
+                "copy",
+                "--config=",
+                "--sftp-host",
+                &host,
+                "--sftp-port",
+                &port.to_string(),
+                "--sftp-user",
+                &var("EDGETERM_BENCH_USER"),
+                "--sftp-key-file",
+                &var("EDGETERM_BENCH_KEY"),
+                "--sftp-known-hosts-file",
+            ])
+            .arg(scratch.0.join("known_hosts"));
+        let tuned = std::env::var("EDGETERM_BENCH_RCLONE_TUNED").as_deref() == Ok("1");
+        record["rclone_tuned"] = tuned.into();
+        if tuned {
+            // OpenSSH-specific test preset. rclone's concurrency is per file.
+            command.args([
+                "--transfers=16",
+                "--sftp-concurrency=32",
+                "--sftp-chunk-size=128Ki",
+            ]);
+        }
+        if direction == "upload" {
+            command.arg(local_path).arg(target);
+        } else {
+            command.arg(target).arg(local_path);
+        }
+        let started = Instant::now();
+        let status = command.kill_on_drop(true).status().await.unwrap();
+        elapsed_ms = bench_ms(started.elapsed());
+        if !status.success() {
+            error = Some(format!("rclone copy: {status}"));
+        }
+    } else {
+        record["engine"] = "edgeterm".into();
+        let mut probe = if std::env::var("EDGETERM_BENCH_ECHO").as_deref() == Ok("1") {
+            let transport = job.transport.lock().clone().unwrap();
+            let channel = transport.command_channel().await.unwrap();
+            channel.exec(false, "cat").await.unwrap();
+            let mut stream = channel.into_stream();
+            let mut idle = Vec::new();
+            bench_echo(&mut stream, &mut idle, 21).await;
+            record["echo_idle_ms"] = bench_latency(&mut idle[1..]);
+            Some(stream)
+        } else {
+            None
+        };
+        let started = Instant::now();
+        let items = plan(&job, &remote).await.unwrap();
+        let planned_ms = bench_ms(started.elapsed());
+        let planned_files = items.len();
+        let mut samples = Vec::new();
+        let started = Instant::now();
+        let copy = copy_files(&job, &remote, items);
+        let copied = if let Some(stream) = &mut probe {
+            tokio::select! {
+                result = copy => result,
+                _ = bench_echo(stream, &mut samples, usize::MAX) => unreachable!(),
+            }
+        } else {
+            copy.await
+        };
+        let copied_ms = bench_ms(started.elapsed());
+        elapsed_ms = ssh_ms + sftp_ms + planned_ms + copied_ms;
+        if probe.is_some() {
+            record["echo_copy_ms"] = bench_latency(&mut samples);
+        }
+        let snapshot = job.snapshot.lock().clone();
+        if let Err(e) = copied {
+            error = Some(e.to_string());
+        } else if planned_files != expected.len()
             || snapshot.total_files != expected.len()
             || snapshot.completed_files != expected.len()
             || snapshot.total != expected_bytes
-            || snapshot.transferred != expected_bytes)
-    {
-        error = Some(format!(
-            "work mismatch: planned={planned_files}, total_files={}, completed={}, bytes={}/{expected_bytes}",
-            snapshot.total_files, snapshot.completed_files, snapshot.transferred
-        ));
+            || snapshot.transferred != expected_bytes
+        {
+            error = Some(format!(
+                "work mismatch: planned={planned_files}, total_files={}, completed={}, bytes={}/{expected_bytes}",
+                snapshot.total_files, snapshot.completed_files, snapshot.transferred
+            ));
+        }
+        record["files_planned"] = planned_files.into();
+        record["files_reported_total"] = snapshot.total_files.into();
+        record["files_completed"] = snapshot.completed_files.into();
+        record["bytes_reported_total"] = snapshot.total.into();
+        record["bytes_reported"] = snapshot.transferred.into();
+        record["configured"] = serde_json::json!({ "files": files, "requests": requests, "chunk_kib": options.chunk_kib });
+        record["effective"] = serde_json::json!({
+            "files_ceiling": effective_files, "read_bytes": remote.read_len, "write_bytes": remote.write_len
+        });
+        record["time_ms"] = serde_json::json!({
+            "ssh": ssh_ms, "sftp": sftp_ms, "plan": planned_ms, "copy": copied_ms
+        });
     }
+    // Both engines must pass the same full read-back before reporting speed.
+    let started = Instant::now();
+    let mut verified = 0usize;
     if error.is_none() {
         for file in &expected {
             let actual = if direction == "upload" {
@@ -1873,54 +1992,23 @@ async fn benchmark_real_server_transfer_matrix() {
     }
     let verify_ms = bench_ms(started.elapsed());
     let passed = error.is_none() && verified == expected.len();
-    let plan_copy_s = (planned_ms + copied_ms) / 1000.0;
-    let copy_s = copied_ms / 1000.0;
-    let mib = expected_bytes as f64 / (1024.0 * 1024.0);
-    let record = serde_json::json!({
-        "schema": 1,
-        "captured_unix_ms": std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-        "run_id": run_id,
-        "commit": std::env::var("EDGETERM_BENCH_COMMIT").ok(),
-        "release_build": !cfg!(debug_assertions),
-        "server_label": std::env::var("EDGETERM_BENCH_SERVER_LABEL")
-            .unwrap_or_else(|_| "fixture".into()),
-        "workload": workload,
-        "direction": direction,
-        "remote_path": remote_path,
-        "local_scratch_path": scratch.0.to_string_lossy(),
-        "local_scratch_filesystem": "not_detected",
-        "files_expected": expected.len(),
-        "bytes_expected": expected_bytes,
-        "files_planned": planned_files,
-        "files_reported_total": snapshot.total_files,
-        "files_completed": snapshot.completed_files,
-        "bytes_reported_total": snapshot.total,
-        "bytes_reported": snapshot.transferred,
-        "files_sha256_verified": verified,
-        "status": if passed { "pass" } else { "fail" },
-        "error": error,
-        "configured": { "files": files, "requests": requests, "chunk_kib": options.chunk_kib },
-        "effective": {
-            "files_ceiling": effective_files,
-            "read_bytes": remote.read_len,
-            "write_bytes": remote.write_len
-        },
-        "time_ms": {
-            "ssh": ssh_ms,
-            "sftp": sftp_ms,
-            "plan": planned_ms,
-            "copy": copied_ms,
-            "verify_excluded": verify_ms
-        },
-        "throughput_mib_s": {
-            "copy": if passed && copy_s > 0.0 { Some(mib / copy_s) } else { None },
-            "plan_copy": if passed && plan_copy_s > 0.0 { Some(mib / plan_copy_s) } else { None }
-        },
-        "remote_cleanup_required": true
-    });
+    record["captured_unix_ms"] = serde_json::json!(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis());
+    record["files_sha256_verified"] = verified.into();
+    record["status"] = if passed { "pass" } else { "fail" }.into();
+    record["error"] = error.into();
+    let timing = &mut record["time_ms"];
+    timing["total"] = elapsed_ms.into();
+    timing["verify_excluded"] = verify_ms.into();
+    let rate = |ms: f64| serde_json::json!((passed && ms > 0.0).then(|| mib * 1000.0 / ms));
+    let mut rates = serde_json::json!({"total": rate(elapsed_ms)});
+    if let Some(copy) = timing["copy"].as_f64() {
+        rates["copy"] = rate(copy);
+        rates["plan_copy"] = rate(copy + timing["plan"].as_f64().unwrap());
+    }
+    record["throughput_mib_s"] = rates;
     let line = serde_json::to_string(&record).unwrap();
     println!("EDGETERM_SFTP_BENCH_JSON {line}");
     if let Ok(path) = std::env::var("EDGETERM_BENCH_OUTPUT") {
@@ -1935,6 +2023,50 @@ async fn benchmark_real_server_transfer_matrix() {
         passed,
         "benchmark transfer or SHA-256 check failed: {record}"
     );
+}
+
+// One outstanding byte on a second SSH channel. This measures transport
+// responsiveness, not keyboard-to-paint time. Ignore any unfinished last ping.
+async fn bench_echo(
+    stream: &mut (impl AsyncRead + tokio::io::AsyncWrite + Unpin),
+    samples: &mut Vec<f64>,
+    count: usize,
+) {
+    for _ in 0..count {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let started = Instant::now();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            stream.write_all(b"x").await.unwrap();
+            stream.flush().await.unwrap();
+            assert_eq!(stream.read_u8().await.unwrap(), b'x');
+        })
+        .await
+        .expect("no reply from SSH echo channel");
+        samples.push(bench_ms(started.elapsed()));
+    }
+}
+
+fn bench_latency(samples: &mut [f64]) -> serde_json::Value {
+    samples.sort_by(f64::total_cmp);
+    let n = samples.len();
+    serde_json::json!({
+        "count": n,
+        "p50": samples.get(n.saturating_sub(1) / 2),
+        "p95": samples.get((95 * n).div_ceil(100).saturating_sub(1)),
+        "max": samples.last()
+    })
+}
+
+#[test]
+fn echo_reports_nearest_rank_and_no_synthetic_samples() {
+    let empty = bench_latency(&mut []);
+    assert_eq!(empty["count"], 0);
+    assert!(empty["p95"].is_null());
+    let mut samples: Vec<_> = (1..=20).rev().map(f64::from).collect();
+    let stats = bench_latency(&mut samples);
+    assert_eq!(stats["p50"], 10.0);
+    assert_eq!(stats["p95"], 19.0);
+    assert_eq!(stats["max"], 20.0);
 }
 
 struct BenchScratch(PathBuf);
@@ -1971,6 +2103,9 @@ struct BenchFile {
 
 fn bench_prepare(root: &Path, workload: &str) -> Vec<BenchFile> {
     let sizes: Vec<(String, u64)> = match workload {
+        "tiny" => (0..1024)
+            .map(|i| (format!("project/dir-{:02}/file-{i:04}.bin", i / 32), 4096))
+            .collect(),
         "small" => (0..512)
             .map(|i| {
                 (
