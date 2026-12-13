@@ -5,16 +5,37 @@ import { createServer } from "vite";
 import { createRequire } from "node:module";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { measureLifecycle } from "./terminal-lifecycle.mjs";
 import { measureWorkspace } from "./terminal-workspace.mjs";
 import { measureTyping } from "./terminal-typing.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 const name = process.argv[2] ?? "";
-const typing = process.argv[3] === "--typing";
-const workspace = process.argv[3] === "--workspace";
-if (!/^[a-z0-9-]+$/.test(name) || (process.argv.length > 3 && !typing && !workspace)) {
+const flag = process.argv[3];
+const custom = new Map([
+  [
+    "--typing",
+    { directory: "terminal-typing", run: (page) => measureTyping(page, process.argv.slice(4)) },
+  ],
+  [
+    "--workspace",
+    {
+      directory: "terminal-workspace",
+      run: (page) =>
+        measureWorkspace(page, Number(process.argv[4] ?? 5), Number(process.argv[5] ?? 0)),
+    },
+  ],
+  [
+    "--lifecycle",
+    {
+      directory: "terminal-lifecycle",
+      run: (page) => measureLifecycle(page, Number(process.argv[4] ?? 6)),
+    },
+  ],
+]).get(flag);
+if (!/^[a-z0-9-]+$/.test(name) || (process.argv.length > 3 && !custom)) {
   console.error(
-    "usage: node scripts/check-multiterminal-output.mjs <new-results-name> [--typing [trace.json ...] | --workspace [idle-seconds [cycles]]]",
+    "usage: node scripts/check-multiterminal-output.mjs <new-results-name> [--typing [trace.json ...] | --workspace [idle-seconds [cycles]] | --lifecycle [rounds]]",
   );
   process.exit(2);
 }
@@ -158,47 +179,38 @@ try {
   page.on("pageerror", (error) => errors.push(String(error)));
   await page.goto(server.resolvedUrls.local[0] + "__multiterminal_output");
   await page.waitForFunction(() => window.ready === true);
-  const samples = workspace
-    ? await measureWorkspace(page, Number(process.argv[4] ?? 5), Number(process.argv[5] ?? 0))
-    : typing
-      ? await measureTyping(page, process.argv.slice(4))
-      : [];
-  for (const mode of typing || workspace
+  const samples = custom ? await custom.run(page) : [];
+  for (const mode of custom
     ? []
     : ["normal-scroll", "alternate-redraw", "alternate-idle", "plain-burst", "styled-burst"]) {
     for (let i = 0; i < 3; i++) {
       samples.push(await page.evaluate((scenario) => window.measureOutput(scenario), mode));
     }
   }
-  if (errors.length || samples.some((sample) => sample.lastText.some((found) => !found))) {
+  if (errors.length || samples.some((sample) => !(sample.ok ?? sample.lastText.every(Boolean)))) {
     throw new Error(`fixture failed: ${JSON.stringify({ errors, samples })}`);
   }
   const result = {
     browser: browser.version(),
     channel: process.env.PERF_BROWSER || "msedge",
-    scope: typing
-      ? "Simulated keystrokes and local echo or recorded responses, headless browser with simulated IPC. No model, network or native process timing."
-      : "Synthetic streams; headless browser only. Timings include instrumentation and are not native or OpenCode measurements.",
+    scope:
+      flag === "--typing"
+        ? "Simulated keystrokes and local echo or recorded responses, headless browser with simulated IPC. No model, network or native process timing."
+        : "Synthetic streams; headless browser only. Timings include instrumentation and are not native or OpenCode measurements.",
     samples,
   };
-  const dir = path.join(
-    ".tmp",
-    "records",
-    workspace ? "terminal-workspace" : typing ? "terminal-typing" : "multiterminal-output",
-    name,
-  );
+  const dir = path.join(".tmp", "records", custom?.directory ?? "multiterminal-output", name);
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, "results.json"), JSON.stringify(result, null, 2), { flag: "wx" });
   console.log(JSON.stringify({ ...result, output: dir }, null, 2));
-  const failures =
-    typing || workspace
-      ? []
-      : samples.filter(
-          (sample) =>
-            sample.counts.hidden.passes !== 0 ||
-            (sample.mode === "normal-scroll" && sample.counts.hidden.scroll === 0) ||
-            (sample.mode === "alternate-idle" && sample.counts.visible.backlogSlices !== 0),
-        );
+  const failures = custom
+    ? []
+    : samples.filter(
+        (sample) =>
+          sample.counts.hidden.passes !== 0 ||
+          (sample.mode === "normal-scroll" && sample.counts.hidden.scroll === 0) ||
+          (sample.mode === "alternate-idle" && sample.counts.visible.backlogSlices !== 0),
+      );
   if (failures.length) {
     console.error("hidden scroll or covered scrollback work regressed");
     process.exitCode = 1;

@@ -105,6 +105,83 @@ fn profile_from_env(var: &str) -> SessionProfile {
     profile
 }
 
+async fn read_until(conn: &mut super::SshConnection, marker: &str) {
+    let mut output = Vec::new();
+    let seen = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            match conn.channel.wait().await {
+                Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                    output.extend_from_slice(&data);
+                    if output.windows(marker.len()).any(|w| w == marker.as_bytes()) {
+                        return true;
+                    }
+                }
+                Some(ChannelMsg::Eof | ChannelMsg::Close) | None => return false,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+    assert!(
+        seen,
+        "missing {marker:?}: {:?}",
+        String::from_utf8_lossy(&output)
+    );
+}
+
+#[tokio::test]
+#[ignore = "dedicated loopback OpenSSH fixture"]
+async fn real_shared_shells_release_transport_after_last_close() {
+    let var = |name: &str| std::env::var(name).expect("dedicated SSH fixture environment");
+    let address: SocketAddr = var("EDGETERM_REAL_SSH_ADDR").parse().unwrap();
+    assert!(address.ip().is_loopback());
+    let host = address.ip().to_string();
+    let user = var("EDGETERM_REAL_SSH_USER");
+    let key = var("EDGETERM_REAL_SSH_KEY");
+    let known_hosts = KnownHosts::new();
+    let mut profile = profile_for(address);
+    profile.username = Some(user.clone());
+    let registry = SshTransports::default();
+    const TABS: usize = 6;
+    for round in 0..8 {
+        let transport =
+            super::test_transport(&host, address.port(), &user, &key, known_hosts.path()).await;
+        let weak = Arc::downgrade(&transport);
+        let mut tabs = Vec::new();
+        for index in 0..TABS {
+            let id = format!("{round}-{index}");
+            let shell = connect_on(transport.clone(), &profile, None).await.unwrap();
+            registry.register(&id, &transport);
+            tabs.push((id, shell));
+        }
+        drop(transport);
+
+        // Close the original tab first. The last sibling must still run
+        // commands after all the other tabs have gone away.
+        for (index, (id, mut shell)) in tabs.into_iter().enumerate() {
+            assert!(registry.get(&id).is_some());
+            if index == TABS - 1 {
+                // Split the token so the PTY's input echo cannot pass the check.
+                shell
+                    .channel
+                    .data_bytes(b"echo edge''term-alive\r".to_vec())
+                    .await
+                    .unwrap();
+                read_until(&mut shell, "edgeterm-alive").await;
+            }
+            shell.channel.close().await.unwrap();
+            registry.forget(&id);
+            assert!(registry.get(&id).is_none());
+        }
+        assert!(registry.open.lock().is_empty());
+        assert!(
+            weak.upgrade().is_none(),
+            "round {round} retained a transport"
+        );
+    }
+}
+
 /// Requires a disposable OpenSSH account with tmux. Drop the entire first
 /// transport, then check both the live shell and its in-memory variable.
 #[tokio::test]
@@ -125,30 +202,6 @@ async fn tmux_reconnects_to_the_original_pty() {
         name: format!("check-{}", uuid::Uuid::new_v4().simple()),
         create: true,
     };
-    async fn read_until(conn: &mut super::SshConnection, marker: &str) {
-        let mut output = Vec::new();
-        let seen = tokio::time::timeout(Duration::from_secs(8), async {
-            loop {
-                match conn.channel.wait().await {
-                    Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
-                        output.extend_from_slice(&data);
-                        if output.windows(marker.len()).any(|w| w == marker.as_bytes()) {
-                            return true;
-                        }
-                    }
-                    Some(ChannelMsg::Eof | ChannelMsg::Close) | None => return false,
-                    _ => {}
-                }
-            }
-        })
-        .await
-        .unwrap_or(false);
-        assert!(
-            seen,
-            "missing {marker:?}: {:?}",
-            String::from_utf8_lossy(&output)
-        );
-    }
     let mut first = connect_on(connect().await, &profile, Some(&target))
         .await
         .unwrap();
