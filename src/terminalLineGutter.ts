@@ -125,17 +125,18 @@ export class TerminalLineGutter {
   }
 
   recordLine() {
-    if (this.context.term.buffer.active.type !== "normal") return;
+    const buf = this.context.term.buffer.active;
+    if (buf.type !== "normal") return;
     // The line feed that produced this row may have been the one that dropped
     // the oldest, which moves every index the times are keyed by.
-    this.followTrimmedLines();
-    const buf = this.context.term.buffer.active;
-    const at = this.lineTimesStart + buf.baseY + buf.cursorY;
+    this.followTrimmedLines(buf);
+    const index = buf.baseY + buf.cursorY;
+    const at = this.lineTimesStart + index;
     const now = Date.now();
     while (this.lineTimes.length <= at) this.lineTimes.push(now);
     // A cursor-addressed repaint (notably ConPTY after resize) visits old
     // rows with LF too. Visiting a row does not produce a new line.
-    this.recordNewRows(buf.baseY + buf.cursorY, now);
+    this.recordNewRows(index, now);
     this.invalidateGutter();
     this.trimLineMetadata();
   }
@@ -163,7 +164,7 @@ export class TerminalLineGutter {
   outputParsed() {
     const buf = this.context.term.buffer.active;
     if (buf.type !== "normal") return;
-    this.followTrimmedLines();
+    this.followTrimmedLines(buf);
     const now = Date.now();
     const next = new Map<number, string>();
     let contentEnd = buf.baseY + buf.cursorY;
@@ -361,8 +362,7 @@ export class TerminalLineGutter {
    * metadata starts here. It is re-parked as the trim catches up with it,
    * and dropped by the erases and resizes that account for their own.
    */
-  followTrimmedLines() {
-    const buf = this.context.term.buffer.active;
+  followTrimmedLines(buf = this.context.term.buffer.active) {
     if (buf.type !== "normal") return;
     const marker = this.trimMarker;
     if (marker && !marker.isDisposed) {

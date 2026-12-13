@@ -3,6 +3,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { type IDecoration, type IMarker, Terminal } from "@xterm/xterm";
 
+import { BackgroundWrites } from "./terminalBackgroundWrites";
 import { TerminalClipboard } from "./terminalClipboard";
 import { CwdAttribution, createFileLinkProvider } from "./terminalFileLinks";
 import { TerminalColdHistory } from "./terminalHistoryIntegration";
@@ -132,14 +133,17 @@ export class TerminalController {
     this.term.scrollToBottom();
   }
 
-  /**
-   * Fires whenever the viewport moves or output lands, with whether the
-   * newest row is on screen. Output can push the bottom down while the user
-   * is scrolled up, which is exactly when the pill has to appear.
-   */
+  /** Notify the jump-to-latest pill only when the newest row enters or leaves view. */
   onScrollState(listener: (atBottom: boolean) => void) {
-    const offScroll = this.term.onScroll(() => listener(this.isAtBottom()));
-    const offWrite = this.term.onWriteParsed(() => listener(this.isAtBottom()));
+    let previous = this.isAtBottom();
+    const update = () => {
+      const current = this.isAtBottom();
+      if (previous === current) return;
+      previous = current;
+      listener(current);
+    };
+    const offScroll = this.term.onScroll(update);
+    const offWrite = this.term.onWriteParsed(update);
     return () => {
       offScroll.dispose();
       offWrite.dispose();
@@ -488,6 +492,7 @@ export class TerminalController {
   private disposed = false;
   /** True while the pane is on screen; see setVisible. */
   private visible = false;
+  private readonly backgroundWrites = new BackgroundWrites();
 
   constructor(
     readonly sessionId: string,
@@ -679,8 +684,10 @@ export class TerminalController {
     });
 
     const resizeTerminal = this.term.resize.bind(this.term);
-    this.term.resize = (cols, rows) =>
+    this.term.resize = (cols, rows) => {
+      this.backgroundWrites.drain();
       this.lineGutter.resize(cols, () => resizeTerminal(cols, rows));
+    };
 
     this.viewport = new TerminalViewport({
       get disposed() {
@@ -1197,6 +1204,7 @@ export class TerminalController {
     if (this.visible === visible) return;
     this.visible = visible;
     if (visible) {
+      this.backgroundWrites.drain();
       this.viewport.flushDisplayChange();
       // A font change made while hidden lands here, where the renderer can
       // measure it, and before the pane's show refit proposes dimensions.
@@ -1246,11 +1254,19 @@ export class TerminalController {
     // xterm parses the first reply to a keystroke synchronously. A separate
     // empty write would schedule a second parse and repeat all output hooks.
     if (this.zmodem.tryPassThrough(data)) {
+      // Large background log bursts can monopolize the same event loop as
+      // foreground typing. Interactive replies and protocol bytes stay direct.
+      if (!this.visible && data.length >= 16 * 1024 && this.term.buffer.active.type === "normal") {
+        this.backgroundWrites.enqueue(data.length, () => this.feed(data, parsed), parsed);
+        return;
+      }
+      this.backgroundWrites.drain();
       this.feed(data, parsed);
       return;
     }
     // A protocol chunk can emit zero or several writes. Keep one barrier
     // after them all to release credit for the original bytes in order.
+    this.backgroundWrites.drain();
     this.zmodem.consume(data);
     this.term.write("", parsed);
   }
@@ -1261,6 +1277,7 @@ export class TerminalController {
    * discards a partial character left over from the previous session.
    */
   setEncoding(label: string | null | undefined) {
+    this.backgroundWrites.drain();
     this.outputEncoding = label ?? null;
     this.decoder = createOutputDecoder(label);
   }
@@ -1286,6 +1303,7 @@ export class TerminalController {
   }
 
   writeText(text: string) {
+    this.backgroundWrites.drain();
     this.term.write(text);
   }
 
@@ -1298,6 +1316,7 @@ export class TerminalController {
    */
   setLocked(locked: boolean) {
     if (this.locked === locked) return;
+    this.backgroundWrites.drain();
     this.connectionRevision += 1;
     this.inputEpoch = ++nextInputEpoch;
     this.locked = locked;
@@ -1642,6 +1661,7 @@ export class TerminalController {
 
   dispose() {
     this.disposed = true;
+    this.backgroundWrites.dispose();
     document.removeEventListener("mousedown", this.clipboard.onSelectionMouseDown);
     window.removeEventListener("mouseup", this.clipboard.onSelectionMouseUp);
     this.host?.removeEventListener("mousemove", this.clipboard.onSelectionMouseMove, true);
