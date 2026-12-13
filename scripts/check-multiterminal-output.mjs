@@ -5,14 +5,16 @@ import { createServer } from "vite";
 import { createRequire } from "node:module";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { measureWorkspace } from "./terminal-workspace.mjs";
 import { measureTyping } from "./terminal-typing.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 const name = process.argv[2] ?? "";
 const typing = process.argv[3] === "--typing";
-if (!/^[a-z0-9-]+$/.test(name) || (process.argv.length > 3 && !typing)) {
+const workspace = process.argv[3] === "--workspace";
+if (!/^[a-z0-9-]+$/.test(name) || (process.argv.length > 3 && !typing && !workspace)) {
   console.error(
-    "usage: node scripts/check-multiterminal-output.mjs <new-results-name> [--typing [trace.json ...]]",
+    "usage: node scripts/check-multiterminal-output.mjs <new-results-name> [--typing [trace.json ...] | --workspace [idle-seconds [cycles]]]",
   );
   process.exit(2);
 }
@@ -156,8 +158,12 @@ try {
   page.on("pageerror", (error) => errors.push(String(error)));
   await page.goto(server.resolvedUrls.local[0] + "__multiterminal_output");
   await page.waitForFunction(() => window.ready === true);
-  const samples = typing ? await measureTyping(page, process.argv.slice(4)) : [];
-  for (const mode of typing
+  const samples = workspace
+    ? await measureWorkspace(page, Number(process.argv[4] ?? 5), Number(process.argv[5] ?? 0))
+    : typing
+      ? await measureTyping(page, process.argv.slice(4))
+      : [];
+  for (const mode of typing || workspace
     ? []
     : ["normal-scroll", "alternate-redraw", "alternate-idle", "plain-burst", "styled-burst"]) {
     for (let i = 0; i < 3; i++) {
@@ -178,20 +184,21 @@ try {
   const dir = path.join(
     ".tmp",
     "records",
-    typing ? "terminal-typing" : "multiterminal-output",
+    workspace ? "terminal-workspace" : typing ? "terminal-typing" : "multiterminal-output",
     name,
   );
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, "results.json"), JSON.stringify(result, null, 2), { flag: "wx" });
   console.log(JSON.stringify({ ...result, output: dir }, null, 2));
-  const failures = typing
-    ? []
-    : samples.filter(
-        (sample) =>
-          sample.counts.hidden.passes !== 0 ||
-          (sample.mode === "normal-scroll" && sample.counts.hidden.scroll === 0) ||
-          (sample.mode === "alternate-idle" && sample.counts.visible.backlogSlices !== 0),
-      );
+  const failures =
+    typing || workspace
+      ? []
+      : samples.filter(
+          (sample) =>
+            sample.counts.hidden.passes !== 0 ||
+            (sample.mode === "normal-scroll" && sample.counts.hidden.scroll === 0) ||
+            (sample.mode === "alternate-idle" && sample.counts.visible.backlogSlices !== 0),
+        );
   if (failures.length) {
     console.error("hidden scroll or covered scrollback work regressed");
     process.exitCode = 1;
