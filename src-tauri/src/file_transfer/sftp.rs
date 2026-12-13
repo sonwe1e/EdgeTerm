@@ -338,7 +338,7 @@ impl Remote {
     ) -> TransferResult<Vec<u8>> {
         self.exchange(control, async {
             let _permit = self.requests.acquire().await.map_err(Failure::network)?;
-            let mut result = Vec::with_capacity(count);
+            let mut result = Vec::new();
             // A short DATA packet is legal; only explicit EOF terminates a read.
             while result.len() < count {
                 let size = (count - result.len()).min(self.read_len);
@@ -362,6 +362,14 @@ impl Remote {
                 if let Some(pacer) = &self.pacer {
                     pacer.refund((size - bytes.data.len()) as u64);
                 }
+                // A full DATA reply already owns exactly the buffer we need.
+                // Allocate an assembly buffer only for split/short replies.
+                if bytes.data.len() == count {
+                    return Ok(bytes.data);
+                }
+                if result.is_empty() {
+                    result.reserve_exact(count);
+                }
                 result.extend_from_slice(&bytes.data);
             }
             Ok(result)
@@ -374,7 +382,7 @@ impl Remote {
         offset: u64,
         bytes: Vec<u8>,
         control: &Control,
-    ) -> TransferResult<Vec<u8>> {
+    ) -> TransferResult<()> {
         self.exchange(control, async {
             let _permit = self.requests.acquire().await.map_err(Failure::network)?;
             // Charged as the write request — carrying its whole payload —
@@ -382,8 +390,8 @@ impl Remote {
             if let Some(pacer) = &self.pacer {
                 super::paced(pacer, control, bytes.len() as u64).await?;
             }
-            self.raw.write(handle, offset, bytes.clone()).await?;
-            Ok(bytes)
+            self.raw.write(handle, offset, bytes).await?;
+            Ok(())
         })
         .await
     }
@@ -1122,7 +1130,7 @@ async fn copy(
                 // exclusive open below can only create it, never adopt one,
                 // and a crash can no longer leave an owned `.part` the
                 // journal never recorded.
-                owns_temporary: coalesced_now,
+                owns_temporary: item.upload || coalesced_now,
                 owns_backup: false,
             };
             // Persist ownership before creating the partial; unknown partials
@@ -1133,18 +1141,8 @@ async fn copy(
         let mut handle: Option<String> = None;
         if item.upload {
             if !resumed {
-                // Claim the path before the open creates it. The open is
-                // create-only, so the claim is exact, and a crash between the
-                // two can no longer leave a partial the journal does not own —
-                // cleanup skips those, and the file would stay on the server
-                // for good.
-                let claimed = !cp.owns_temporary;
-                if claimed {
-                    cp.owns_temporary = true;
-                    if !coalesced {
-                        job.save_async(&cp).await?;
-                    }
-                }
+                // The initial checkpoint already carries the claim. A second
+                // durable save here would persist precisely the same state.
                 let opened = remote
                     .open(
                         &cp.temporary,
@@ -1155,14 +1153,9 @@ async fn copy(
                 let h = match opened {
                     Ok(h) => h,
                     Err(error) => {
-                        // Nothing was created here, so give the claim back —
-                        // whether this attempt made it or the checkpoint
-                        // carried it from its creation: whatever sits at that
-                        // path was not this job's to remove.
-                        if cp.owns_temporary {
-                            cp.owns_temporary = false;
-                            let _ = job.save_async(&cp).await;
-                        }
+                        // The exclusive open did not create our partial.
+                        cp.owns_temporary = false;
+                        job.save_async(&cp).await?;
                         return Err(error);
                     }
                 };
@@ -1317,7 +1310,9 @@ async fn download(
             drop(bytes);
             drop(permit);
             job.progress(&cp.key, cp.offset, cp.source.size, false);
-            if cp.offset - saved >= 4 * 1024 * 1024 || cp.offset == cp.source.size {
+            // The final sync_all and checkpoint below cover the last chunk,
+            // including files ending exactly on a checkpoint boundary.
+            if cp.offset < cp.source.size && cp.offset - saved >= 4 * 1024 * 1024 {
                 job.control
                     .run(async { target.sync_data().await.map_err(Failure::from) })
                     .await?;
@@ -1354,7 +1349,7 @@ async fn upload(
     fresh_handle: Option<String>,
     coalesced: bool,
 ) -> TransferResult<()> {
-    let mut hash = local::prefix_async(Path::new(&cp.item.local), cp.offset, &job.control).await?;
+    let hash = local::prefix_async(Path::new(&cp.item.local), cp.offset, &job.control).await?;
     if local::hex(hash.clone().finish().as_ref()) != cp.prefix_hash {
         return Err(Failure::conflict("source prefix changed"));
     }
@@ -1482,21 +1477,19 @@ async fn upload(
             remote,
             &handle,
             source,
-            cp.offset,
-            cp.source.size,
+            cp.offset..cp.source.size,
+            hash,
             depth,
         );
         let mut saved = cp.offset;
-        while let Some((bytes, permit)) = writes.try_next().await? {
+        while let Some((end, prefix, permit)) = writes.try_next().await? {
             // try_buffered only advances after all preceding ACKs, even
             // if the server acknowledged later offsets first.
-            hash.update(&bytes);
-            cp.offset += bytes.len() as u64;
-            drop(bytes);
+            cp.offset = end;
             drop(permit);
             job.progress(&cp.key, cp.offset, cp.source.size, false);
             if cp.offset - saved >= 4 * 1024 * 1024 || cp.offset == cp.source.size {
-                cp.prefix_hash = local::hex(hash.clone().finish().as_ref());
+                cp.prefix_hash = local::hex(prefix.finish().as_ref());
                 if !coalesced {
                     job.save_async(cp).await?;
                 }
@@ -1528,10 +1521,9 @@ async fn upload(
                     .map_err(Failure::from)
             })
             .await?;
-        cp.prefix_hash = local::hex(hash.finish().as_ref());
-        if !coalesced {
-            job.save_async(cp).await?;
-        }
+        // Every nonempty write loop saved the final acknowledged prefix
+        // before fsync/close. Empty files and fully resumed files already
+        // have that prefix in their initial or recovered checkpoint.
         Ok(())
     }
     .await;
@@ -1541,45 +1533,50 @@ async fn upload(
     result
 }
 
-/// Poll writes while the next disk read is pending. A payload slot is held
-/// until the consumer has hashed the acknowledged bytes, including replies
-/// buffered behind an earlier offset. The whole job's memory window stays
-/// bounded even when each file can borrow its entire request window.
+/// Hash in source order before giving the buffer to SFTP. Only a small
+/// digest state travels back through the ordered ACK queue. Keep the slot
+/// until consumption, even for replies buffered behind an earlier offset.
 fn upload_chunks<'a>(
     job: &'a Job,
     remote: &'a Remote,
     handle: &'a str,
     source: impl AsyncRead + Unpin + Send + 'a,
-    offset: u64,
-    size: u64,
+    range: std::ops::Range<u64>,
+    hash: Context,
     depth: usize,
-) -> stream::BoxStream<'a, TransferResult<(Vec<u8>, OwnedSemaphorePermit)>> {
-    stream::try_unfold((source, offset), move |(mut source, offset)| async move {
-        if offset == size {
-            return Ok::<_, Failure>(None);
-        }
-        let permit = remote.buffer(&job.control).await?;
-        let length = (size - offset).min(remote.write_len as u64) as usize;
-        let mut bytes = vec![0; length];
-        job.control
-            .run(async {
-                source
-                    .read_exact(&mut bytes)
-                    .await
-                    .map(|_| ())
-                    .map_err(Failure::from)
-            })
-            .await?;
-        Ok(Some((
-            (offset, bytes, permit),
-            (source, offset + length as u64),
-        )))
-    })
+) -> stream::BoxStream<'a, TransferResult<(u64, Context, OwnedSemaphorePermit)>> {
+    let size = range.end;
+    stream::try_unfold(
+        (source, range.start, hash),
+        move |(mut source, offset, mut hash)| async move {
+            if offset == size {
+                return Ok::<_, Failure>(None);
+            }
+            let permit = remote.buffer(&job.control).await?;
+            let length = (size - offset).min(remote.write_len as u64) as usize;
+            let mut bytes = vec![0; length];
+            job.control
+                .run(async {
+                    source
+                        .read_exact(&mut bytes)
+                        .await
+                        .map(|_| ())
+                        .map_err(Failure::from)
+                })
+                .await?;
+            hash.update(&bytes);
+            Ok(Some((
+                (offset, bytes, hash.clone(), permit),
+                (source, offset + length as u64, hash),
+            )))
+        },
+    )
     .boxed()
-    .map_ok(move |(offset, bytes, permit)| {
+    .map_ok(move |(offset, bytes, prefix, permit)| {
         async move {
-            let bytes = remote.write(handle, offset, bytes, &job.control).await?;
-            Ok((bytes, permit))
+            let end = offset + bytes.len() as u64;
+            remote.write(handle, offset, bytes, &job.control).await?;
+            Ok((end, prefix, permit))
         }
         .boxed()
     })

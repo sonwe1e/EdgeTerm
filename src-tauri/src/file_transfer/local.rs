@@ -33,12 +33,17 @@ pub fn signature(path: &Path) -> TransferResult<Signature> {
         return Err(Failure::conflict("source is not a regular file"));
     }
     let mut context = Context::new(&SHA256);
-    let mut buf = vec![0; 64 * 1024];
-    for offset in [0, meta.len().saturating_sub(buf.len() as u64)] {
-        file.seek(SeekFrom::Start(offset))?;
-        let count = file.read(&mut buf)?;
-        context.update(&buf[..count]);
+    let mut buf = vec![0; meta.len().min(64 * 1024) as usize];
+    file.read_exact(&mut buf)?;
+    context.update(&buf);
+    // Keep the on-disk signature format (head followed by tail), even
+    // when both samples are the entire file.
+    let tail = meta.len() - buf.len() as u64;
+    if tail != 0 {
+        file.seek(SeekFrom::Start(tail))?;
+        file.read_exact(&mut buf)?;
     }
+    context.update(&buf);
     Ok(Signature {
         size: meta.len(),
         modified: meta
@@ -66,7 +71,7 @@ pub fn prefix(path: &Path, length: u64, control: &Control) -> TransferResult<Con
     let mut file = std::fs::File::open(path)?;
     let mut context = Context::new(&SHA256);
     let mut remaining = length;
-    let mut buf = vec![0; 1024 * 1024];
+    let mut buf = vec![0; length.min(1024 * 1024) as usize];
     while remaining > 0 {
         control.check()?;
         let take = remaining.min(buf.len() as u64) as usize;
@@ -241,6 +246,19 @@ pub fn save_json(path: &Path, value: &impl Serialize) -> TransferResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn signatures_match_existing_head_and_tail_journals() {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        for size in [0, 17, 65536, 65537, 200_000] {
+            let bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            std::fs::write(&path, &bytes).unwrap();
+            let n = bytes.len().min(65536);
+            let expected = [&bytes[..n], &bytes[bytes.len() - n..]].concat();
+            assert_eq!(signature(&path).unwrap().sample, digest(&expected));
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn partial_failure_does_not_replace_existing_target() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());

@@ -641,6 +641,7 @@ async fn upload_resumes_only_confirmed_prefix_after_out_of_order_acknowledgement
         .is_err());
     let cp = job.checkpoint(&job.key(&item)).unwrap();
     assert_eq!(cp.offset, 4 * 1024 * 1024);
+    assert_eq!(cp.prefix_hash, local::digest(&bytes[..cp.offset as usize]));
     assert_eq!(f.state.lock().files["/target"], b"original");
     assert!(f.state.lock().peak > 1, "writes must be pipelined");
     f.state.lock().fail_write_at = None;
@@ -1175,8 +1176,8 @@ async fn a_small_file_batch_journals_its_start_and_its_end_only() {
     assert_eq!(job.snapshot.lock().completed_files, 100);
 }
 
-/// A file past the first chunk keeps every checkpoint: its resume prefix is
-/// worth the disk write, so the coalescing does not reach it.
+/// A multi-chunk upload persists ownership, the final acknowledged prefix,
+/// commit intent and completion. Neither ownership nor EOF is written twice.
 #[tokio::test]
 async fn a_multi_chunk_file_keeps_its_checkpoints() {
     let f = Fixture::new(Server::default()).await;
@@ -1190,7 +1191,40 @@ async fn a_multi_chunk_file_keeps_its_checkpoints() {
     let saves = local::save_counts::count(&job.directory);
     local::save_counts::clear(&job.directory);
     assert_eq!(f.state.lock().files["/target"], bytes);
-    assert_eq!(saves, 6);
+    assert_eq!(saves, 4);
+    let checkpoint = job.checkpoint(&job.key(&item)).unwrap();
+    assert_eq!(checkpoint.prefix_hash, local::digest(&bytes));
+    assert!(checkpoint.complete);
+}
+
+#[tokio::test]
+async fn download_at_checkpoint_boundary_saves_the_final_prefix_once() {
+    let bytes = payload(4 * 1024 * 1024);
+    let f = Fixture::new(Server {
+        files: HashMap::from([("/source".into(), bytes.clone())]),
+        ..Server::default()
+    })
+    .await;
+    let job = f.job();
+    let item = Item {
+        local: f.root.join("download").to_string_lossy().into(),
+        remote: "/source".into(),
+        upload: false,
+        directory: false,
+    };
+    local::save_counts::register(&job.directory);
+    copy(&job, &f.remote, item.clone(), 4, &Semaphore::new(2))
+        .await
+        .unwrap();
+    let saves = local::save_counts::count(&job.directory);
+    local::save_counts::clear(&job.directory);
+    // Initial state, exclusive local creation, EOF, commit and completion.
+    assert_eq!(saves, 5);
+    assert_eq!(std::fs::read(&item.local).unwrap(), bytes);
+    assert_eq!(
+        job.checkpoint(&job.key(&item)).unwrap().prefix_hash,
+        local::digest(&bytes)
+    );
 }
 
 /// A coalesced journal does not record the commit, so a retry can find the
@@ -2976,10 +3010,18 @@ async fn throughput_upload_sends_ready_bytes_while_the_source_waits() {
         let remote = f.remote.clone();
         let job = job.clone();
         tokio::spawn(async move {
-            let mut chunks = upload_chunks(&job, &remote, &handle, reader, 0, 256 * 1024, 2);
+            let mut chunks = upload_chunks(
+                &job,
+                &remote,
+                &handle,
+                reader,
+                0..256 * 1024,
+                Context::new(&SHA256),
+                2,
+            );
             let mut acknowledged = Vec::new();
-            while let Some((bytes, _permit)) = chunks.try_next().await.unwrap() {
-                acknowledged.extend(bytes);
+            while let Some((end, prefix, _permit)) = chunks.try_next().await.unwrap() {
+                acknowledged.push((end, local::hex(prefix.finish().as_ref())));
             }
             remote.close(&handle).await;
             acknowledged
@@ -3001,7 +3043,13 @@ async fn throughput_upload_sends_ready_bytes_while_the_source_waits() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(acknowledged, bytes);
+    assert_eq!(
+        acknowledged,
+        vec![
+            (128 * 1024, local::digest(&bytes[..128 * 1024])),
+            (256 * 1024, local::digest(&bytes)),
+        ]
+    );
     assert_eq!(f.state.lock().files["/target"], bytes);
     assert!(
         sent.is_ok(),
