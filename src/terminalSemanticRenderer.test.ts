@@ -16,6 +16,31 @@ function write(term: Terminal, text: string): Promise<void> {
   return new Promise((resolve) => term.write(text, resolve));
 }
 
+describe("semantic color coordinates", () => {
+  it.each([
+    { prefix: "host ", col: 5, cols: 24 },
+    { prefix: "节点 ", col: 5, cols: 24 },
+    { prefix: "e\u0301 ", col: 2, cols: 24 },
+    { prefix: "host ", col: 5, cols: 8 },
+    { prefix: "主机 ", col: 5, cols: 8 },
+  ])("colors just the address after $prefix at width $cols", async ({ prefix, col, cols }) => {
+    const term = new Terminal({ cols, rows: 5, allowProposedApi: true });
+    terminals.push(term);
+    await write(term, prefix + "10.0.0.1 ok\r\n");
+    const renderer = new TerminalSemanticRenderer({ term, visible: true, disposed: false });
+    renderers.push(renderer);
+    renderer.refreshSemanticColors();
+    const color = (at: number) =>
+      term.buffer.active
+        .getLine(Math.floor(at / cols))
+        ?.getCell(at % cols)
+        ?.getFgColor();
+    expect(color(col - 1)).not.toBe(0x5fd7c0);
+    for (let i = 0; i < 8; i++) expect(color(col + i)).toBe(0x5fd7c0);
+    expect(color(col + 8)).not.toBe(0x5fd7c0);
+  });
+});
+
 async function wrappedBuffer(scrollback: number, alternate: boolean) {
   const term = new Terminal({ cols: 8, rows: 3, scrollback, allowProposedApi: true });
   terminals.push(term);

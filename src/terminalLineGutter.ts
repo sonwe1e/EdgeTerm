@@ -164,6 +164,7 @@ export class TerminalLineGutter {
     const buf = this.context.term.buffer.active;
     if (buf.type !== "normal") return;
     this.followTrimmedLines();
+    const now = Date.now();
     const next = new Map<number, string>();
     let contentEnd = buf.baseY + buf.cursorY;
     for (let i = buf.baseY; i < buf.length; i++) {
@@ -171,18 +172,18 @@ export class TerminalLineGutter {
       const key = this.firstLineNumber + i;
       const previous = this.screenText.get(key);
       next.set(key, text);
-      this.recordWatch(key, text);
+      if (text !== previous) this.recordWatch(key, text);
       if (!text) continue;
       contentEnd = Math.max(contentEnd, i);
-      this.recordNewRows(i, Date.now());
+      this.recordNewRows(i, now);
       const at = this.lineTimesStart + i;
-      while (this.lineTimes.length <= at) this.lineTimes.push(Date.now());
+      while (this.lineTimes.length <= at) this.lineTimes.push(now);
       if (
         previous !== undefined &&
         previous !== text &&
         (!previous || !text.startsWith(previous))
       ) {
-        this.lineTimes[at] = Date.now();
+        this.lineTimes[at] = now;
         this.invalidateGutter();
       }
     }

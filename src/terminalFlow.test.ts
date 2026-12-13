@@ -38,6 +38,39 @@ describe("terminal output and resize scheduling", () => {
     expect(c.term.buffer.active.getLine(0)?.translateToString(true)).toBe("你好 🙂");
     expect(c.term.buffer.active.getLine(1)?.translateToString(true)).toBe("final tail");
   });
+  it("parses an ordinary keystroke echo once and acknowledges the parsed text", async () => {
+    const c = createController();
+    const writes = vi.spyOn(c.term, "write");
+    const parsed = vi.fn();
+    c.term.onWriteParsed(parsed);
+    c.term.input("x", true);
+    const seen: string[] = [];
+    await new Promise<void>((resolve) =>
+      c.write(Uint8Array.of(120), () => {
+        seen.push(c.term.buffer.active.getLine(0)?.translateToString(true) ?? "");
+        resolve();
+      }),
+    );
+    expect(seen).toEqual(["x"]);
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(parsed).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the parse barrier behind a protocol chunk and before later output", async () => {
+    const c = createController();
+    const seen: string[] = [];
+    const snapshot = () =>
+      seen.push(c.term.buffer.active.getLine(0)?.translateToString(true) ?? "");
+    const encoder = new TextEncoder();
+    c.write(encoder.encode("A"), snapshot);
+    c.write(encoder.encode("\x18B-this-is-not-a-transfer"), snapshot);
+    await new Promise<void>((resolve) => c.write(encoder.encode("C"), resolve));
+    expect(seen).toEqual(["A", "AB-this-is-not-a-transfer"]);
+    expect(c.term.buffer.active.getLine(0)?.translateToString(true)).toBe(
+      "AB-this-is-not-a-transferC",
+    );
+  });
+
   it("acknowledges actual parsing even while the terminal is hidden", async () => {
     const c = createController();
     const done = vi.fn();

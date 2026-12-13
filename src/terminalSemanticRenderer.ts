@@ -28,6 +28,14 @@ export class TerminalSemanticRenderer {
    */
   private paintRecords = new WeakMap<PaintLine, PaintRecord>();
 
+  private paintedView: {
+    buffer: IBuffer;
+    top: number;
+    rows: number;
+    cols: number;
+    cursor: number;
+  } | null = null;
+
   /** Whether xterm's buffer layout allows painting; null until checked. */
   private paintSupported: boolean | null = null;
 
@@ -40,6 +48,29 @@ export class TerminalSemanticRenderer {
   /** Reused cell for buffer walks, to avoid per-cell allocation. */
   workCell: IBufferCell | undefined;
 
+  /** A render (selection, blink) or queued scroll may follow a write that
+   * already scanned this exact viewport. Only writes can assume new text at
+   * unchanged coordinates, so they always call refreshSemanticColors directly. */
+  refreshMovedViewport() {
+    const { term } = this.context;
+    const buf = term.buffer.active;
+    const view = this.paintedView;
+    if (
+      view &&
+      view.buffer === buf &&
+      view.top === buf.viewportY &&
+      view.rows === term.rows &&
+      view.cols === term.cols &&
+      view.cursor === buf.baseY + buf.cursorY
+    )
+      return;
+    this.refreshSemanticColors();
+  }
+
+  invalidateViewport() {
+    this.paintedView = null;
+  }
+
   /**
    * WindTerm-style semantic coloring for output that did not set its own ANSI
    * colors, painted into the buffer cells (see semanticPaint.ts) so a row
@@ -49,8 +80,8 @@ export class TerminalSemanticRenderer {
    * again once its text, paint or cursor state has changed.
    *
    * This pass covers the viewport and runs from the write, scroll and render
-   * hooks, each timed before the paint it affects; an idle screen costs one
-   * signature per row. Rows an output flood scrolls away before they are
+   * hooks. Only writes need a fresh scan of an unchanged viewport.
+   * Rows an output flood scrolls away before they are
    * ever on screen are left to the backlog pass (`scheduleBacklog`).
    */
   refreshSemanticColors() {
@@ -69,6 +100,13 @@ export class TerminalSemanticRenderer {
         last = Math.max(last, hi);
       }
     }
+    this.paintedView = {
+      buffer: buf,
+      top,
+      rows: this.context.term.rows,
+      cols: this.context.term.cols,
+      cursor: buf.baseY + buf.cursorY,
+    };
     this.refreshPaintedRows(first, last);
   }
 
@@ -137,19 +175,8 @@ export class TerminalSemanticRenderer {
     return cleared > 0 || painted;
   }
 
-  /**
-   * Paints one logical line (rows [first..last] joined across soft wraps).
-   * The text is rebuilt from cells with a string-index → column map so spans
-   * align across wide (CJK) glyphs and wrapped rows instead of assuming one
-   * column per code unit.
-   */
-  private colorLogicalLine(
-    buf: IBuffer,
-    first: number,
-    last: number,
-    lines: PaintLine[],
-    onCursorLine: boolean,
-  ): boolean {
+  /** Map UTF-16 offsets back to cells across wide glyphs and soft wraps. */
+  private mapLogicalLine(buf: IBuffer, first: number, last: number) {
     const work = (this.workCell ??= buf.getNullCell());
 
     let text = "";
@@ -177,7 +204,22 @@ export class TerminalSemanticRenderer {
         col += width;
       }
     }
-    text = text.replace(/\s+$/, "");
+    return { text, rows, cols, widths };
+  }
+
+  private colorLogicalLine(
+    buf: IBuffer,
+    first: number,
+    last: number,
+    lines: PaintLine[],
+    onCursorLine: boolean,
+  ): boolean {
+    // In a single printable ASCII row every text offset is a column.
+    // Avoid three per-character arrays on the common log / TUI path.
+    const single = first === last ? buf.getLine(first)?.translateToString(true) : undefined;
+    const map =
+      single === undefined || /[^ -~]/.test(single) ? this.mapLogicalLine(buf, first, last) : null;
+    let text = (map?.text ?? single ?? "").trimEnd();
     // Pathological logical lines (minified assets, base64 blobs) are not
     // worth the regex cost; they are still recorded so they are not
     // examined again.
@@ -205,11 +247,14 @@ export class TerminalSemanticRenderer {
       // A range that crosses a soft wrap is painted row by row.
       let start = range.start;
       while (start < range.end) {
-        const row = rows[start];
-        let end = start;
-        while (end < range.end && rows[end] === row) end += 1;
-        const startCol = cols[start];
-        const endCol = cols[end - 1] + widths[end - 1];
+        const row = map ? map.rows[start] : first;
+        let end = range.end;
+        if (map) {
+          end = start + 1;
+          while (end < range.end && map.rows[end] === row) end += 1;
+        }
+        const startCol = map ? map.cols[start] : start;
+        const endCol = map ? map.cols[end - 1] + map.widths[end - 1] : end;
         start = end;
 
         const line = lines[row - first];

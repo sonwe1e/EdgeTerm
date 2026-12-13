@@ -71,6 +71,15 @@ export class ZmodemController {
     });
   }
 
+  tryPassThrough(bytes: Uint8Array): boolean {
+    return (
+      !this.disposed &&
+      !this.isActive() &&
+      !this.suppressInitialTerminalBytes &&
+      this.sentry.tryPassThrough(bytes)
+    );
+  }
+
   consume(bytes: Uint8Array) {
     if (this.disposed || bytes.length === 0) return;
     try {

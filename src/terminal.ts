@@ -977,13 +977,8 @@ export class TerminalController {
       // renderer has drawn) showed every freshly written row plain for one
       // frame before it was recolored — a visible flash on `ls -la`.
       //
-      // This fires once per parse slice (xterm parses for up to 12 ms, then
-      // yields), so during an output flood it runs about once per frame and
-      // takes over the work the `onRender` pass would otherwise do; that
-      // pass then finds the rows unchanged and costs a viewport of string
-      // compares. Two slices in one frame cost one extra viewport of regex
-      // work (~0.5 ms); a throttle would bring back a half-viewport flash
-      // when a listing arrives split across slices, so there is none.
+      // A second slice in the same frame can overwrite the same rows.
+      // Always scan after a parse, even if the cursor never moved.
       //
       // A hidden terminal paints nothing: its viewport is not on screen, and
       // `setVisible(true)` colors it before the first frame. Command tracking
@@ -1031,11 +1026,8 @@ export class TerminalController {
     this.term.onLineFeed(() => this.lineGutter.recordLine());
     this.term.onRender(() => {
       if (!this.visible) return;
-      // Catch-all for rows the write and scroll hooks did not see (resize
-      // rebuilds, the cursor leaving a line, a second parse slice in the
-      // same frame). Runs after the paint, so anything it colors shows up a
-      // frame late; in the steady state it finds nothing to do.
-      this.semantic.refreshSemanticColors();
+      // Catch viewport changes without scanning again after each parsed echo.
+      this.semantic.refreshMovedViewport();
       this.lineGutter.syncGutter();
     });
     this.term.onScroll(() => {
@@ -1246,18 +1238,21 @@ export class TerminalController {
     // Cheap enough for the byte path: one timestamp, only while a turn is
     // open, and the quiet timer reads it instead of being re-armed here.
     if (this.commands.aiTurn) this.commands.aiOutputAt = Date.now();
-    // The ZMODEM sentry watches for its handshake and passes ordinary output
-    // through to xterm; while an automatic transfer runs it owns the stream.
-    this.zmodem.consume(data);
-    // The protocol sentries may emit several decoded writes, or consume the
-    // whole chunk themselves. A barrier accounts for the ORIGINAL byte count
-    // only after all synchronous terminal output from this chunk is parsed.
-    // It also works on hidden terminals, without a render/rAF dependency.
     const began = performance.now();
-    this.term.write("", () => {
+    const parsed = () => {
       this.parseMs = performance.now() - began;
       consumed?.();
-    });
+    };
+    // xterm parses the first reply to a keystroke synchronously. A separate
+    // empty write would schedule a second parse and repeat all output hooks.
+    if (this.zmodem.tryPassThrough(data)) {
+      this.feed(data, parsed);
+      return;
+    }
+    // A protocol chunk can emit zero or several writes. Keep one barrier
+    // after them all to release credit for the original bytes in order.
+    this.zmodem.consume(data);
+    this.term.write("", parsed);
   }
 
   /**
@@ -1286,12 +1281,8 @@ export class TerminalController {
    * transfers behind them need the raw stream, so the conversion has to sit
    * after them, not in `write`.
    */
-  private feed(bytes: Uint8Array) {
-    if (this.decoder) {
-      this.term.write(this.decoder.decode(bytes, { stream: true }));
-    } else {
-      this.term.write(bytes);
-    }
+  private feed(bytes: Uint8Array, parsed?: () => void) {
+    this.term.write(this.decoder ? this.decoder.decode(bytes, { stream: true }) : bytes, parsed);
   }
 
   writeText(text: string) {
@@ -1521,6 +1512,7 @@ export class TerminalController {
    * off while its own hint says to scroll up for more matches.
    */
   private noteColdHistoryPrepended(rows: number): void {
+    this.semantic.invalidateViewport();
     this.lineGutter.firstLineNumber -= rows;
     this.lineGutter.invalidateGutter();
     this.searchController.bufferChanged();
@@ -1528,6 +1520,7 @@ export class TerminalController {
   private clearBufferAndMetadata() {
     this.resetCommandJump();
     this.commands.dropAnchor();
+    this.semantic.invalidateViewport();
     this.term.clear();
     // Not a write, so the find engine would go on reading the old lines.
     this.searchController.bufferChanged();
@@ -1746,7 +1739,7 @@ export class TerminalController {
     queueMicrotask(() => {
       this.viewportSyncQueued = false;
       if (this.disposed || !this.visible) return;
-      this.semantic.refreshSemanticColors();
+      this.semantic.refreshMovedViewport();
       this.lineGutter.syncGutter();
     });
   }

@@ -69,4 +69,24 @@ it("parses a scrolling hidden terminal and paints its latest viewport on return"
   await twoFrames();
   expect(buffer.getLine(row)?.getCell(5)?.isFgRGB()).toBe(true);
   expect(slot.querySelector(".xterm-rows")?.textContent).toContain("10.0.0.1");
+
+  // Scrolling, parsing and rendering one batch should share a viewport scan.
+  paint.mockClear();
+  await new Promise<void>((resolve) => controller!.write(bytes, resolve));
+  await twoFrames();
+  expect(paint).toHaveBeenCalledTimes(1);
+  // A cursor-addressed overwrite can leave the viewport and cursor unchanged.
+  paint.mockClear();
+  const overwrite = new TextEncoder().encode("\x1b7\x1b[1;1Hhost 10.0.0.2 up\x1b8");
+  await new Promise<void>((resolve) => controller!.write(overwrite, resolve));
+  await twoFrames();
+  expect(paint).toHaveBeenCalledTimes(1);
+  expect(buffer.getLine(buffer.viewportY)?.translateToString(true)).toContain("10.0.0.2");
+  expect(buffer.getLine(buffer.viewportY)?.getCell(5)?.isFgRGB()).toBe(true);
+
+  paint.mockClear();
+  controller.term.scrollToTop();
+  await twoFrames();
+  expect(paint).toHaveBeenCalledTimes(1);
+  expect(buffer.getLine(0)?.getCell(5)?.isFgRGB()).toBe(true);
 });
