@@ -29,10 +29,14 @@ export async function measureTyping(page, files) {
         samples.push(await page.evaluate(replay, { ...trace, keys, hidden }));
     }
   }
+  for (const hidden of [1, 5]) {
+    for (let run = 0; run < 3; run++)
+      samples.push(await page.evaluate(replay, { ...traces[0], hidden, drain: true }));
+  }
   return samples;
 }
 
-async function replay({ mode, frames, keys, hidden }) {
+async function replay({ mode, frames, keys, hidden, drain }) {
   const { TerminalController, callbacks, nextFrame } = window.fixture;
   const stage = document.getElementById("stage");
   stage.style.width = "980px";
@@ -41,6 +45,7 @@ async function replay({ mode, frames, keys, hidden }) {
   const encoder = new TextEncoder();
   const write = (controller, bytes) => new Promise((resolve) => controller.write(bytes, resolve));
   let input = "";
+  let scrollNotifications = 0;
   for (let i = 0; i <= hidden; i++) {
     const slot = document.createElement("div");
     slot.className = "pane-slot";
@@ -68,7 +73,9 @@ async function replay({ mode, frames, keys, hidden }) {
       slot.classList.add("is-hidden");
       controller.setVisible(false);
     }
-    items.push({ controller, slot });
+    // TerminalPane subscribes even when the tab is hidden.
+    const off = controller.onScrollState(() => scrollNotifications++);
+    items.push({ controller, slot, off });
   }
   const [{ controller: front }, ...others] = items;
   const [initial, ...replies] = frames.map((f) => encoder.encode(f));
@@ -81,6 +88,80 @@ async function replay({ mode, frames, keys, hidden }) {
       ("log " + i + " host 10.0.0.1 GET /api/items completed with synthetic text\r\n").repeat(512),
     ),
   );
+  const dispose = () => {
+    for (const { controller, slot, off } of items) {
+      off();
+      controller.dispose();
+      slot.remove();
+    }
+  };
+  // No input pacing. Each producer can have up to eight chunks outstanding.
+  if (drain) {
+    let maxFrameGap = 0,
+      last = performance.now(),
+      frame;
+    const tick = () => {
+      const now = performance.now();
+      maxFrameGap = Math.max(maxFrameGap, now - last);
+      last = now;
+      frame = requestAnimationFrame(tick);
+    };
+    tick();
+    const start = performance.now();
+    await Promise.all(
+      others.map(async ({ controller }) => {
+        let consumed = 0;
+        for (let i = 0; i < logs.length; i += 8) {
+          await Promise.all(
+            logs.slice(i, i + 8).map(
+              (bytes, n) =>
+                new Promise((resolve, reject) =>
+                  controller.write(bytes, () => {
+                    if (consumed++ !== i + n) reject(new Error("Out-of-order output credit"));
+                    resolve();
+                  }),
+                ),
+            ),
+          );
+        }
+      }),
+    );
+    const elapsedMs = performance.now() - start;
+    await nextFrame();
+    cancelAnimationFrame(frame);
+    const backgroundBytes = hidden * logs.reduce((n, b) => n + b.length, 0);
+    const lastText = others.map(({ controller }) => {
+      const buf = controller.term.buffer.normal;
+      const lines = logs.length * 512;
+      if (
+        buf.length !== 10000 + controller.term.rows ||
+        controller.lineGutter.firstLineNumber + buf.length - 1 !== lines + 1
+      )
+        return false;
+      for (let row = 0; row < buf.length - 1; row++) {
+        const index = Math.floor((lines + 1 - buf.length + row) / 512);
+        if (
+          !buf
+            .getLine(row)
+            ?.translateToString(true)
+            .startsWith("log " + index + " host ")
+        )
+          return false;
+      }
+      return true;
+    });
+    dispose();
+    return {
+      mode: "drain",
+      hidden,
+      elapsedMs,
+      backgroundBytes,
+      mibPerSecond: (backgroundBytes * 1000) / elapsedMs / 1048576,
+      maxFrameGap,
+      lastText,
+      scrollNotifications,
+    };
+  }
   const costs = {};
   function measure(obj, key, name) {
     const original = obj[key].bind(obj);
@@ -103,12 +184,19 @@ async function replay({ mode, frames, keys, hidden }) {
     parse = [],
     ack = [],
     render = [];
+  const frameGaps = [];
+  let slowestKey = 0;
   let lastFrame = performance.now(),
     maxFrameGap = 0,
     raf;
   function tick() {
     const now = performance.now();
-    maxFrameGap = Math.max(maxFrameGap, now - lastFrame);
+    const gap = now - lastFrame;
+    if (gap > maxFrameGap) {
+      maxFrameGap = gap;
+      slowestKey = render.length;
+    }
+    frameGaps.push(gap);
     lastFrame = now;
     raf = requestAnimationFrame(tick);
   }
@@ -164,10 +252,7 @@ async function replay({ mode, frames, keys, hidden }) {
       .includes(keys.replace(/\s/g, ""));
   });
   const renderer = items[0].slot.querySelector(".xterm-screen > canvas") ? "webgl" : "dom";
-  for (const { controller, slot } of items) {
-    controller.dispose();
-    slot.remove();
-  }
+  dispose();
   function stats(values) {
     const sorted = values.toSorted((a, b) => a - b);
     return {
@@ -185,6 +270,10 @@ async function replay({ mode, frames, keys, hidden }) {
     backgroundBytes: hidden * logs.reduce((n, b) => n + b.length, 0),
     elapsedMs,
     maxFrameGap,
+    frameGapMs: stats(frameGaps),
+    slowestKey,
+    scrollNotifications,
+    framesOver16ms: frameGaps.filter((gap) => gap > 16).length,
     dispatchMs: stats(dispatch),
     parseMs: stats(parse),
     ackMs: stats(ack),

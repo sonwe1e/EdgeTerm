@@ -77,7 +77,15 @@ window.measureOutput = async (mode) => {
     controller.term.onScroll(() => { counter.scroll++; });
   }
 
-  const batches = mode === 'alternate-idle' ? 6 : 80;
+  // A message task breaks nested timer clamping without pacing the producer.
+  const burst = mode.endsWith('-burst');
+  const styled = mode === 'styled-burst';
+  const channel = new MessageChannel();
+  const yieldTask = () => new Promise(resolve => {
+    channel.port1.onmessage = () => resolve();
+    channel.port2.postMessage(null);
+  });
+  const batches = burst ? 180 : mode === 'alternate-idle' ? 6 : 80;
   const lines = mode === 'normal-scroll' ? 12 : 24;
   const roundMs = [];
   let maxTimerDelayMs = 0, lastTick = performance.now();
@@ -90,13 +98,15 @@ window.measureOutput = async (mode) => {
     const payload = mode === 'normal-scroll'
       ? (row + '\\r\\n').repeat(lines)
       : '\\x1b[H' + Array.from({ length: lines }, (_, n) => '\\x1b[2K' + row + ' row ' + n + '\\r\\n').join('');
-    const bytes = encoder.encode(payload);
+    const bytes = encoder.encode(styled ? '\\x1b[38;2;80;160;224m' + payload + '\\x1b[0m' : payload);
     const round = performance.now();
     await Promise.all(items.map(({ controller }) => write(controller, bytes)));
     roundMs.push(performance.now() - round);
-    await wait(mode === 'alternate-idle' ? 260 : 0);
+    if (burst) await yieldTask();
+    else await wait(mode === 'alternate-idle' ? 260 : 0);
   }
   const elapsedMs = performance.now() - start;
+  channel.port1.close(); channel.port2.close();
   clearInterval(timer);
   await nextFrame(); await nextFrame();
   const renderer = items[0].slot.querySelector('.xterm-screen > canvas') ? 'webgl' : 'dom';
@@ -106,11 +116,14 @@ window.measureOutput = async (mode) => {
     for (let i = buf.viewportY; i < Math.min(buf.length, buf.viewportY + controller.term.rows); i++) {
       lines.push(buf.getLine(i)?.translateToString(true) ?? '');
     }
-    return lines.join('\\n').includes('message ' + (batches - 1));
+    const row = lines.findIndex(line => line.includes('message ' + (batches - 1)));
+    if (row < 0) return false;
+    if (styled && buf.getLine(buf.viewportY + row)?.getCell(0)?.getFgColor() !== 0x50a0e0) return false;
+    return true;
   });
   for (const { controller, slot } of items) { controller.dispose(); slot.remove(); }
   return { mode, terminals: 4, visible: 1, batches, linesPerBatch: lines, renderer,
-    elapsedMs, maxTimerDelayMs, maxRoundMs: Math.max(...roundMs), counts, lastText };
+    elapsedMs, maxTimerDelayMs, p95RoundMs: roundMs.sort((a,b) => a-b)[Math.ceil(roundMs.length*.95)-1], maxRoundMs: Math.max(...roundMs), counts, lastText };
 };
 window.ready = true;
 </script></body></html>`;
@@ -144,7 +157,9 @@ try {
   await page.goto(server.resolvedUrls.local[0] + "__multiterminal_output");
   await page.waitForFunction(() => window.ready === true);
   const samples = typing ? await measureTyping(page, process.argv.slice(4)) : [];
-  for (const mode of typing ? [] : ["normal-scroll", "alternate-redraw", "alternate-idle"]) {
+  for (const mode of typing
+    ? []
+    : ["normal-scroll", "alternate-redraw", "alternate-idle", "plain-burst", "styled-burst"]) {
     for (let i = 0; i < 3; i++) {
       samples.push(await page.evaluate((scenario) => window.measureOutput(scenario), mode));
     }
@@ -173,8 +188,8 @@ try {
     ? []
     : samples.filter(
         (sample) =>
-          (sample.mode === "normal-scroll" &&
-            (sample.counts.hidden.scroll === 0 || sample.counts.hidden.passes !== 0)) ||
+          sample.counts.hidden.passes !== 0 ||
+          (sample.mode === "normal-scroll" && sample.counts.hidden.scroll === 0) ||
           (sample.mode === "alternate-idle" && sample.counts.visible.backlogSlices !== 0),
       );
   if (failures.length) {
