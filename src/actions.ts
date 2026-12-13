@@ -253,7 +253,11 @@ export async function ensureController(id: string): Promise<TerminalController> 
   );
   // A paste that would submit several commands stops here and asks; App
   // renders the dialog and pastes it once the user agrees.
-  controller.onConfirmPaste((text) => useStore.getState().setPastePrompt({ sessionId: id, text }));
+  controller.onConfirmPaste((text) =>
+    useStore
+      .getState()
+      .setPastePrompt({ sessionId: id, text, inputTarget: controller.inputTarget }),
+  );
   // The lazy import can outlive a tab closed during startup. Its callers
   // already check their own liveness; do not retain an orphan in the registry.
   const tab = useStore.getState().tabs.find((item) => item.info.id === id);

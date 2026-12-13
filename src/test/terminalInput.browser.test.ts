@@ -241,6 +241,40 @@ it("recovers Pi wheel scrolling after mouse modes are disabled and keeps SGR rep
   expect(writes).toEqual([]);
 });
 
+it("cannot confirm an agent paste into the shell after fullscreen exit", async () => {
+  const controller = await fixture("ssh");
+  await output("\x1b[?1049h\x1b[?2004h");
+  controller.paste("first\nsecond");
+  const confirm = () =>
+    document.querySelector<HTMLButtonElement>(".paste-warning-dialog .is-primary");
+  await expect.poll(() => !!confirm()).toBe(true);
+  await output("\x1b[?2004l\x1b[?1049l$ ");
+  confirm()!.click();
+  await twoFrames();
+  expect(confirm()).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+it("drops pending IME text on fullscreen exit and accepts the next composition", async () => {
+  const controller = await fixture("ssh");
+  await output("\x1b[?1049h\x1b[?2004h");
+  const textarea = controller.term.textarea!;
+  const compose = (type: string, data: string) => {
+    textarea.value = data;
+    textarea.dispatchEvent(new CompositionEvent(type, { data, bubbles: true }));
+  };
+  compose("compositionstart", "");
+  compose("compositionupdate", "zhong");
+  await output("\x1b[?2004l\x1b[?1049l$ ");
+  compose("compositionend", "中");
+  await twoFrames();
+  expect(writes).toEqual([]);
+  compose("compositionstart", "");
+  compose("compositionend", "正常");
+  await twoFrames();
+  expect(writes.map(({ args }) => (args as { data: string }).data)).toEqual(["正常"]);
+});
+
 it("keeps alternate-screen arrow scrolling for other programs", async () => {
   await fixture("ssh");
   await output("\x1b[?1049h");

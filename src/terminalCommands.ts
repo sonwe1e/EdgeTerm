@@ -543,7 +543,11 @@ export class TerminalCommands {
     } else if (data === "\x03") {
       // Ctrl+C abandons the line.
       this.dropAnchor();
-    } else if (data.includes("\r") || data.includes("\n")) {
+    } else if (
+      (data.includes("\r") || data.includes("\n")) &&
+      !(data.startsWith("\x1b[200~") && data.endsWith("\x1b[201~"))
+    ) {
+      // Bracketed newlines are editor input until a separate Enter.
       // A multi-line paste executed commands we did not watch being typed;
       // the anchor no longer describes anything real.
       if (!this.commandRunning && (/[^\s\r\n]/.test(data) || this.inputAnchor)) {

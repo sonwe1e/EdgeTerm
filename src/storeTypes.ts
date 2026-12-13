@@ -128,6 +128,7 @@ export interface HostKeyPrompt {
 export interface PastePrompt {
   sessionId: string;
   text: string;
+  inputTarget: string;
 }
 
 /**

@@ -1357,11 +1357,13 @@ export default function App() {
             // Dismiss first: the dialog's own Enter must not reach the
             // terminal that is about to receive the paste.
             setPastePrompt(null);
-            if (remember) setPasteWarning(false);
             // The dialog took focus from the terminal; hand it back so typing
             // continues after the pasted lines (issue #73).
             const controller = getController(pastePrompt.sessionId);
-            controller?.writePaste(pastePrompt.text);
+            if (controller && controller.inputTarget === pastePrompt.inputTarget) {
+              if (remember) setPasteWarning(false);
+              controller.writePaste(pastePrompt.text, pastePrompt.inputTarget);
+            }
             controller?.focus();
           }}
           onCancel={() => {

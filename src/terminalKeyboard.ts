@@ -8,6 +8,7 @@ import { ALT_ARROW_SEQUENCES, isControlLetter } from "./terminalShared";
 import { scheduleSelectionRestore, selectionEdit } from "./terminalSelectionEdit";
 
 interface Context {
+  readonly inputTarget: string;
   readonly agentKeyPassthrough?: boolean;
   readonly commands: Pick<
     TerminalCommands,
@@ -201,7 +202,7 @@ export class TerminalKeyboard {
           // walk back follows the character, so it cannot land in the hole.
           this.context.term.input(edit.deleteSequence, true);
           this.context.term.clearSelection();
-          scheduleSelectionRestore(this.context.term, edit.restore);
+          scheduleSelectionRestore(this.context, edit.restore);
           return true;
         }
       }

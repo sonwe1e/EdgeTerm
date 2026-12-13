@@ -12,6 +12,8 @@ import { errorText } from "./errorInfo";
 import { t } from "./i18n";
 
 interface Context {
+  readonly inputTarget: string;
+  readonly transferActive: boolean;
   readonly host: HTMLElement | null;
   readonly disposed: boolean;
   readonly locked: boolean;
@@ -51,8 +53,14 @@ export class TerminalClipboard {
 
   private confirmPaste: ((text: string) => void) | null = null;
 
-  /** Reads begun by a connection must not paste into its replacement. */
-  private sessionRevision = 0;
+  private canPaste(target: string) {
+    return (
+      !this.context.disposed &&
+      !this.context.locked &&
+      !this.context.transferActive &&
+      target === this.context.inputTarget
+    );
+  }
 
   /** Edit → Programs Can Set Clipboard; see `programClipboardWrite`. */
   private programClipboard: ProgramClipboardMode = "ask";
@@ -169,15 +177,14 @@ export class TerminalClipboard {
    * #45 looked: a paste that did nothing at all.
    */
   pasteFromClipboard() {
-    if (this.context.disposed || this.context.locked) return;
-    const revision = this.sessionRevision;
-    const current = () => !this.context.disposed && revision === this.sessionRevision;
+    const target = this.context.inputTarget;
+    if (!this.canPaste(target)) return;
     void this.readClipboard().then(
       (text) => {
-        if (text && current()) this.paste(text);
+        if (text) this.paste(text, target);
       },
       (error: unknown) => {
-        if (current()) {
+        if (this.canPaste(target)) {
           this.context.showTransferNotice(
             t("terminal.pasteFailed", { error: errorText(error) }),
             "error",
@@ -200,13 +207,12 @@ export class TerminalClipboard {
    * back here; without a confirmer (a test, a pane still wiring up) the text
    * goes through, since refusing to paste would be worse than pasting.
    */
-  paste(text: string) {
-    if (this.context.disposed || this.context.locked) return;
+  paste(text: string, target = this.context.inputTarget) {
     if (this.pasteWarning && this.confirmPaste && needsPasteWarning(text)) {
-      this.confirmPaste(text);
+      if (this.canPaste(target)) this.confirmPaste(text);
       return;
     }
-    this.writePaste(text);
+    this.writePaste(text, target);
   }
 
   /**
@@ -217,8 +223,8 @@ export class TerminalClipboard {
    * walk back is what lets the selection after the paste be edited again; it
    * rides a task boundary because `term.paste` has already sent synchronously.
    */
-  writePaste(text: string) {
-    if (this.context.disposed || this.context.locked) return;
+  writePaste(text: string, target: string) {
+    if (!this.canPaste(target)) return;
     const edit = selectionEdit(this.context.term, {
       commandRunning: this.context.commandRunning,
       locked: this.context.locked,
@@ -228,7 +234,7 @@ export class TerminalClipboard {
       this.context.term.clearSelection();
     }
     this.context.term.paste(text);
-    if (edit !== null) scheduleSelectionRestore(this.context.term, edit.restore);
+    if (edit !== null) scheduleSelectionRestore(this.context, edit.restore);
   }
 
   /** Edit → Warn Before Multi-line Paste. */
@@ -251,7 +257,6 @@ export class TerminalClipboard {
   endSession() {
     this.agentSelection = "";
     this.programDrag = null;
-    this.sessionRevision += 1;
     this.programClipboardAllowed = false;
   }
 

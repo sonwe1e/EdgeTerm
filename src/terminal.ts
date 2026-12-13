@@ -42,6 +42,8 @@ import { type TransferNoticeKind } from "./terminalTransfer";
 import type { BackspaceKey, ThemeMode } from "./types";
 import { ZmodemController } from "./zmodem";
 
+let nextInputEpoch = 0;
+
 /**
  * Owns one xterm.js instance plus the WindTerm-style gutter that runs down the
  * left edge showing a timestamp and line number for every row.
@@ -52,6 +54,19 @@ import { ZmodemController } from "./zmodem";
 export class TerminalController {
   /** Invalidates delayed UI input across disconnect/reconnect. */
   connectionRevision = 0;
+  private inputEpoch = ++nextInputEpoch;
+
+  // Delayed input belongs to the program that requested it. A round trip
+  // through the alternate buffer can end in the same mode on a new prompt.
+  get inputTarget(): string {
+    if (this.disposed || this.locked) return "";
+    return JSON.stringify([
+      this.inputEpoch,
+      this.commands.aiTool,
+      this.commands.commandRunning,
+      this.term.modes.bracketedPasteMode,
+    ]);
+  }
   agentKeyPassthrough = false;
   private outputBytes = 0;
   private parseMs = 0;
@@ -346,8 +361,8 @@ export class TerminalController {
     return this.clipboard.paste(text);
   }
 
-  writePaste(text: string) {
-    return this.clipboard.writePaste(text);
+  writePaste(text: string, target = this.inputTarget) {
+    return this.clipboard.writePaste(text, target);
   }
 
   setPasteWarning(enabled: boolean) {
@@ -516,6 +531,9 @@ export class TerminalController {
       rightClickSelectsWord: true,
     });
     this.keyboard = new TerminalKeyboard({
+      get inputTarget() {
+        return owner.inputTarget;
+      },
       get agentKeyPassthrough() {
         return owner.agentKeyPassthrough;
       },
@@ -551,6 +569,12 @@ export class TerminalController {
     });
 
     this.clipboard = new TerminalClipboard({
+      get inputTarget() {
+        return owner.inputTarget;
+      },
+      get transferActive() {
+        return owner.isTransferActive();
+      },
       get host() {
         return owner.host;
       },
@@ -936,11 +960,14 @@ export class TerminalController {
       return false;
     });
     this.term.buffer.onBufferChange((buffer) => {
+      this.inputEpoch = ++nextInputEpoch;
       // Normal scrollback is covered by a full-screen program. Keep its
       // deferred coloring for the return instead of repeatedly walking it
       // between the program's redraws.
-      if (buffer.type === "alternate") this.semantic.stopBacklog();
-      else if (this.visible) this.semantic.scheduleBacklog();
+      if (buffer.type === "alternate") {
+        this.commands.dropAnchor();
+        this.semantic.stopBacklog();
+      } else if (this.visible) this.semantic.scheduleBacklog();
     });
     this.term.onWriteParsed(() => {
       this.lineGutter.outputParsed();
@@ -1090,7 +1117,7 @@ export class TerminalController {
         // Rapid consecutive compositions may share a pending textarea read.
         // Keep its original ownership until all of that text has settled.
         this.imeComposition ??= {
-          revision: this.connectionRevision,
+          target: this.inputTarget,
           selectionStamp: this.imeSelectionStamp(),
         };
       },
@@ -1113,7 +1140,7 @@ export class TerminalController {
   }
 
   /** Nothing is deleted while an IME candidate is still tentative. */
-  private imeComposition: { revision: number; selectionStamp: string | null } | null = null;
+  private imeComposition: { target: string; selectionStamp: string | null } | null = null;
 
   /** Revalidate the selected input, not just its coordinates, at commit time. */
   private imeSelectionStamp(): string | null {
@@ -1147,7 +1174,7 @@ export class TerminalController {
       this.disposed ||
       this.locked ||
       this.isTransferActive() ||
-      (composition && composition.revision !== this.connectionRevision)
+      (composition && composition.target !== this.inputTarget)
     )
       return;
     const sameSelection =
@@ -1281,18 +1308,13 @@ export class TerminalController {
   setLocked(locked: boolean) {
     if (this.locked === locked) return;
     this.connectionRevision += 1;
+    this.inputEpoch = ++nextInputEpoch;
     this.locked = locked;
-    if (!locked) {
-      // A disconnected TUI cannot send its usual shutdown sequences. Reusing
-      // its xterm instance for a fresh shell would otherwise keep mouse
-      // tracking (and forward wheel/move reports as literal shell input),
-      // application cursor keys, focus reports and bracketed paste enabled.
-      // Reset only session-owned modes, retaining the normal scrollback and
-      // the previous full-screen image until the user actually reconnects.
-      this.term.write("\x1b[?1;1000;1002;1003;1004;1005;1006;1015;2004l\x1b[?1049l\x1b>");
-    }
-    this.term.write(locked ? "\x1b[?25l" : "\x1b[?25h");
     if (locked) {
+      // CAN aborts an unfinished OSC/DCS. End synchronized output so the
+      // last frame remains visible while waiting for a reconnect.
+      this.term.write(new Uint8Array([0x18]));
+      this.term.write("\x1b[?2026l\x1b[?25l");
       this.agentKeyPassthrough = false;
       this.clipboard.endSession();
       this.commands.hidePopup();
@@ -1300,6 +1322,14 @@ export class TerminalController {
       // A reconnected shell starts over in its home directory; the old
       // report must not outlive the session it described.
       this.reported = null;
+    } else {
+      // Save on the active buffer before 1049 restores the normal cursor.
+      // This preserves the current line even when no TUI was running.
+      // DECSTR resets margins, attributes and keyboard modes without
+      // erasing scrollback. xterm tracks mouse protocols separately.
+      this.term.write(
+        "\x18\x1b7\x1b[?1049l\x1b[?9;1000;1002;1003;1005;1006;1015;1016;2026l\x1b[!p\x1b[0 q\x1b[?25h",
+      );
     }
   }
 

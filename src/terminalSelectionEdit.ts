@@ -161,11 +161,15 @@ export function selectionEdit(term: Terminal, guards: SelectionGuards): Selectio
  * paste, both synchronous, so the walk lands after them in the session's byte
  * order; a task boundary is enough because nothing else is queued in between.
  */
-export function scheduleSelectionRestore(term: Terminal, restore: string): void {
+export function scheduleSelectionRestore(
+  context: { readonly inputTarget: string; readonly term: Terminal },
+  restore: string,
+): void {
   if (!restore) return;
+  const target = context.inputTarget;
   setTimeout(() => {
     try {
-      term.input(restore, true);
+      if (context.inputTarget === target) context.term.input(restore, true);
     } catch {
       // The pane may have closed between the keystroke and the walk back.
     }

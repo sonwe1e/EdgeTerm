@@ -76,16 +76,24 @@ it("stops mouse reports after a dead TUI reconnects to a plain shell, but re-ena
   await write("old scrollback\r\n".repeat(180));
   expect(terminal.term.buffer.normal.baseY).toBeGreaterThan(0);
 
-  await write("\x1b[?1049h\x1b[?1003h\x1b[?1006h");
+  // Condensed from Codex CLI 0.177.4 on Windows ConPTY. Mouse mode
+  // and encoding arrive together, with the buffer switch inside a frame.
+  await write("\x1b[?1004h\x1b[?2004h\x1b[?2026h\x1b[?25l\x1b[?1049h\x1b[?1007l\x1b[?1003;1006h");
+  await write("中文第二行\x1b[?2026l");
   expect(terminal.term.modes.mouseTrackingMode).toBe("any");
   await moveAndWheel();
   expect(sentText.some((data) => /^\x1b\[<\d+;\d+;\d+[Mm]$/.test(data))).toBe(true);
 
   // A broken SSH connection cannot send the TUI's normal mouse-mode exit.
+  await write("\x1b[?2026h\x1b[?25l");
   terminal.setLocked(true);
   await write("");
+  expect(terminal.term.modes.synchronizedOutputMode).toBe(false);
+  expect(terminal.term.buffer.active.type).toBe("alternate");
   terminal.setLocked(false);
   await write("");
+  expect(terminal.term.modes.bracketedPasteMode).toBe(false);
+  expect(terminal.term.modes.sendFocusMode).toBe(false);
   expect(terminal.term.modes.mouseTrackingMode).toBe("none");
   expect(terminal.term.buffer.active.type).toBe("normal");
 

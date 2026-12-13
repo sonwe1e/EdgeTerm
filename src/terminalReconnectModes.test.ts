@@ -31,6 +31,42 @@ const write = (controller: TerminalController, output: string) =>
 afterEach(() => controllers.splice(0).forEach((controller) => controller.dispose()));
 
 describe("SSH reconnect terminal modes", () => {
+  it("keeps the normal cursor and scrollback when a shell reconnects outside a TUI", async () => {
+    const controller = createController();
+    await write(controller, "history\r\nlast line");
+    controller.setLocked(true);
+    controller.setLocked(false);
+    await write(controller, "!");
+    expect(controller.term.buffer.normal.getLine(0)?.translateToString(true)).toBe("history");
+    expect(controller.term.buffer.normal.getLine(1)?.translateToString(true)).toBe("last line!");
+  });
+
+  it.each(["\x1b]0;unfinished", "\x1bPqpartial", "\x1b[?10"])(
+    "cancels incomplete control strings and releases a frozen frame on disconnect (%j)",
+    async (partial) => {
+      const controller = createController();
+      await write(
+        controller,
+        "history\r\n\x1b[?1049h\x1b[4h\x1b[?6;45;1016;2026h\x1b[?7l" + partial,
+      );
+      expect(controller.term.modes.synchronizedOutputMode).toBe(true);
+      controller.setLocked(true);
+      await write(controller, "");
+      expect(controller.term.modes.synchronizedOutputMode).toBe(false);
+      expect(controller.term.buffer.active.type).toBe("alternate");
+      controller.setLocked(false);
+      await write(controller, "新连接");
+      expect(controller.term.modes).toMatchObject({
+        insertMode: false,
+        originMode: false,
+        reverseWraparoundMode: false,
+        wraparoundMode: true,
+      });
+      expect(controller.term.buffer.active.type).toBe("normal");
+      expect(controller.term.buffer.normal.getLine(1)?.translateToString(true)).toBe("新连接");
+    },
+  );
+
   it("does not carry a dead TUI's mouse, paste, focus, or alternate-buffer modes into a new shell", async () => {
     const controller = createController();
     await write(controller, "previous shell output\r\n");

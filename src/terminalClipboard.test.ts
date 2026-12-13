@@ -83,3 +83,38 @@ it("still delivers a single-line paste while its original terminal is active", a
   await finishClipboard(resolve, "current clipboard");
   expect(data).toHaveBeenCalledWith("current clipboard");
 });
+
+const output = (controller: TerminalController, text: string) =>
+  new Promise<void>((done) => controller.term.write(text, done));
+
+it.each(["\x1b[?1049h\x1b[?1049l", "\x1b[?2004h"])(
+  "drops a pending clipboard read across an input mode change (%j)",
+  async (modes) => {
+    const { controller, confirm, data, resolve } = fixture();
+    await output(controller, modes);
+    await finishClipboard(resolve, "old input");
+    expect(data).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps confirmed multiline input bracketed through ordinary TUI redraws", async () => {
+  const { controller, data, resolve } = fixture();
+  await finishClipboard(resolve, "");
+  await output(controller, "\x1b[?1049h\x1b[?2004h");
+  const target = controller.inputTarget;
+  await output(controller, "\x1b[2J\x1b[Houtput");
+  controller.writePaste("中文\nsecond", target);
+  expect(data).toHaveBeenCalledExactlyOnceWith("\x1b[200~中文\rsecond\x1b[201~");
+});
+
+it("keeps a multiline bracketed draft idle until an explicit Enter in the normal buffer", async () => {
+  const { controller, data, resolve } = fixture();
+  await finishClipboard(resolve, "");
+  await output(controller, "$ \x1b[?2004h");
+  controller.writePaste("first\nsecond");
+  expect(data).toHaveBeenCalledExactlyOnceWith("\x1b[200~first\rsecond\x1b[201~");
+  expect(controller.agentDiagnostics().commandRunning).toBe(false);
+  controller.term.input("\r", true);
+  expect(controller.agentDiagnostics().commandRunning).toBe(true);
+});

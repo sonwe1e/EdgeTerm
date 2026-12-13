@@ -45,7 +45,7 @@ beforeEach(() => {
 
 describe("clipboard prompts belong to a live connection", () => {
   it.each(["closed", "error"] as const)("clears old prompts when a session becomes %s", (state) => {
-    const pastePrompt = { sessionId: "one", text: "first\nsecond" };
+    const pastePrompt = { sessionId: "one", text: "first\nsecond", inputTarget: "initial" };
     const clipboardPrompt = { sessionId: "one", text: "copied by the old connection" };
     useStore.setState({ pastePrompt, clipboardPrompt });
 
