@@ -211,7 +211,7 @@ impl Fixture {
             listings: Mutex::new(HashMap::new()),
             last_response: Mutex::new(std::time::Instant::now()),
             idle_timeout,
-            _transport: None,
+            transport: None,
         });
         Self {
             state,
@@ -1880,13 +1880,15 @@ async fn benchmark_real_server_transfer_matrix() {
         }
     } else {
         record["engine"] = "edgeterm".into();
-        let mut probe = if std::env::var("EDGETERM_BENCH_ECHO").as_deref() == Ok("1") {
+        let echo = std::env::var("EDGETERM_BENCH_ECHO").unwrap_or_default();
+        let mut probe = if matches!(echo.as_str(), "1" | "interactive") {
+            record["echo_mode"] = echo.clone().into();
             let transport = job.transport.lock().clone().unwrap();
             let channel = transport.command_channel().await.unwrap();
             channel.exec(false, "cat").await.unwrap();
             let mut stream = channel.into_stream();
             let mut idle = Vec::new();
-            bench_echo(&mut stream, &mut idle, 21).await;
+            bench_echo(&mut stream, &mut idle, 21, None).await;
             record["echo_idle_ms"] = bench_latency(&mut idle[1..]);
             Some(stream)
         } else {
@@ -1900,9 +1902,13 @@ async fn benchmark_real_server_transfer_matrix() {
         let started = Instant::now();
         let copy = copy_files(&job, &remote, items);
         let copied = if let Some(stream) = &mut probe {
+            let input = remote
+                .transport
+                .as_deref()
+                .filter(|_| echo == "interactive");
             tokio::select! {
                 result = copy => result,
-                _ = bench_echo(stream, &mut samples, usize::MAX) => unreachable!(),
+                _ = bench_echo(stream, &mut samples, usize::MAX, input) => unreachable!(),
             }
         } else {
             copy.await
@@ -2031,10 +2037,14 @@ async fn bench_echo(
     stream: &mut (impl AsyncRead + tokio::io::AsyncWrite + Unpin),
     samples: &mut Vec<f64>,
     count: usize,
+    input: Option<&SharedTransport>,
 ) {
     for _ in 0..count {
         tokio::time::sleep(Duration::from_millis(20)).await;
         let started = Instant::now();
+        if let Some(transport) = input {
+            transport.upload_window.note_input();
+        }
         tokio::time::timeout(Duration::from_secs(10), async {
             stream.write_all(b"x").await.unwrap();
             stream.flush().await.unwrap();
@@ -3809,7 +3819,6 @@ async fn a_retry_starts_over_when_the_partial_was_never_created() {
 async fn a_partial_the_server_will_not_release_does_not_strand_the_rest() {
     let f = Fixture::new(Server::default()).await;
     let item = f.upload(b"payload");
-    let job = f.job();
     let source = local::signature(std::path::Path::new(&item.local)).unwrap();
     let make = |temporary: &str| Checkpoint {
         key: format!("k-{temporary}"),

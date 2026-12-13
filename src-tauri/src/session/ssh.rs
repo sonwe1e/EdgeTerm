@@ -42,6 +42,7 @@ pub use host_keys::*;
 mod transport;
 pub use transport::*;
 mod shell;
+mod upload_window;
 pub use shell::*;
 mod verify;
 pub use verify::*;

@@ -113,7 +113,7 @@ pub(super) struct Remote {
     /// constant read here, so the wire fixture can shorten it and still prove
     /// a real stall is caught; production always uses [`IDLE_TIMEOUT`].
     idle_timeout: Duration,
-    _transport: Option<Arc<SharedTransport>>,
+    transport: Option<Arc<SharedTransport>>,
 }
 impl Drop for Remote {
     fn drop(&mut self) {
@@ -229,7 +229,7 @@ impl Remote {
             listings: Mutex::new(HashMap::new()),
             last_response: Mutex::new(Instant::now()),
             idle_timeout: IDLE_TIMEOUT,
-            _transport: Some(transport),
+            transport: Some(transport),
         }))
     }
     /// Runs one SFTP exchange under the job's control and the idle deadline.
@@ -390,6 +390,12 @@ impl Remote {
             if let Some(pacer) = &self.pacer {
                 super::paced(pacer, control, bytes.len() as u64).await?;
             }
+            // Acquire after pacing, so a rate-limited job cannot reserve
+            // another job's share of the interactive window while asleep.
+            let _window = match &self.transport {
+                Some(transport) => transport.upload_window.acquire(bytes.len()).await,
+                None => None,
+            };
             self.raw.write(handle, offset, bytes).await?;
             Ok(())
         })
@@ -1987,7 +1993,7 @@ pub async fn cleanup(job: &Job) -> TransferResult<()> {
             listings: Mutex::new(HashMap::new()),
             last_response: Mutex::new(Instant::now()),
             idle_timeout: IDLE_TIMEOUT,
-            _transport: Some(transport),
+            transport: Some(transport),
         };
         cleanup_remote(&remote, remote_paths, Some(job)).await
     })

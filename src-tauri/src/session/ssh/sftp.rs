@@ -67,19 +67,8 @@ pub async fn connect_sftp(
     )
     .await?
     {
-        HandleOutcome::Ready(Transport {
-            forwards,
-            handle,
-            hops,
-            legacy,
-        }) => Ok(SftpConnectOutcome::Ready(SftpConnection {
-            transport: Arc::new(SharedTransport {
-                forwards,
-                handle: Arc::new(handle),
-                hops: Some(hops),
-                legacy,
-                endpoint: Endpoint::of(profile),
-            }),
+        HandleOutcome::Ready(transport) => Ok(SftpConnectOutcome::Ready(SftpConnection {
+            transport: transport.share(profile),
         })),
         HandleOutcome::HostKeyChanged(change) => Ok(SftpConnectOutcome::HostKeyChanged(change)),
     }

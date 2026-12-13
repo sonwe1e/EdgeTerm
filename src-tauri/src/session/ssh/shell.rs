@@ -45,7 +45,7 @@ impl ScriptedWriter {
 
 /// One input write the loop is waiting on: it returns the writer it borrowed,
 /// whether the write worked, and the reply a confirmed write owes its caller.
-type Writing = std::pin::Pin<
+type Writing = Pin<
     Box<
         dyn std::future::Future<
                 Output = (
@@ -63,6 +63,20 @@ type Writing = std::pin::Pin<
 struct DeferredWrite {
     data: Vec<u8>,
     reply: Option<tokio::sync::oneshot::Sender<crate::error::Result<()>>>,
+}
+
+impl DeferredWrite {
+    fn start(self, mut writer: ShellWriter, transport: Option<&SharedTransport>) -> Writing {
+        if let Some(transport) = transport {
+            if !self.data.is_empty() {
+                transport.upload_window.note_input();
+            }
+        }
+        Box::pin(async move {
+            let result = writer.data(self.data).await;
+            (writer, result, self.reply)
+        })
+    }
 }
 
 /// Runs one Filer request beside the session loop. It uses the shared transport
@@ -215,7 +229,7 @@ struct SessionEnd {
 /// events and the window handle — stays in `spawn`.
 async fn drive(
     mut reader: ShellReader,
-    mut writer: ShellWriter,
+    writer: ShellWriter,
     mut rx: UnboundedReceiver<SessionCommand>,
     pump: &mut OutputPump,
     // The transport and handle are absent in a test, where nothing can reach a
@@ -267,11 +281,8 @@ async fn drive(
                 continue;
             }
             if let Some(next) = queued_writes.pop_front() {
-                let mut writer = writer_slot.take().expect("idle writer");
-                writing = Some(Box::pin(async move {
-                    let result = writer.data(next.data).await;
-                    (writer, result, next.reply)
-                }));
+                let writer = writer_slot.take().expect("idle writer");
+                writing = Some(next.start(writer, transport.as_deref()));
                 continue;
             }
         }
@@ -345,18 +356,12 @@ async fn drive(
             cmd = rx.recv() => {
                 match cmd {
                     Some(SessionCommand::Write(data)) => {
-                        let mut writer = writer_slot.take().expect("idle writer");
-                        writing = Some(Box::pin(async move {
-                            let result = writer.data(data).await;
-                            (writer, result, None)
-                        }));
+                        let writer = writer_slot.take().expect("idle writer");
+                        writing = Some(DeferredWrite { data, reply: None }.start(writer, transport.as_deref()));
                     }
                     Some(SessionCommand::WriteConfirmed { data, reply }) => {
-                        let mut writer = writer_slot.take().expect("idle writer");
-                        writing = Some(Box::pin(async move {
-                            let result = writer.data(data).await;
-                            (writer, result, Some(reply))
-                        }));
+                        let writer = writer_slot.take().expect("idle writer");
+                        writing = Some(DeferredWrite { data, reply: Some(reply) }.start(writer, transport.as_deref()));
                     }
                     Some(SessionCommand::Resize { cols, rows }) => {
                         if let Some(writer) = writer_slot.as_mut() {
@@ -449,6 +454,27 @@ mod tests {
         // A bare channel close with neither reports nothing extra.
         assert_eq!(close_reason(None, None), None);
     }
+}
+
+#[tokio::test]
+async fn shell_input_marks_the_window_before_the_writer_can_block() {
+    let transport = super::tests::shell_test_transport().await;
+    let writer = ShellWriter::Scripted(ScriptedWriter::default());
+    let empty = DeferredWrite {
+        data: vec![],
+        reply: None,
+    };
+    let (writer, result, _) = empty.start(writer, Some(&transport)).await;
+    result.unwrap();
+    assert!(transport.upload_window.acquire(1).await.is_none());
+
+    let typed = DeferredWrite {
+        data: vec![b'x'],
+        reply: None,
+    };
+    let pending = typed.start(writer, Some(&transport));
+    assert!(transport.upload_window.acquire(1).await.is_some());
+    pending.await.1.unwrap();
 }
 
 /// The session loop, driven without a server: a scripted reader delivers

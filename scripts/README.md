@@ -141,4 +141,14 @@ Schema 2 adds `engine`, `time_ms.total` and `throughput_mib_s.total`. EdgeTerm t
 
 ### Check responsiveness during a transfer
 
-Clear the rclone variables first. Set `$env:EDGETERM_BENCH_ECHO = '1'` and repeat the single-engine command above on a server allowing `exec cat`. Clear the variable afterwards. The probe sends one byte at a time over a second channel of the same SSH transport, waiting 20 ms between replies and the next send. It reports completed round trips in `echo_idle_ms` (20 after warmup) and `echo_copy_ms` (count, median, nearest-rank P95, maximum). A final unfinished sample is excluded. Check sample counts before comparing percentiles. This measures SSH channel latency only. Use the native terminal tests for input and rendering.
+On a fixture allowing `exec cat`, use the same connection settings as above. Each round runs two EdgeTerm uploads with an echo channel. No rclone installation is required. The runner alternates order and reports the median of the individual P95 values and the slowest completed echo.
+
+```powershell
+$env:EDGETERM_BENCH_CASE = 'single'
+$env:EDGETERM_BENCH_DIRECTION = 'upload'
+./dev.ps1 script scripts/compare-sftp.mjs --echo 3
+```
+
+The probe sends one byte at a time over a second channel of the same SSH transport, waiting 20 ms between a reply and the next send. The unmarked control (`EDGETERM_BENCH_ECHO=1`) sends bytes without notifying the upload window. The interactive variant (`EDGETERM_BENCH_ECHO=interactive`) also signals terminal input before each byte during copying. Neither marks the idle warmup as input. For a single run, clear the rclone variables and set either echo mode before invoking the Rust test directly. Clear the echo variable afterwards.
+
+Results include completed round trips in `echo_idle_ms` (20 after warmup) and `echo_copy_ms` (count, median, nearest-rank P95, maximum). A final unfinished sample is excluded. Check sample counts before comparing percentiles. This measures SSH channel latency only. Use native terminal tests for input and rendering.

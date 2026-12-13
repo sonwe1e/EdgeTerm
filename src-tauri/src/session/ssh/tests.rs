@@ -5,9 +5,9 @@ use russh::keys::PublicKey;
 use super::{
     auth_failure, authenticate, browse_sftp, client_config, connect_on, ensure_sftp,
     handshake_failure, key_check, key_only_verdict, legacy_choices, open_shell, replace_host_key,
-    run_sftp, saved_answer, verify_host_key, AuthFlow, AuthPrompter, Client, Endpoint, Handle,
+    run_sftp, saved_answer, verify_host_key, AuthFlow, AuthPrompter, Client, Handle,
     HandshakeError, Hops, KeyCheck, KeyCheckOutcome, LegacyRecord, Prompt, Request, SftpRequest,
-    SftpResponse, SharedTransport, SshTransports, SAVED_PASSWORD_REJECTED,
+    SftpResponse, SharedTransport, SshTransports, Transport, SAVED_PASSWORD_REJECTED,
 };
 use crate::error::{AppError, ErrorCode};
 use crate::file_transfer::Control;
@@ -149,13 +149,7 @@ async fn shell_and_sftp_open_through_a_jump_host() {
             HandleOutcome::Ready(transport) => transport,
             HandleOutcome::HostKeyChanged(change) => panic!("{}", change.message),
         };
-        Arc::new(SharedTransport {
-            forwards: transport.forwards,
-            handle: Arc::new(transport.handle),
-            hops: Some(transport.hops),
-            legacy: transport.legacy,
-            endpoint: Endpoint::of(target),
-        })
+        transport.share(target)
     }
 
     // A shell through the tunnel: what the shell prints comes back. The
@@ -483,18 +477,21 @@ async fn transport_to(address: SocketAddr, known_hosts: &Path) -> Arc<SharedTran
     )
     .await
     .expect("the server lets the session in");
-    Arc::new(SharedTransport {
+    Transport {
         forwards,
-        handle: Arc::new(handle),
-        hops: Some(Hops(Vec::new())),
+        handle,
+        hops: Hops(Vec::new()),
         legacy: Vec::new(),
-        endpoint: Endpoint::of(&profile_for(address)),
-    })
+    }
+    .share(&profile_for(address))
 }
 
-/// What Duplicate SSH Channel is for (issues #63, #73): the second
-/// terminal is another channel of the connection the first one logged in
-/// on, so a server behind MFA asks once however many tabs are opened on it.
+pub(super) async fn shell_test_transport() -> Arc<SharedTransport> {
+    let file = KnownHosts::new();
+    let address = serve_once(ShellServer::default(), Preferred::default()).await;
+    transport_to(address, file.path()).await
+}
+
 #[tokio::test]
 async fn a_cancelled_channel_open_closes_its_late_reply_without_disconnect() {
     let file = KnownHosts::new();
@@ -583,6 +580,7 @@ async fn closing_a_pending_remote_forward_cancels_its_late_allocation() {
     sibling.close().await.unwrap();
     assert!(!transport.is_closed());
 }
+/// A second terminal uses a channel on the same authenticated connection.
 #[tokio::test]
 async fn a_duplicated_session_is_another_channel_of_the_same_connection() {
     let file = KnownHosts::new();
@@ -622,11 +620,8 @@ async fn a_duplicated_session_is_another_channel_of_the_same_connection() {
 /// out the transports sessions are still holding, and nothing else.
 #[tokio::test]
 async fn the_registry_only_offers_connections_that_are_still_held() {
-    let file = KnownHosts::new();
-    let address = serve_once(ShellServer::default(), Preferred::default()).await;
     let transports = SshTransports::default();
-
-    let transport = transport_to(address, file.path()).await;
+    let transport = shell_test_transport().await;
     transports.register("first", &transport);
     assert!(transports.get("first").is_some());
 
@@ -3427,13 +3422,13 @@ async fn transport_through(
     )
     .await
     .expect("the target lets the session in");
-    Arc::new(SharedTransport {
+    Transport {
         forwards,
-        handle: Arc::new(handle),
-        hops: Some(Hops(vec![(jump_handle, jump.to_string())])),
+        handle,
+        hops: Hops(vec![(jump_handle, jump.to_string())]),
         legacy: Vec::new(),
-        endpoint: Endpoint::of(&profile_for(target)),
-    })
+    }
+    .share(&profile_for(target))
 }
 
 #[tokio::test]

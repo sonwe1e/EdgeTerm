@@ -6,17 +6,24 @@ import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 
 const { EDGETERM_BENCH_RCLONE: rclone, EDGETERM_BENCH_ISOLATED: isolated } = process.env;
-const repeats = Number(process.argv[2] ?? 3);
-if (isolated !== "1" || !rclone || !isAbsolute(rclone) || !existsSync(rclone)) {
+const args = process.argv.slice(2);
+const probe = args[0] === "--echo";
+if (probe) args.shift();
+const repeats = Number(args[0] ?? 3);
+if (isolated !== "1") throw new Error("Set EDGETERM_BENCH_ISOLATED=1 on a disposable fixture.");
+if (!probe && (!rclone || !isAbsolute(rclone) || !existsSync(rclone))) {
   throw new Error(
-    "Set EDGETERM_BENCH_ISOLATED=1 and EDGETERM_BENCH_RCLONE to an absolute executable path. See scripts/README.md.",
+    "Set EDGETERM_BENCH_RCLONE to an absolute executable path. See scripts/README.md.",
   );
 }
-if (!Number.isInteger(repeats) || repeats < 1 || repeats > 10 || process.argv.length > 3) {
+if (!Number.isInteger(repeats) || repeats < 1 || repeats > 10 || args.length > 1) {
   throw new Error("Expected one repetition count between 1 and 10.");
 }
-if (process.env.EDGETERM_BENCH_ECHO === "1") {
-  throw new Error("Run the shared-channel echo probe separately from throughput comparisons.");
+if (probe && process.env.EDGETERM_BENCH_DIRECTION !== "upload") {
+  throw new Error("The interactive write window applies only to uploads.");
+}
+if (!probe && ["1", "interactive"].includes(process.env.EDGETERM_BENCH_ECHO)) {
+  throw new Error("Run the shared-channel echo probe separately with --echo.");
 }
 
 // Ask Cargo for the exact test executable. A directory glob can pick an older build.
@@ -46,15 +53,16 @@ const binary = build.stdout
   )?.executable;
 if (!binary) throw new Error("Cargo did not return the EdgeTerm library test executable.");
 
-const engines = ["edgeterm", "rclone"];
-if (process.env.EDGETERM_BENCH_RCLONE_TUNED === "1") engines.push("tuned");
-const results = new Map(engines.map((name) => [name, []]));
+const variants = probe ? ["unmarked", "interactive"] : ["edgeterm", "rclone"];
+if (!probe && process.env.EDGETERM_BENCH_RCLONE_TUNED === "1") variants.push("tuned");
+const results = new Map(variants.map((name) => [name, []]));
 for (let round = 0; round < repeats; round++) {
   // Rotate the first position to spread filesystem cache and warmup effects.
-  const offset = round % engines.length;
-  for (const engine of [...engines.slice(offset), ...engines.slice(0, offset)]) {
-    const env = { ...process.env, EDGETERM_BENCH_RCLONE_TUNED: engine === "tuned" ? "1" : "0" };
-    if (engine === "edgeterm") delete env.EDGETERM_BENCH_RCLONE;
+  const offset = round % variants.length;
+  for (const variant of [...variants.slice(offset), ...variants.slice(0, offset)]) {
+    const env = { ...process.env, EDGETERM_BENCH_RCLONE_TUNED: variant === "tuned" ? "1" : "0" };
+    if (probe || variant === "edgeterm") delete env.EDGETERM_BENCH_RCLONE;
+    if (probe) env.EDGETERM_BENCH_ECHO = variant === "interactive" ? "interactive" : "1";
     const run = spawn(
       binary,
       ["benchmark_real_server_transfer_matrix", "--ignored", "--nocapture"],
@@ -80,28 +88,41 @@ for (let round = 0; round < repeats; round++) {
       !row.release_build ||
       row.files_sha256_verified !== row.files_expected ||
       !(row.time_ms.total > 0) ||
-      (row.rclone_tuned ? "tuned" : row.engine) !== engine
+      (probe
+        ? row.engine !== "edgeterm" ||
+          row.echo_mode !== env.EDGETERM_BENCH_ECHO ||
+          !row.echo_copy_ms?.count
+        : (row.rclone_tuned ? "tuned" : row.engine) !== variant)
     ) {
       throw new Error("Incomplete benchmark run " + row.run_id);
     }
-    results.get(engine).push(row);
+    results.get(variant).push(row);
   }
 }
+function median(values) {
+  const sorted = values.toSorted((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2;
+}
+
 console.table(
-  engines.map((engine) => {
-    const rows = results.get(engine);
+  variants.map((variant) => {
+    const rows = results.get(variant);
     const times = rows.map((row) => row.time_ms.total).sort((a, b) => a - b);
-    const mid = Math.floor(times.length / 2);
-    const median = (times[mid] + times[times.length - 1 - mid]) / 2;
+    const elapsed = median(times);
     return {
-      engine,
+      variant,
       workload: rows[0].workload,
       direction: rows[0].direction,
       runs: times.length,
       min_ms: Math.round(times[0]),
-      median_ms: Math.round(median),
+      median_ms: Math.round(elapsed),
       max_ms: Math.round(times.at(-1)),
-      "MiB/s": ((rows[0].bytes_expected * 1000) / 1048576 / median).toFixed(2),
+      "MiB/s": ((rows[0].bytes_expected * 1000) / 1048576 / elapsed).toFixed(2),
+      ...(probe && {
+        median_p95_ms: median(rows.map((row) => row.echo_copy_ms.p95)).toFixed(2),
+        worst_ms: Math.max(...rows.map((row) => row.echo_copy_ms.max)).toFixed(2),
+      }),
     };
   }),
 );

@@ -11,6 +11,7 @@ use super::*;
 /// `Drop`), not when the session that opened it ends: a duplicate outlives
 /// the tab it was duplicated from.
 pub struct SharedTransport {
+    pub(crate) upload_window: super::upload_window::UploadWindow,
     pub(super) forwards: Arc<crate::port_forward::ForwardRoutes>,
     pub(super) handle: Arc<Handle<Client>>,
     /// Taken by `Drop`, which needs to own the hops to tear them down.
@@ -385,6 +386,19 @@ pub(super) struct Transport {
     pub(super) legacy: Vec<LegacyAlgorithms>,
 }
 
+impl Transport {
+    pub(super) fn share(self, profile: &SessionProfile) -> Arc<SharedTransport> {
+        Arc::new(SharedTransport {
+            upload_window: Default::default(),
+            forwards: self.forwards,
+            handle: Arc::new(self.handle),
+            hops: Some(self.hops),
+            legacy: self.legacy,
+            endpoint: Endpoint::of(profile),
+        })
+    }
+}
+
 /// An authenticated transport, or the host-key decision that has to be made
 /// before one can be established. Shared by the shell and SFTP entry points.
 pub(super) enum HandleOutcome {
@@ -750,12 +764,7 @@ pub async fn connect(
     prompter: &AuthPrompter<'_>,
     request: &Request,
 ) -> Result<ConnectOutcome> {
-    let Transport {
-        forwards,
-        handle,
-        hops,
-        legacy,
-    } = match connect_handle(
+    let transport = match connect_handle(
         profile,
         jumps,
         prompter,
@@ -770,15 +779,9 @@ pub async fn connect(
             return Ok(ConnectOutcome::HostKeyChanged(change));
         }
     };
-    let transport = Arc::new(SharedTransport {
-        forwards,
-        handle: Arc::new(handle),
-        hops: Some(hops),
-        legacy,
-        endpoint: Endpoint::of(profile),
-    });
-
-    Ok(ConnectOutcome::Ready(open_shell(transport, profile).await?))
+    Ok(ConnectOutcome::Ready(
+        open_shell(transport.share(profile), profile).await?,
+    ))
 }
 
 /// Opens another shell on a transport that is already authenticated: one
@@ -878,11 +881,11 @@ pub(crate) async fn test_transport(
     )
     .await
     .expect("key login");
-    Arc::new(SharedTransport {
+    Transport {
         forwards,
-        handle: Arc::new(handle),
-        hops: Some(Hops(Vec::new())),
+        handle,
+        hops: Hops(Vec::new()),
         legacy: Vec::new(),
-        endpoint: Endpoint::of(&profile),
-    })
+    }
+    .share(&profile)
 }
