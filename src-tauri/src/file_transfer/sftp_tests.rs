@@ -1826,9 +1826,17 @@ async fn bench_transfer(workers: usize) {
         .ok()
         .map(|v| v.parse::<usize>().expect("numeric EDGETERM_BENCH_REQUESTS"))
         .unwrap_or(32);
+    let chunk_kib = std::env::var("EDGETERM_BENCH_CHUNK_KIB")
+        .ok()
+        .map(|v| {
+            v.parse::<usize>()
+                .expect("numeric EDGETERM_BENCH_CHUNK_KIB")
+        })
+        .unwrap_or(128);
     let options = super::super::Options {
         files,
         requests,
+        chunk_kib,
         ..Default::default()
     };
     options.validate().unwrap();
@@ -2066,7 +2074,15 @@ async fn bench_transfer(workers: usize) {
             copy.await
         };
         let copied_ms = bench_ms(started.elapsed());
-        let mut waits = local::save_counts::waits(&job.directory);
+        let intervals = local::save_counts::intervals(&job.directory);
+        let mut waits: Vec<_> = intervals
+            .iter()
+            .filter(|row| row.0 == "journal")
+            .map(|row| bench_ms(row.2 - row.1))
+            .collect();
+        if direction == "upload" {
+            record_upload_activity(&mut record, &intervals, copied_ms);
+        }
         record["journal_wait_ms"] = bench_latency(&mut waits);
         record["journal_wait_ms"]["sum"] = waits.iter().sum::<f64>().into();
         local::save_counts::clear(&job.directory);
@@ -2210,6 +2226,69 @@ async fn bench_echo(
         .expect("no reply from SSH echo channel");
         samples.push(bench_ms(started.elapsed()));
     }
+}
+
+// Merge overlapping waits across file lanes before comparing them to wall
+// time. A write includes admission and waiting for its ACK, not just wire I/O.
+fn covered_ms(intervals: &[local::save_counts::Interval], phases: &[&str]) -> f64 {
+    let mut ranges: Vec<_> = intervals
+        .iter()
+        .filter(|row| phases.contains(&row.0))
+        .map(|row| (row.1, row.2))
+        .collect();
+    ranges.sort_unstable();
+    let mut until = None;
+    let mut total = Duration::ZERO;
+    for (start, end) in ranges {
+        let previous = until.unwrap_or(start);
+        total += end.saturating_duration_since(start.max(previous));
+        until = Some(previous.max(end));
+    }
+    bench_ms(total)
+}
+
+fn record_upload_activity(
+    record: &mut serde_json::Value,
+    intervals: &[local::save_counts::Interval],
+    copied_ms: f64,
+) {
+    let write = covered_ms(intervals, &["write"]);
+    let combined = covered_ms(intervals, &["write", "journal"]);
+    let mut activity = serde_json::json!({
+        "journal_without_write_ms": (combined-write).max(0.0),
+        "neither_ms": (copied_ms-combined).max(0.0),
+    });
+    for phase in ["journal", "write", "buffer", "read_hash"] {
+        let mut times: Vec<_> = intervals
+            .iter()
+            .filter(|row| row.0 == phase)
+            .map(|row| bench_ms(row.2 - row.1))
+            .collect();
+        let mut stats = bench_latency(&mut times);
+        stats["covered_ms"] = covered_ms(intervals, &[phase]).into();
+        stats["mean_pending"] = (times.iter().sum::<f64>() / copied_ms).into();
+        activity[phase] = stats;
+    }
+    record["upload_activity"] = activity;
+}
+
+#[test]
+fn upload_activity_counts_concurrent_waits_once() {
+    let t = Instant::now();
+    let ms = |n| t + Duration::from_millis(n);
+    let spans = [
+        ("write", ms(3), ms(8)),
+        ("journal", ms(6), ms(10)),
+        ("write", ms(1), ms(4)),
+        ("write", ms(4), ms(5)),
+        ("write", ms(11), ms(12)),
+    ];
+    let mut row = serde_json::json!({});
+    record_upload_activity(&mut row, &spans, 13.0);
+    let activity = &row["upload_activity"];
+    assert_eq!(activity["write"]["covered_ms"], 8.0);
+    assert_eq!(activity["journal_without_write_ms"], 2.0);
+    assert_eq!(activity["neither_ms"], 3.0);
 }
 
 fn bench_latency(samples: &mut [f64]) -> serde_json::Value {

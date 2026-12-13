@@ -200,10 +200,14 @@ pub(crate) mod save_counts {
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
+    use std::time::Instant;
+
+    pub type Interval = (&'static str, Instant, Instant);
+
     #[derive(Default)]
     struct Measurements {
         saves: usize,
-        waits: Vec<f64>,
+        intervals: Vec<Interval>,
     }
     static COUNTS: Mutex<Vec<(PathBuf, Measurements)>> = Mutex::new(Vec::new());
 
@@ -233,18 +237,19 @@ pub(crate) mod save_counts {
             .map(|(_, count)| count.saves)
             .unwrap_or(0)
     }
-    pub fn record_wait(dir: &Path, elapsed: std::time::Duration) {
+    pub fn record_wait(dir: &Path, phase: &'static str, start: Instant) {
+        let end = Instant::now();
         if let Some((_, measurements)) = COUNTS.lock().unwrap().iter_mut().find(|(d, _)| d == dir) {
-            measurements.waits.push(elapsed.as_secs_f64() * 1000.0);
+            measurements.intervals.push((phase, start, end));
         }
     }
-    pub fn waits(dir: &Path) -> Vec<f64> {
+    pub fn intervals(dir: &Path) -> Vec<Interval> {
         COUNTS
             .lock()
             .unwrap()
             .iter()
             .find(|(d, _)| d == dir)
-            .map(|(_, measurements)| measurements.waits.clone())
+            .map(|(_, measurements)| measurements.intervals.clone())
             .unwrap_or_default()
     }
 }

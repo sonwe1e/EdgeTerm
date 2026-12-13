@@ -1610,7 +1610,13 @@ fn upload_chunks<'a>(
             if offset == size {
                 return Ok::<_, Failure>(None);
             }
+            #[cfg(test)]
+            let waiting = Instant::now();
             let permit = remote.buffer(&job.control).await?;
+            #[cfg(test)]
+            local::save_counts::record_wait(&job.directory, "buffer", waiting);
+            #[cfg(test)]
+            let reading = Instant::now();
             let length = (size - offset).min(remote.write_len as u64) as usize;
             let mut bytes = vec![0; length];
             job.control
@@ -1623,6 +1629,8 @@ fn upload_chunks<'a>(
                 })
                 .await?;
             hash.update(&bytes);
+            #[cfg(test)]
+            local::save_counts::record_wait(&job.directory, "read_hash", reading);
             Ok(Some((
                 (offset, bytes, hash.clone(), permit),
                 (source, offset + length as u64, hash),
@@ -1633,7 +1641,11 @@ fn upload_chunks<'a>(
     .map_ok(move |(offset, bytes, prefix, permit)| {
         async move {
             let end = offset + bytes.len() as u64;
+            #[cfg(test)]
+            let writing = Instant::now();
             remote.write(handle, offset, bytes, &job.control).await?;
+            #[cfg(test)]
+            local::save_counts::record_wait(&job.directory, "write", writing);
             Ok((end, prefix, permit))
         }
         .boxed()

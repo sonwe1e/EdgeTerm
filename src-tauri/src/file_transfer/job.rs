@@ -139,7 +139,7 @@ impl Job {
         .await
         .map_err(|e| Failure::local(e.to_string()))??;
         #[cfg(test)]
-        local::save_counts::record_wait(&self.directory, started.elapsed());
+        local::save_counts::record_wait(&self.directory, "journal", started);
         self.checkpoints
             .lock()
             .insert(snapshot.key.clone(), snapshot);
