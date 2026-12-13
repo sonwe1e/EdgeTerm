@@ -76,6 +76,27 @@ describe("a terminal that is not on screen", () => {
     );
   });
 
+  it("queues hidden full-screen redraws and preserves a split UTF-8 tail across exit", async () => {
+    const { controller: c } = createController();
+    await write(c, "shell\x1b[?1049h");
+    const encoder = new TextEncoder();
+    const bytes = encoder.encode("\x1b[H\x1b[2Kworking".repeat(1800) + "中");
+    const order: string[] = [];
+    const send = vi.spyOn(c.term, "write");
+    c.write(bytes.subarray(0, -1), () => order.push("redraw"));
+    expect(send).not.toHaveBeenCalled();
+    c.write(bytes.slice(-1), () => {
+      const buf = c.term.buffer.active;
+      order.push(buf.getLine(0)?.translateToString(true) ?? "");
+    });
+    c.write(encoder.encode("\x1b[?1049l ready"), () => order.push("exit"));
+    c.setVisible(true);
+    await write(c, "");
+    expect(order).toEqual(["redraw", "working中", "exit"]);
+    expect(c.term.buffer.active.type).toBe("normal");
+    expect(c.term.buffer.normal.getLine(0)?.translateToString(true)).toBe("shell ready");
+  });
+
   it("parses queued data across background tabs without a render frame", async () => {
     const payload = new TextEncoder().encode("output\r\n".repeat(2500) + "last");
     await Promise.all(

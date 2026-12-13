@@ -2,6 +2,7 @@ import { type IMarker, type ITheme } from "@xterm/xterm";
 import type { CommandSuggestion } from "./history";
 import { IS_MAC } from "./platform";
 import { remotePreview } from "./remotePreview";
+import type { SemanticLine } from "./semanticColors";
 import type { FindColors } from "./terminalFind";
 import { type SessionKind, type ThemeMode } from "./types";
 
@@ -29,7 +30,12 @@ export type GutterView = {
   alternate: boolean;
 };
 
-export type PaintRecord = { signature: number; cursor: boolean };
+export type PaintRecord = {
+  signature: number;
+  cursor: boolean;
+  // Only the latest eligible, unwrapped alternate-screen row. Never scrollback.
+  analysis?: { text: string; result: SemanticLine };
+};
 
 /**
  * How many terminals hold a WebGL renderer at once, most recently shown

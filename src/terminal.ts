@@ -1249,9 +1249,9 @@ export class TerminalController {
     // xterm parses the first reply to a keystroke synchronously. A separate
     // empty write would schedule a second parse and repeat all output hooks.
     if (this.zmodem.tryPassThrough(data)) {
-      // Large background log bursts can monopolize the same event loop as
-      // foreground typing. Interactive replies and protocol bytes stay direct.
-      if (!this.visible && data.length >= 16 * 1024 && this.term.buffer.active.type === "normal") {
+      // Both log bursts and full-screen redraws compete with foreground
+      // typing. Interactive replies and protocol bytes stay direct.
+      if (!this.visible && data.length >= 16 * 1024) {
         this.backgroundWrites.enqueue(data.length, () => this.feed(data, parsed), parsed);
         return;
       }

@@ -174,14 +174,16 @@ export class TerminalSemanticRenderer {
     // lines (echoed input, progress bars, full-screen redraws) stay plain.
     // Keep mixed and wrapped lines intact: a token can span styled and
     // unstyled rows. A fully ANSI-styled single row has no eligible text.
-    const painted =
-      complete &&
-      (first !== last || hasPlainText(lines[0])) &&
-      this.colorLogicalLine(buf, first, last, lines, onCursorLine);
+    const analysis =
+      complete && (first !== last || hasPlainText(lines[0]))
+        ? this.colorLogicalLine(buf, first, last, lines, onCursorLine)
+        : undefined;
     for (const line of lines) {
-      this.paintRecords.set(line, { signature: rowSignature(line), cursor: onCursorLine });
+      const record: PaintRecord = { signature: rowSignature(line), cursor: onCursorLine };
+      if (analysis && first === last && buf.type === "alternate") record.analysis = analysis;
+      this.paintRecords.set(line, record);
     }
-    return cleared > 0 || painted;
+    return cleared > 0 || analysis !== undefined;
   }
 
   /** Map UTF-16 offsets back to cells across wide glyphs and soft wraps. */
@@ -222,7 +224,7 @@ export class TerminalSemanticRenderer {
     last: number,
     lines: PaintLine[],
     onCursorLine: boolean,
-  ): boolean {
+  ): PaintRecord["analysis"] {
     // In a single printable ASCII row every text offset is a column.
     // Avoid three per-character arrays on the common log / TUI path.
     const single = first === last ? buf.getLine(first)?.translateToString(true) : undefined;
@@ -232,13 +234,22 @@ export class TerminalSemanticRenderer {
     // Pathological logical lines (minified assets, base64 blobs) are not
     // worth the regex cost; they are still recorded so they are not
     // examined again.
-    if (!text || text.length > 4000) return false;
+    if (!text || text.length > 4000) return;
     if (onCursorLine) {
       const promptEnd = shellPromptEnd(text);
-      if (promptEnd < 0) return false;
+      if (promptEnd < 0) return;
       text = text.slice(0, promptEnd);
     }
-    const { ranges, band } = semanticLine(text);
+    // A TUI can erase and rewrite its whole transcript for one status change.
+    // Reuse only token offsets for the exact same text. Recheck the current
+    // cell coordinates and ANSI ownership on every repaint. A theme change
+    // drops all paint records in recolorAll.
+    const previous =
+      first === last && buf.type === "alternate"
+        ? this.paintRecords.get(lines[0])?.analysis
+        : undefined;
+    const analysis = previous?.text === text ? previous : { text, result: semanticLine(text) };
+    const { ranges, band } = analysis.result;
 
     // A line band tints whole rows that carry no styling of their own. Not
     // on the alternate screen: a full-screen program lays out its own rows,
@@ -275,7 +286,7 @@ export class TerminalSemanticRenderer {
         paintForeground(line, startCol, endCol, rgb(range.color), !!range.underline);
       }
     }
-    return ranges.length > 0 || !!band;
+    return ranges.length || band ? analysis : undefined;
   }
 
   /** Whether cells can be painted on this xterm; checked once. */

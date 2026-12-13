@@ -1,5 +1,5 @@
-// Hidden scrollback grows by allocating a row for each line feed. Give the
-// browser an opportunity to run input tasks between large bursts from tabs.
+// Hidden tabs can flood the parser with scrollback or full-screen redraws.
+// Let the browser run input tasks between large bursts from different tabs.
 // One task per turn, independent of animation frames and background timer
 // clamping. Output credit remains with the native stream until xterm parses it.
 const waiting = new Set<BackgroundWrites>();

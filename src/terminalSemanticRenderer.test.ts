@@ -1,5 +1,6 @@
 import { Terminal } from "@xterm/xterm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as colors from "./semanticColors";
 import { TerminalSemanticRenderer } from "./terminalSemanticRenderer";
 
 const terminals: Terminal[] = [];
@@ -17,6 +18,42 @@ function write(term: Terminal, text: string): Promise<void> {
 }
 
 describe("semantic color coordinates", () => {
+  it("reuses only exact alternate-row text and rechecks ANSI ownership and theme", async () => {
+    const term = new Terminal({ cols: 50, rows: 4, allowProposedApi: true });
+    terminals.push(term);
+    const renderer = new TerminalSemanticRenderer({ term, visible: true, disposed: false });
+    renderers.push(renderer);
+    const scan = vi.spyOn(colors, "semanticLine");
+    const draw = async (address: string) => {
+      await write(term, "\x1b[H\x1b[2K节点 " + address + " 10.0.0.2\x1b[2;1H");
+      renderer.refreshSemanticColors();
+    };
+    const fg = (col: number) => term.buffer.active.getLine(0)?.getCell(col)?.getFgColor();
+    await write(term, "\x1b[?1049h");
+    await draw("10.0.0.1");
+    expect(fg(5)).toBe(0x5fd7c0);
+    scan.mockClear();
+    await draw("\x1b[38;2;17;34;51m10.0.0.1\x1b[0m");
+    expect(scan).not.toHaveBeenCalled();
+    expect(fg(5)).toBe(0x112233);
+    expect(fg(14)).toBe(0x5fd7c0);
+    await draw("10.0.0.1");
+    expect(fg(5)).toBe(0x5fd7c0);
+    expect(scan).not.toHaveBeenCalled();
+    await draw("abcdefgh");
+    expect(scan).toHaveBeenCalledWith("节点 abcdefgh 10.0.0.2");
+    expect(fg(5)).not.toBe(0x5fd7c0);
+    scan.mockClear();
+    try {
+      colors.setSemanticColorTheme("light");
+      renderer.recolorAll();
+      expect(scan).toHaveBeenCalledWith("节点 abcdefgh 10.0.0.2");
+      expect(fg(14)).not.toBe(0x5fd7c0);
+    } finally {
+      colors.setSemanticColorTheme("dark");
+    }
+  });
+
   it("reconsiders the same text when an application drops its own ANSI style", async () => {
     const term = new Terminal({ cols: 40, rows: 4, allowProposedApi: true });
     terminals.push(term);
