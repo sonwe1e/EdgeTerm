@@ -27,7 +27,14 @@ pub fn digest(bytes: &[u8]) -> String {
 /// rate budget, because the budget limits what a job moves over the
 /// network — the payload itself is charged where it crosses the wire.
 pub fn signature(path: &Path) -> TransferResult<Signature> {
-    let mut file = std::fs::File::open(path)?;
+    inspect_file(&mut std::fs::File::open(path)?).map(|(signature, _)| signature)
+}
+
+/// Return the sample itself only when it covers the entire file. Callers
+/// streaming a larger source must reposition the handle after the tail read.
+pub(super) fn inspect_file(
+    file: &mut std::fs::File,
+) -> TransferResult<(Signature, Option<Vec<u8>>)> {
     let meta = file.metadata()?;
     if !meta.is_file() {
         return Err(Failure::conflict("source is not a regular file"));
@@ -44,7 +51,7 @@ pub fn signature(path: &Path) -> TransferResult<Signature> {
         file.read_exact(&mut buf)?;
     }
     context.update(&buf);
-    Ok(Signature {
+    let signature = Signature {
         size: meta.len(),
         modified: meta
             .modified()
@@ -52,7 +59,8 @@ pub fn signature(path: &Path) -> TransferResult<Signature> {
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_nanos()),
         sample: hex(context.finish().as_ref()),
-    })
+    };
+    Ok((signature, (tail == 0).then_some(buf)))
 }
 
 pub fn target_signature(path: &Path) -> TransferResult<Option<Signature>> {

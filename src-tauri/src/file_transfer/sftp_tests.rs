@@ -1063,6 +1063,55 @@ async fn local_resume_discards_unconfirmed_tail_and_rejects_changed_destination(
 }
 
 #[tokio::test]
+async fn upload_reader_preserves_the_signature_and_starts_at_the_checkpoint() {
+    let f = Fixture::new(Server::default()).await;
+    for size in [0, 17, 65536, 65537, 256 * 1024] {
+        let bytes = payload(size);
+        let item = f.upload(&bytes);
+        let path = Path::new(&item.local);
+        for offset in [0, size / 2, size] {
+            let (signature, mut reader) = open_upload(path, offset as u64).unwrap();
+            assert_eq!(signature, local::signature(path).unwrap());
+            let mut actual = Vec::new();
+            reader.read_to_end(&mut actual).await.unwrap();
+            assert_eq!(actual, &bytes[offset..]);
+        }
+        assert!(open_upload(path, size as u64 + 1).is_err());
+    }
+}
+
+#[tokio::test]
+async fn sampled_upload_rechecks_the_source_before_publishing() {
+    let gate = Arc::new(Semaphore::new(0));
+    let f = Fixture::new(Server {
+        write_gate: Some(gate.clone()),
+        ..Server::default()
+    })
+    .await;
+    let item = f.upload(b"before");
+    let path = item.local.clone();
+    let job = f.job();
+    let large = Semaphore::new(2);
+    let edit = async {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while f.state.lock().pending_writes == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        std::fs::write(path, b"edited").unwrap();
+        gate.add_permits(1);
+    };
+    let (result, ()) = tokio::join!(copy(&job, &f.remote, item, 4, &large), edit);
+    assert!(result
+        .unwrap_err()
+        .message
+        .contains("source changed during transfer"));
+    assert!(!f.state.lock().files.contains_key("/target"));
+}
+
+#[tokio::test]
 async fn fresh_upload_takes_the_small_file_fast_path() {
     let mut f = Fixture::new(Server::default()).await;
     {

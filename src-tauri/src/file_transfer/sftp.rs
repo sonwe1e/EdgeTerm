@@ -1039,6 +1039,36 @@ pub(super) async fn plan(job: &Job, remote: &Remote) -> TransferResult<Vec<Item>
     Ok(files)
 }
 
+type UploadReader = Box<dyn AsyncRead + Unpin + Send>;
+
+enum CopySource {
+    Upload(UploadReader),
+    Download(Option<Vec<u8>>),
+}
+
+// Read the sample and position the source on the blocking pool. Keep one
+// open file per active upload, or only its bytes for files up to 64 KiB.
+// The path is still independently verified immediately before commit.
+fn open_upload(path: &Path, offset: u64) -> TransferResult<(local::Signature, UploadReader)> {
+    use std::io::{Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let (signature, contents) = local::inspect_file(&mut file)?;
+    if offset > signature.size {
+        return Err(Failure::conflict(
+            "source changed or checkpoint exceeds source size",
+        ));
+    }
+    let reader: UploadReader = if let Some(bytes) = contents {
+        let mut cursor = std::io::Cursor::new(bytes);
+        cursor.set_position(offset);
+        Box::new(cursor)
+    } else {
+        file.seek(SeekFrom::Start(offset))?;
+        Box::new(tokio::fs::File::from_std(file))
+    };
+    Ok((signature, reader))
+}
+
 async fn copy(
     job: &Job,
     remote: &Remote,
@@ -1053,13 +1083,20 @@ async fn copy(
             return Err(Failure::new("unsupported", "this SFTP server does not support durable uploads (fsync); disable Durable writes to transfer without it", false));
         }
         let _target_lock = job.lock_target(&item).await?;
-        let (source, contents) = if item.upload {
-            (local::signature(Path::new(&item.local))?, None)
+        let checkpoint = job.checkpoint(&key);
+        let (source, input) = if item.upload {
+            let offset = checkpoint.as_ref().map_or(0, |cp| cp.offset);
+            let path = item.local.clone();
+            let (signature, reader) = tokio::task::spawn_blocking(move || open_upload(Path::new(&path), offset))
+                .await.map_err(Failure::local)??;
+            job.control.check()?;
+            (signature, CopySource::Upload(reader))
         } else {
-            remote
+            let (signature, contents) = remote
                 .inspect_file(&item.remote, &job.control, true)
                 .await?
-                .ok_or_else(|| Failure::conflict("source disappeared"))?
+                .ok_or_else(|| Failure::conflict("source disappeared"))?;
+            (signature, CopySource::Download(contents))
         };
         // Waiting for one of the two large-file slots is a local wait, not a
         // request: on a slow link the files ahead of it legitimately transfer
@@ -1076,7 +1113,6 @@ async fn copy(
         };
         // Whether this run resumes a journaled file or starts a fresh one,
         // and whether that fresh file journals only its start and its end.
-        let checkpoint = job.checkpoint(&key);
         let resumed = checkpoint.is_some();
         let mut coalesced = false;
         let mut cp = if let Some(cp) = checkpoint {
@@ -1191,10 +1227,9 @@ async fn copy(
         if cp.committing && recover_commit(job, remote, &mut cp).await? {
             return Ok(());
         }
-        if item.upload {
-            upload(job, remote, &mut cp, depth, handle, coalesced).await?;
-        } else {
-            download(job, remote, &mut cp, depth, coalesced, contents).await?;
+        match input {
+            CopySource::Upload(reader) => upload(job, remote, &mut cp, depth, handle, coalesced, reader).await?,
+            CopySource::Download(contents) => download(job, remote, &mut cp, depth, coalesced, contents).await?,
         }
         // A recovery path can finish the file inside the transfer itself: the
         // journal did not record the commit, and the destination already holds
@@ -1368,6 +1403,7 @@ async fn upload(
     depth: usize,
     fresh_handle: Option<String>,
     coalesced: bool,
+    source: UploadReader,
 ) -> TransferResult<()> {
     let hash = if cp.offset == 0 {
         Context::new(&SHA256)
@@ -1467,7 +1503,6 @@ async fn upload(
         }
     };
     let result = async {
-        let mut source = tokio::fs::File::open(&cp.item.local).await?;
         if !fresh {
             // Resume: drop any unconfirmed tail beyond the checkpointed
             // prefix before appending to it.
@@ -1488,7 +1523,6 @@ async fn upload(
                 })
                 .await?;
         }
-        source.seek(std::io::SeekFrom::Start(cp.offset)).await?;
         // Only writes ride this pipeline. Each write future is lazy — it
         // charges the pacer and takes its request permit when first polled
         // — so a close queued beside them could be polled and sent while
