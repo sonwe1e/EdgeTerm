@@ -3,6 +3,24 @@ import { describe, expect, it } from "vitest";
 import { aiSessionTool, isAiSessionCommand } from "./aiTools";
 
 describe("recognising an agentic CLI session", () => {
+  it("recognizes both OpenCode v2 aliases and omits its background tools", () => {
+    for (const cmd of [
+      "opencode2 --standalone",
+      "opencode2.exe mini",
+      "npx @opencode/cli@2.5.0 --continue",
+    ]) {
+      expect(aiSessionTool(cmd)).toBe("opencode");
+    }
+    for (const cmd of [
+      "opencode2 service start",
+      "opencode serve",
+      "opencode2 models",
+      "opencode2 --version",
+    ]) {
+      expect(aiSessionTool(cmd)).toBeNull();
+    }
+  });
+
   it.each([
     "claude",
     "codex",

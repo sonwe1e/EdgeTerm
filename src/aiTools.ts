@@ -245,7 +245,11 @@ function startsAiSession(segment: string): string | null {
     break;
   }
 
-  const tool = binaryName(tokens[index] ?? "");
+  const binary = binaryName(tokens[index] ?? "");
+  const tool =
+    binary === "opencode2" || (prefixed && /^@opencode\/cli(?:@[^/]+)?$/.test(tokens[index] ?? ""))
+      ? "opencode"
+      : binary;
   if (!AI_CLIS.has(tool)) return null;
 
   const args = tokens.slice(index + 1);
@@ -272,6 +276,24 @@ function startsAiSession(segment: string): string | null {
   // Only the first positional word is a subcommand; a quoted opening prompt
   // (`codex "run the tests"`) keeps its quote and never looks like one.
   const first = args[0];
+  if (
+    tool === "opencode" &&
+    [
+      "serve",
+      "service",
+      "models",
+      "stats",
+      "api",
+      "debug",
+      "plugin",
+      "session",
+      "reload",
+      "machine",
+      "pair",
+      "acp",
+    ].includes(first)
+  )
+    return null;
   return first !== undefined &&
     !raw[index + 1]?.startsWith('"') &&
     !raw[index + 1]?.startsWith("'") &&
