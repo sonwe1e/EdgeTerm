@@ -123,6 +123,26 @@ describe("wide-character cell semantics (probe)", () => {
     expect(line.translateToString(false, 0, 2)).toBe("中");
   });
 
+  it("does not delete a phantom space when a wide glyph wraps at the right edge", async () => {
+    const { controller, data } = fixture(8);
+    await write(controller, "$ abcde中文x");
+    const buffer = controller.term.buffer.active;
+    expect(buffer.getLine(0)?.getCell(7)?.getCode()).toBe(0);
+    expect(buffer.getLine(1)?.isWrapped).toBe(true);
+    // Select e + 中, including the unused final column of row zero.
+    select(controller, 6, 0, 4);
+    expect(filter(controller, press("Delete"))).toBe(false);
+    expect(data.mock.calls.flat().join("")).toBe(walkDelete(4, 2));
+  });
+
+  it("counts a typed space before a wrapped wide glyph", async () => {
+    const { controller, data } = fixture(8);
+    await write(controller, "$ abcde 中文x");
+    select(controller, 6, 0, 4);
+    expect(filter(controller, press("Delete"))).toBe(false);
+    expect(data.mock.calls.flat().join("")).toBe(walkDelete(5, 3));
+  });
+
   it("selects by cells and reports buffer-absolute rows", async () => {
     const { controller } = fixture();
     await write(controller, "one\r\ntwo中文");

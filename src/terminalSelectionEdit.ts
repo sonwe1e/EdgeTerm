@@ -220,6 +220,12 @@ function countChars(
       const cell = line.getCell(col);
       if (!cell) return null;
       if (cell.getWidth() === 0) continue;
+      // A double-width glyph with just one column left wraps before it
+      // prints. xterm leaves an empty cell, not a space typed into the shell.
+      if (col === cols - 1 && cell.getCode() === 0 && row + 1 < buf.length) {
+        const next = buf.getLine(row + 1);
+        if (next?.isWrapped && next.getCell(0)?.getWidth() === 2) continue;
+      }
       count += 1;
     }
   }

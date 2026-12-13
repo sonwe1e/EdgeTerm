@@ -214,6 +214,44 @@ it("keeps a dragged command selection intact through a long composition and repl
   expect(controller.term.hasSelection()).toBe(false);
 });
 
+it("replaces a selection across a CJK soft wrap once at IME commit", async () => {
+  const { term } = await fixture();
+  const prefix = "$ " + "x".repeat(term.cols - 4);
+  await output(prefix + "e中文x");
+  expect(term.buffer.active.getLine(1)?.isWrapped).toBe(true);
+  term.select(term.cols - 2, 0, 4);
+  const textarea = term.textarea!;
+  textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  textarea.value = "han";
+  textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "han", bubbles: true }));
+  expect(sent()).toBe("");
+  textarea.value = "汉";
+  textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "汉", bubbles: true }));
+  await twoFrames();
+  expect(sent()).toBe(walkAndDelete(4, 2) + "汉" + "\x1b[C".repeat(2));
+  expect(term.hasSelection()).toBe(false);
+});
+
+it("does not delete changed text above an explicitly redrawn continuation during IME", async () => {
+  const { term } = await fixture();
+  const prefix = "$ " + "x".repeat(term.cols - 3);
+  // Readline can repaint the continuation with a hard newline instead of
+  // the original wrap. Only the last character above the cursor changes.
+  await output(prefix + "e\r\nhi");
+  expect(term.buffer.active.getLine(1)?.isWrapped).toBe(false);
+  term.select(term.cols - 1, 0, 2);
+  const textarea = term.textarea!;
+  textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  textarea.value = "han";
+  textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "han", bubbles: true }));
+  await output("\x1b[H" + prefix + "f\r\nhi");
+  term.select(term.cols - 1, 0, 2);
+  textarea.value = "汉";
+  textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "汉", bubbles: true }));
+  await twoFrames();
+  expect(sent()).toBe("汉");
+});
+
 it("keeps the original dragged command when Escape cancels composition", async () => {
   const controller = await fixture();
   await output("user@edge:~$ echo hi");

@@ -1152,18 +1152,16 @@ export class TerminalController {
       return null;
     const buffer = this.term.buffer.active;
     const cursorRow = buffer.baseY + buffer.cursorY;
-    let first = cursorRow;
+    const selection = this.term.getSelectionPosition();
+    if (!selection) return null;
+    // Readline can redraw a continuation without xterm's wrap flag. Include
+    // the selected prefix so an edit there also invalidates the pending IME edit.
+    let first = Math.min(cursorRow, selection.start.y);
     while (first > 0 && buffer.getLine(first)?.isWrapped) first--;
     const text: string[] = [];
     for (let row = first; row <= cursorRow; row++)
       text.push(buffer.getLine(row)?.translateToString(false) ?? "");
-    return JSON.stringify([
-      this.term.cols,
-      cursorRow,
-      buffer.cursorX,
-      this.term.getSelectionPosition(),
-      text,
-    ]);
+    return JSON.stringify([this.term.cols, cursorRow, buffer.cursorX, selection, text]);
   }
 
   /** Commit delete + replacement + cursor restoration together, without a timer. */
