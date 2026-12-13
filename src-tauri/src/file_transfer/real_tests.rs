@@ -208,6 +208,16 @@ fn assert_running(snapshot: &super::Snapshot) {
 #[tokio::test]
 #[ignore = "needs the dedicated OpenSSH fixture; see the module docs"]
 async fn real_sftp_directory_upload_resumes_and_content_matches() {
+    resume_directory_upload(false).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the dedicated OpenSSH fixture; see the module docs"]
+async fn real_sftp_directory_upload_recovers_after_transport_disconnect() {
+    resume_directory_upload(true).await;
+}
+
+async fn resume_directory_upload(disconnect: bool) {
     let scratch = scratch("sftp-up");
     let journal_root = scratch.root.join("journals");
     std::fs::create_dir_all(&journal_root).unwrap();
@@ -221,8 +231,9 @@ async fn real_sftp_directory_upload_resumes_and_content_matches() {
     );
 
     // 1. Drive a real upload through the engine until part of it is on the
-    //    server, then abandon it mid-run (a pause with no cleanup — the
-    //    journal stays exactly as a crash would leave it).
+    //    server. Either pause without cleanup or break the transport
+    //    after a resumable prefix is on disk.
+    let transport = ssh_transport(&scratch.root).await;
     let id = "real-sftp-upload";
     let job = engine_job(
         &journal_root,
@@ -240,7 +251,7 @@ async fn real_sftp_directory_upload_resumes_and_content_matches() {
             ..Options::default()
         },
         &profile,
-        Some(ssh_transport(&scratch.root).await),
+        Some(transport.clone()),
     )
     .await;
     let remote = super::sftp::Remote::connect(&job).await.unwrap();
@@ -254,22 +265,35 @@ async fn real_sftp_directory_upload_resumes_and_content_matches() {
     });
     let started = std::time::Instant::now();
     loop {
-        let transferred = job.snapshot.lock().transferred;
-        if transferred > total / 4 {
+        if disconnect {
+            let resumable = job
+                .checkpoints
+                .lock()
+                .values()
+                .any(|cp| cp.offset > 0 && cp.offset < cp.source.size);
+            if resumable {
+                transport.test_disconnect().await;
+                break;
+            }
+        } else if job.snapshot.lock().transferred > total / 4 {
             job.control.set(1);
             break;
         }
         assert!(
-            started.elapsed() < Duration::from_secs(60),
-            "upload made no progress"
+            !running.is_finished() && started.elapsed() < Duration::from_secs(60),
+            "upload did not reach the interruption point"
         );
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    let interrupted = running.await.unwrap();
+    let interrupted = tokio::time::timeout(Duration::from_secs(60), running)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(
         interrupted.is_err(),
-        "the paused run must stop, not finish: {interrupted:?}"
+        "the interrupted run must stop, not finish: {interrupted:?}"
     );
+    drop(transport);
     drop(job);
     drop(remote);
 
