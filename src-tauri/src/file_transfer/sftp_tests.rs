@@ -1176,14 +1176,73 @@ async fn a_small_file_batch_journals_its_start_and_its_end_only() {
     assert_eq!(job.snapshot.lock().completed_files, 100);
 }
 
-/// A multi-chunk upload persists ownership, the final acknowledged prefix,
+#[tokio::test]
+async fn new_files_at_one_mib_only_save_ownership_and_completion() {
+    let bytes = payload(1024 * 1024);
+    let f = Fixture::new(Server {
+        files: HashMap::from([("/source".into(), bytes.clone())]),
+        ..Server::default()
+    })
+    .await;
+    let job = f.job();
+    let download = Item {
+        local: f.root.join("download").to_string_lossy().into(),
+        remote: "/source".into(),
+        upload: false,
+        directory: false,
+    };
+    for item in [f.upload(&bytes), download] {
+        local::save_counts::register(&job.directory);
+        copy(&job, &f.remote, item.clone(), 4, &Semaphore::new(2))
+            .await
+            .unwrap();
+        let saves = local::save_counts::count(&job.directory);
+        local::save_counts::clear(&job.directory);
+        assert_eq!(saves, 2);
+        let cp = job.checkpoint(&job.key(&item)).unwrap();
+        assert!(cp.complete);
+        assert_eq!(cp.offset, bytes.len() as u64);
+        assert_eq!(cp.prefix_hash, local::digest(&bytes));
+    }
+    assert_eq!(std::fs::read(f.root.join("download")).unwrap(), bytes);
+    assert_eq!(f.state.lock().files["/target"], bytes);
+}
+
+#[tokio::test]
+async fn a_download_never_adopts_a_colliding_local_partial_on_retry() {
+    let f = Fixture::new(Server {
+        files: HashMap::from([("/source".into(), payload(4096))]),
+        ..Server::default()
+    })
+    .await;
+    let job = f.job();
+    let target = f.root.join("download");
+    let item = Item {
+        local: target.to_string_lossy().into(),
+        remote: "/source".into(),
+        upload: false,
+        directory: false,
+    };
+    let key = job.key(&item);
+    let part = local::sibling(&target, &key, "part").unwrap();
+    std::fs::write(&part, b"unrelated").unwrap();
+    for _ in 0..2 {
+        copy(&job, &f.remote, item.clone(), 4, &Semaphore::new(2))
+            .await
+            .unwrap_err();
+        assert!(!job.checkpoint(&key).is_some_and(|cp| cp.owns_temporary));
+        assert_eq!(std::fs::read(&part).unwrap(), b"unrelated");
+    }
+}
+
+/// A larger upload persists ownership, the final acknowledged prefix,
 /// commit intent and completion. Neither ownership nor EOF is written twice.
 #[tokio::test]
 async fn a_multi_chunk_file_keeps_its_checkpoints() {
     let f = Fixture::new(Server::default()).await;
     let job = f.job();
     local::save_counts::register(&job.directory);
-    let bytes = payload(3 * 128 * 1024 + 17);
+    let bytes = payload(1024 * 1024 + 1);
     let item = f.upload(&bytes);
     copy(&job, &f.remote, item.clone(), 4, &Semaphore::new(2))
         .await
@@ -1263,7 +1322,10 @@ async fn a_retry_counts_a_file_done_when_the_target_holds_what_the_job_wrote() {
         .unwrap();
     assert!(f.state.lock().writes.is_empty(), "the file was rewritten");
     assert_eq!(f.state.lock().files["/target"], bytes);
-    assert!(job.checkpoint(&job.key(&item)).unwrap().complete);
+    let done = job.checkpoint(&job.key(&item)).unwrap();
+    assert!(done.complete && !done.owns_temporary);
+    assert_eq!(done.offset, bytes.len() as u64);
+    assert_eq!(done.prefix_hash, local::digest(&bytes));
 }
 
 /// The same recovery refuses when the destination holds anything else: a
@@ -1345,10 +1407,17 @@ async fn a_download_retry_counts_a_file_done_when_the_target_holds_the_source() 
         .await
         .unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), b"download me");
-    assert!(job.checkpoint(&key).unwrap().complete);
+    let done = job.checkpoint(&key).unwrap();
+    assert!(done.complete && !done.owns_temporary);
+    assert_eq!(done.offset, 11);
+    assert_eq!(done.prefix_hash, local::digest(b"download me"));
     // Two reads sample the source signature and one verifies the recovery;
     // no data transfer happened.
     assert_eq!(f.count("read"), 3);
+    copy(&job, &f.remote, item, 4, &Semaphore::new(2))
+        .await
+        .unwrap();
+    assert!(!Path::new(&done.temporary).exists());
 }
 
 /// A journal save is a blocking disk write. Run inside an async fn it holds
@@ -1646,9 +1715,31 @@ fn walk_count(dir: &Path) -> usize {
 /// Run one `(workload, direction)` per invocation with `--ignored --nocapture`;
 /// repeat against the same server and settings with fresh, unique targets.
 /// See scripts/README.md for the complete environment contract and examples.
-#[tokio::test]
+#[test]
 #[ignore = "requires an explicitly acknowledged, isolated OpenSSH benchmark server"]
-async fn benchmark_real_server_transfer_matrix() {
+fn benchmark_real_server_transfer_matrix() {
+    // Keep the original single-thread baseline reproducible. The desktop
+    // runtime also lets the SSH driver run in parallel with disk work.
+    let workers: usize = std::env::var("EDGETERM_BENCH_WORKERS")
+        .map(|value| value.parse().expect("numeric worker count"))
+        .unwrap_or(1);
+    let mut runtime = match workers {
+        1 => tokio::runtime::Builder::new_current_thread(),
+        2..=4 => {
+            let mut runtime = tokio::runtime::Builder::new_multi_thread();
+            runtime.worker_threads(workers);
+            runtime
+        }
+        _ => panic!("EDGETERM_BENCH_WORKERS must be 1–4"),
+    };
+    runtime
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(bench_transfer(workers));
+}
+
+async fn bench_transfer(workers: usize) {
     let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is required"));
     assert_eq!(
         var("EDGETERM_BENCH_ISOLATED"),
@@ -1799,6 +1890,7 @@ async fn benchmark_real_server_transfer_matrix() {
     }
     let mut record = serde_json::json!({
         "schema": 2,
+        "workers": workers,
         "run_id": run_id,
         "commit": std::env::var("EDGETERM_BENCH_COMMIT").ok(),
         "release_build": !cfg!(debug_assertions),
@@ -1881,16 +1973,29 @@ async fn benchmark_real_server_transfer_matrix() {
     } else {
         record["engine"] = "edgeterm".into();
         let echo = std::env::var("EDGETERM_BENCH_ECHO").unwrap_or_default();
-        let mut probe = if matches!(echo.as_str(), "1" | "interactive") {
+        let mut probe = if matches!(echo.as_str(), "1" | "interactive" | "separate") {
             record["echo_mode"] = echo.clone().into();
-            let transport = job.transport.lock().clone().unwrap();
+            let transport = if echo == "separate" {
+                // The shell would already be connected when the user starts
+                // a transfer. The timed SSH login belongs to the file job.
+                crate::session::ssh::test_transport(
+                    &host,
+                    port,
+                    &var("EDGETERM_BENCH_USER"),
+                    &var("EDGETERM_BENCH_KEY"),
+                    &scratch.0.join("known_hosts"),
+                )
+                .await
+            } else {
+                job.transport.lock().clone().unwrap()
+            };
             let channel = transport.command_channel().await.unwrap();
             channel.exec(false, "cat").await.unwrap();
             let mut stream = channel.into_stream();
             let mut idle = Vec::new();
             bench_echo(&mut stream, &mut idle, 21, None).await;
             record["echo_idle_ms"] = bench_latency(&mut idle[1..]);
-            Some(stream)
+            Some((transport, stream))
         } else {
             None
         };
@@ -1899,13 +2004,11 @@ async fn benchmark_real_server_transfer_matrix() {
         let planned_ms = bench_ms(started.elapsed());
         let planned_files = items.len();
         let mut samples = Vec::new();
+        local::save_counts::register(&job.directory);
         let started = Instant::now();
         let copy = copy_files(&job, &remote, items);
-        let copied = if let Some(stream) = &mut probe {
-            let input = remote
-                .transport
-                .as_deref()
-                .filter(|_| echo == "interactive");
+        let copied = if let Some((transport, stream)) = &mut probe {
+            let input = (echo != "1").then_some(transport.as_ref());
             tokio::select! {
                 result = copy => result,
                 _ = bench_echo(stream, &mut samples, usize::MAX, input) => unreachable!(),
@@ -1914,6 +2017,10 @@ async fn benchmark_real_server_transfer_matrix() {
             copy.await
         };
         let copied_ms = bench_ms(started.elapsed());
+        let mut waits = local::save_counts::waits(&job.directory);
+        record["journal_wait_ms"] = bench_latency(&mut waits);
+        record["journal_wait_ms"]["sum"] = waits.iter().sum::<f64>().into();
+        local::save_counts::clear(&job.directory);
         elapsed_ms = ssh_ms + sftp_ms + planned_ms + copied_ms;
         if probe.is_some() {
             record["echo_copy_ms"] = bench_latency(&mut samples);

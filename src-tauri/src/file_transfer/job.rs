@@ -128,12 +128,18 @@ impl Job {
     /// instead of holding a runtime thread. The in-memory checkpoint is
     /// updated only after the file is on disk, as in `save`.
     pub async fn save_async(&self, checkpoint: &Checkpoint) -> TransferResult<()> {
+        #[cfg(test)]
+        let started = Instant::now();
         let path = self.directory.join(format!("{}.json", checkpoint.key));
         let snapshot = checkpoint.clone();
-        let written = snapshot.clone();
-        tokio::task::spawn_blocking(move || local::save_json(&path, &written))
-            .await
-            .map_err(|e| Failure::local(e.to_string()))??;
+        let snapshot = tokio::task::spawn_blocking(move || {
+            local::save_json(&path, &snapshot)?;
+            Ok::<_, Failure>(snapshot)
+        })
+        .await
+        .map_err(|e| Failure::local(e.to_string()))??;
+        #[cfg(test)]
+        local::save_counts::record_wait(&self.directory, started.elapsed());
         self.checkpoints
             .lock()
             .insert(snapshot.key.clone(), snapshot);

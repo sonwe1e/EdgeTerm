@@ -192,10 +192,18 @@ pub(crate) mod save_counts {
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
-    static COUNTS: Mutex<Vec<(PathBuf, usize)>> = Mutex::new(Vec::new());
+    #[derive(Default)]
+    struct Measurements {
+        saves: usize,
+        waits: Vec<f64>,
+    }
+    static COUNTS: Mutex<Vec<(PathBuf, Measurements)>> = Mutex::new(Vec::new());
 
     pub fn register(dir: &Path) {
-        COUNTS.lock().unwrap().push((dir.to_path_buf(), 0));
+        COUNTS
+            .lock()
+            .unwrap()
+            .push((dir.to_path_buf(), Measurements::default()));
     }
     pub fn clear(dir: &Path) {
         COUNTS.lock().unwrap().retain(|(d, _)| d != dir);
@@ -204,7 +212,7 @@ pub(crate) mod save_counts {
         let mut counts = COUNTS.lock().unwrap();
         for (dir, count) in counts.iter_mut() {
             if path.starts_with(dir) {
-                *count += 1;
+                count.saves += 1;
             }
         }
     }
@@ -214,8 +222,22 @@ pub(crate) mod save_counts {
             .unwrap()
             .iter()
             .find(|(d, _)| d == dir)
-            .map(|(_, count)| *count)
+            .map(|(_, count)| count.saves)
             .unwrap_or(0)
+    }
+    pub fn record_wait(dir: &Path, elapsed: std::time::Duration) {
+        if let Some((_, measurements)) = COUNTS.lock().unwrap().iter_mut().find(|(d, _)| d == dir) {
+            measurements.waits.push(elapsed.as_secs_f64() * 1000.0);
+        }
+    }
+    pub fn waits(dir: &Path) -> Vec<f64> {
+        COUNTS
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(d, _)| d == dir)
+            .map(|(_, measurements)| measurements.waits.clone())
+            .unwrap_or_default()
     }
 }
 

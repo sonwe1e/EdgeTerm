@@ -22,8 +22,8 @@ if (!Number.isInteger(repeats) || repeats < 1 || repeats > 10 || args.length > 1
 if (probe && process.env.EDGETERM_BENCH_DIRECTION !== "upload") {
   throw new Error("The interactive write window applies only to uploads.");
 }
-if (!probe && ["1", "interactive"].includes(process.env.EDGETERM_BENCH_ECHO)) {
-  throw new Error("Run the shared-channel echo probe separately with --echo.");
+if (!probe && ["1", "interactive", "separate"].includes(process.env.EDGETERM_BENCH_ECHO)) {
+  throw new Error("Run the echo probe separately with --echo.");
 }
 
 // Ask Cargo for the exact test executable. A directory glob can pick an older build.
@@ -53,7 +53,7 @@ const binary = build.stdout
   )?.executable;
 if (!binary) throw new Error("Cargo did not return the EdgeTerm library test executable.");
 
-const variants = probe ? ["unmarked", "interactive"] : ["edgeterm", "rclone"];
+const variants = probe ? ["unmarked", "interactive", "separate"] : ["edgeterm", "rclone"];
 if (!probe && process.env.EDGETERM_BENCH_RCLONE_TUNED === "1") variants.push("tuned");
 const results = new Map(variants.map((name) => [name, []]));
 for (let round = 0; round < repeats; round++) {
@@ -62,7 +62,7 @@ for (let round = 0; round < repeats; round++) {
   for (const variant of [...variants.slice(offset), ...variants.slice(0, offset)]) {
     const env = { ...process.env, EDGETERM_BENCH_RCLONE_TUNED: variant === "tuned" ? "1" : "0" };
     if (probe || variant === "edgeterm") delete env.EDGETERM_BENCH_RCLONE;
-    if (probe) env.EDGETERM_BENCH_ECHO = variant === "interactive" ? "interactive" : "1";
+    if (probe) env.EDGETERM_BENCH_ECHO = variant === "unmarked" ? "1" : variant;
     const run = spawn(
       binary,
       ["benchmark_real_server_transfer_matrix", "--ignored", "--nocapture"],

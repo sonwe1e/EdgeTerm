@@ -139,9 +139,11 @@ $env:EDGETERM_BENCH_RCLONE_TUNED = $null
 
 Schema 2 adds `engine`, `time_ms.total` and `throughput_mib_s.total`. EdgeTerm total includes SSH, SFTP, planning and copying. rclone total is elapsed time for a fresh `rclone copy` process, including startup, connection and its normal checks. It uses an empty configuration and the host key observed during fixture preflight. The optional OpenSSH preset sets 16 transfers, 32 concurrent requests per file and 128 KiB chunks. EdgeTerm shares its request limit across files. Compare total times across engines. Fixture generation, preflight and independent verification are excluded. Record the runner CPU budget including `GOMAXPROCS`.
 
+Set `EDGETERM_BENCH_WORKERS` to 1 for the original current-thread runtime (default), or 2–4 for a multithreaded Tokio runtime. Keep this fixed across a comparison. The `workers` field describes the harness, including when it invokes rclone. For EdgeTerm, `journal_wait_ms` measures elapsed time from scheduling each asynchronous checkpoint save until the caller resumes. Concurrent waits overlap, so their sum can exceed total wall time.
+
 ### Check responsiveness during a transfer
 
-On a fixture allowing `exec cat`, use the same connection settings as above. Each round runs two EdgeTerm uploads with an echo channel. No rclone installation is required. The runner alternates order and reports the median of the individual P95 values and the slowest completed echo.
+On a fixture allowing `exec cat` and two simultaneous SSH logins, use the same connection settings as above. Each round runs three EdgeTerm uploads with an echo channel. No rclone installation is required. The runner rotates the order and reports the median of the individual P95 values and the slowest completed echo.
 
 ```powershell
 $env:EDGETERM_BENCH_CASE = 'single'
@@ -149,6 +151,6 @@ $env:EDGETERM_BENCH_DIRECTION = 'upload'
 ./dev.ps1 script scripts/compare-sftp.mjs --echo 3
 ```
 
-The probe sends one byte at a time over a second channel of the same SSH transport, waiting 20 ms between a reply and the next send. The unmarked control (`EDGETERM_BENCH_ECHO=1`) sends bytes without notifying the upload window. The interactive variant (`EDGETERM_BENCH_ECHO=interactive`) also signals terminal input before each byte during copying. Neither marks the idle warmup as input. For a single run, clear the rclone variables and set either echo mode before invoking the Rust test directly. Clear the echo variable afterwards.
+The probe sends one byte at a time, waiting 20 ms between a reply and the next send. The unmarked control (`EDGETERM_BENCH_ECHO=1`) and interactive variant (`interactive`) share the upload transport. Only the interactive variant signals terminal input on that connection. The `separate` variant opens a second SSH connection for the shell and signals input there. The total includes the transfer login and excludes the extra shell login and idle warmup. For a single run, clear the rclone variables and set the echo mode before invoking the Rust test directly. Clear the echo variable afterwards.
 
 Results include completed round trips in `echo_idle_ms` (20 after warmup) and `echo_copy_ms` (count, median, nearest-rank P95, maximum). A final unfinished sample is excluded. Check sample counts before comparing percentiles. This measures SSH channel latency only. Use native terminal tests for input and rendering.

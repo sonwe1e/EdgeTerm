@@ -1076,9 +1076,10 @@ async fn copy(
         };
         // Whether this run resumes a journaled file or starts a fresh one,
         // and whether that fresh file journals only its start and its end.
-        let resumed = job.checkpoint(&key).is_some();
+        let checkpoint = job.checkpoint(&key);
+        let resumed = checkpoint.is_some();
         let mut coalesced = false;
-        let mut cp = if let Some(cp) = job.checkpoint(&key) {
+        let mut cp = if let Some(cp) = checkpoint {
             if cp.source != source {
                 return Err(Failure::conflict(format!(
                     "source changed; start a new transfer: {}",
@@ -1112,15 +1113,13 @@ async fn copy(
                     String::new(),
                 )
             };
-            // A fresh file that fits in one write journals twice: the
-            // checkpoint that claims the partial, and the completion. Its
-            // intermediate states each cost a blocking disk write and buy
-            // nothing a restart cannot redo, because a restart re-sends the
-            // whole file. A destination that already exists, and a file past
-            // the first chunk, keep every checkpoint: their resume prefix is
-            // worth the write.
-            let coalesced_now = original.is_none() && source.size <= remote.write_len as u64;
-            coalesced = coalesced_now;
+            // Below the 4 MiB prefix interval only EOF and commit intent
+            // can be skipped. Bound crash replay to 1 MiB per new file.
+            // Overwrites and resumes always persist each transition.
+            coalesced = original.is_none() && source.size <= 1024 * 1024;
+            if coalesced && !item.upload && Path::new(&temporary).try_exists()? {
+                return Err(Failure::conflict("local partial already exists"));
+            }
             let cp = Checkpoint {
                 key: key.clone(),
                 item: item.clone(),
@@ -1136,7 +1135,7 @@ async fn copy(
                 // exclusive open below can only create it, never adopt one,
                 // and a crash can no longer leave an owned `.part` the
                 // journal never recorded.
-                owns_temporary: item.upload || coalesced_now,
+                owns_temporary: item.upload || coalesced,
                 owns_backup: false,
             };
             // Persist ownership before creating the partial; unknown partials
@@ -1144,6 +1143,10 @@ async fn copy(
             job.save_async(&cp).await?;
             cp
         };
+        job.progress(&key, cp.offset, source.size, cp.complete);
+        if cp.complete {
+            return Ok(());
+        }
         let mut handle: Option<String> = None;
         if item.upload {
             if !resumed {
@@ -1173,17 +1176,17 @@ async fn copy(
             // A coalesced checkpoint already recorded ownership of the
             // partial; the file itself still has to exist before the write
             // path opens it. A resumed partial is left exactly as it is.
-            local::create_partial(Path::new(&cp.temporary))?;
-            if !cp.owns_temporary {
-                cp.owns_temporary = true;
-                if !coalesced {
+            if let Err(error) = local::create_partial(Path::new(&cp.temporary)) {
+                if cp.owns_temporary {
+                    cp.owns_temporary = false;
                     job.save_async(&cp).await?;
                 }
+                return Err(error);
             }
-        }
-        job.progress(&key, cp.offset, source.size, cp.complete);
-        if cp.complete {
-            return Ok(());
+            if !cp.owns_temporary {
+                cp.owns_temporary = true;
+                job.save_async(&cp).await?;
+            }
         }
         if cp.committing && recover_commit(job, remote, &mut cp).await? {
             return Ok(());
@@ -1238,10 +1241,21 @@ async fn download(
     // The partial is gone: either the commit already replaced the target and
     // crashed before journaling the completion, or something removed it. Only
     // the first counts as done — see `recover_renamed_download`.
-    if !Path::new(&cp.temporary).exists() && recover_renamed_download(job, remote, cp).await? {
-        return Ok(());
+    if !Path::new(&cp.temporary).try_exists()? {
+        if recover_renamed_download(job, remote, cp).await? {
+            return Ok(());
+        }
+        // A crash can also precede the first exclusive create.
+        if cp.offset != 0 || local::target_signature(Path::new(&cp.item.local))? != cp.original {
+            return Err(Failure::conflict("local partial disappeared"));
+        }
+        local::create_partial(Path::new(&cp.temporary))?;
     }
-    let mut hash = local::prefix_async(Path::new(&cp.temporary), cp.offset, &job.control).await?;
+    let mut hash = if cp.offset == 0 {
+        Context::new(&SHA256)
+    } else {
+        local::prefix_async(Path::new(&cp.temporary), cp.offset, &job.control).await?
+    };
     if local::hex(hash.clone().finish().as_ref()) != cp.prefix_hash {
         return Err(Failure::conflict("local partial content changed"));
     }
@@ -1355,7 +1369,11 @@ async fn upload(
     fresh_handle: Option<String>,
     coalesced: bool,
 ) -> TransferResult<()> {
-    let hash = local::prefix_async(Path::new(&cp.item.local), cp.offset, &job.control).await?;
+    let hash = if cp.offset == 0 {
+        Context::new(&SHA256)
+    } else {
+        local::prefix_async(Path::new(&cp.item.local), cp.offset, &job.control).await?
+    };
     if local::hex(hash.clone().finish().as_ref()) != cp.prefix_hash {
         return Err(Failure::conflict("source prefix changed"));
     }
@@ -1607,19 +1625,7 @@ async fn recover_renamed_partial(
     if meta.is_symlink() || meta.is_dir() || meta.size != Some(cp.source.size) {
         return Ok(false);
     }
-    let context =
-        local::prefix_async(Path::new(&cp.item.local), cp.source.size, &job.control).await?;
-    if remote
-        .hash(&cp.item.remote, cp.source.size, &job.control)
-        .await?
-        != local::hex(context.finish().as_ref())
-    {
-        return Ok(false);
-    }
-    cp.complete = true;
-    job.save_async(cp).await?;
-    job.progress(&cp.key, cp.source.size, cp.source.size, true);
-    Ok(true)
+    verify_renamed_file(job, remote, cp).await
 }
 
 /// The download side of `recover_renamed_partial`: the local partial is gone,
@@ -1636,15 +1642,27 @@ async fn recover_renamed_download(
     if !meta.is_file() || meta.len() != cp.source.size {
         return Ok(false);
     }
+    verify_renamed_file(job, remote, cp).await
+}
+
+async fn verify_renamed_file(
+    job: &Job,
+    remote: &Remote,
+    cp: &mut Checkpoint,
+) -> TransferResult<bool> {
     let context =
         local::prefix_async(Path::new(&cp.item.local), cp.source.size, &job.control).await?;
+    let digest = local::hex(context.finish().as_ref());
     if remote
         .hash(&cp.item.remote, cp.source.size, &job.control)
         .await?
-        != local::hex(context.finish().as_ref())
+        != digest
     {
         return Ok(false);
     }
+    cp.prefix_hash = digest;
+    cp.offset = cp.source.size;
+    cp.owns_temporary = false;
     cp.complete = true;
     job.save_async(cp).await?;
     job.progress(&cp.key, cp.source.size, cp.source.size, true);
