@@ -1,0 +1,195 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
+// An optional trace is [initial screen, reply to key 1, ...], at 120 x 34.
+// Never persist terminal contents in the result.
+const keys = "please review test shell output " + "sample ".repeat(5) + "edgeprobe";
+
+export async function measureTyping(page, files) {
+  const traces = [
+    {
+      mode: "echo",
+      frames: ["log message 10.0.0.1 GET /items completed\r\n".repeat(33) + "$ ", ...keys],
+    },
+  ];
+  for (const file of files) {
+    const frames = JSON.parse(await readFile(file, "utf8"));
+    if (
+      !Array.isArray(frames) ||
+      frames.length !== keys.length + 1 ||
+      frames.some((f) => typeof f !== "string" || !f)
+    )
+      throw new Error("Expected one initial screen and one response per key");
+    traces.push({ mode: path.basename(file, ".json"), frames });
+  }
+  const samples = [];
+  for (const trace of traces) {
+    for (const hidden of [0, 5]) {
+      for (let run = 0; run < 3; run++)
+        samples.push(await page.evaluate(replay, { ...trace, keys, hidden }));
+    }
+  }
+  return samples;
+}
+
+async function replay({ mode, frames, keys, hidden }) {
+  const { TerminalController, callbacks, nextFrame } = window.fixture;
+  const stage = document.getElementById("stage");
+  stage.style.width = "980px";
+  stage.style.height = "580px";
+  const items = [];
+  const encoder = new TextEncoder();
+  const write = (controller, bytes) => new Promise((resolve) => controller.write(bytes, resolve));
+  let input = "";
+  for (let i = 0; i <= hidden; i++) {
+    const slot = document.createElement("div");
+    slot.className = "pane-slot";
+    slot.style.cssText = "left:0;top:0;width:100%;height:100%";
+    const pane = document.createElement("div");
+    pane.className = "term-pane";
+    slot.appendChild(pane);
+    stage.appendChild(slot);
+    const controller = new TerminalController(
+      "type-" + i,
+      {
+        ...callbacks,
+        onData(data) {
+          if (i === 0) input += data;
+        },
+      },
+      13,
+      10000,
+    );
+    controller.attach(pane);
+    controller.setVisible(true);
+    controller.fit(true);
+    controller.term.resize(120, 34);
+    if (i) {
+      slot.classList.add("is-hidden");
+      controller.setVisible(false);
+    }
+    items.push({ controller, slot });
+  }
+  const [{ controller: front }, ...others] = items;
+  const [initial, ...replies] = frames.map((f) => encoder.encode(f));
+  if (mode === "opencode" || mode === "pi") front.commands.aiTool = mode;
+  await write(front, initial);
+  await nextFrame();
+  await nextFrame();
+  const logs = replies.map((_, i) =>
+    encoder.encode(
+      ("log " + i + " host 10.0.0.1 GET /api/items completed with synthetic text\r\n").repeat(512),
+    ),
+  );
+  const costs = {};
+  function measure(obj, key, name) {
+    const original = obj[key].bind(obj);
+    const count = (costs[name] ??= { calls: 0, ms: 0 });
+    obj[key] = (...args) => {
+      const start = performance.now();
+      try {
+        return original(...args);
+      } finally {
+        count.calls++;
+        count.ms += performance.now() - start;
+      }
+    };
+  }
+  for (const { controller: c } of items) {
+    measure(c.lineGutter, "outputParsed", c === front ? "gutter" : "backgroundGutter");
+    measure(c.semantic, "refreshSemanticColors", c === front ? "semantic" : "backgroundSemantic");
+  }
+  const dispatch = [],
+    parse = [],
+    ack = [],
+    render = [];
+  let lastFrame = performance.now(),
+    maxFrameGap = 0,
+    raf;
+  function tick() {
+    const now = performance.now();
+    maxFrameGap = Math.max(maxFrameGap, now - lastFrame);
+    lastFrame = now;
+    raf = requestAnimationFrame(tick);
+  }
+  tick();
+  const start = performance.now();
+  for (const [i, reply] of replies.entries()) {
+    // Start a burst ahead of the input task. Drain each burst before the
+    // next one so fast machines never get a different amount of work.
+    const queued = performance.now();
+    const pending = others.map(({ controller }) => write(controller, logs[i]));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const sent = performance.now();
+    dispatch.push(sent - queued);
+    input = "";
+    front.term.input(keys[i], true);
+    if (input !== keys[i]) throw new Error("Keystroke did not reach controller callback");
+    // ACK may be delivered in another task, even after the echo rendered.
+    // Observe both independently so a late ACK cannot cost a fictitious frame.
+    const painted = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("No foreground render after echo")), 2000);
+      const parsed = front.term.onWriteParsed(() => {
+        parse.push(performance.now() - sent);
+        parsed.dispose();
+        const sub = front.term.onRender(() => {
+          render.push(performance.now() - queued);
+          clearTimeout(timer);
+          sub.dispose();
+          resolve();
+        });
+      });
+    });
+    const consumed = new Promise((resolve) =>
+      front.write(reply, () => {
+        ack.push(performance.now() - sent);
+        resolve();
+      }),
+    );
+    await Promise.all([painted, consumed, ...pending]);
+  }
+  const elapsedMs = performance.now() - start;
+  cancelAnimationFrame(raf);
+  const lastText = items.map(({ controller }, i) => {
+    const buf = controller.term.buffer.active;
+    const rows = Array.from(
+      { length: controller.term.rows },
+      (_, row) => buf.getLine(buf.viewportY + row)?.translateToString(true) ?? "",
+    );
+    if (i) return rows.some((row) => row.includes("log " + (keys.length - 1) + " host"));
+    // OpenCode wraps the draft inside a bordered editor.
+    return rows
+      .join("")
+      .replace(/[┃│\s]/gu, "")
+      .includes(keys.replace(/\s/g, ""));
+  });
+  const renderer = items[0].slot.querySelector(".xterm-screen > canvas") ? "webgl" : "dom";
+  for (const { controller, slot } of items) {
+    controller.dispose();
+    slot.remove();
+  }
+  function stats(values) {
+    const sorted = values.toSorted((a, b) => a - b);
+    return {
+      p50: sorted[Math.ceil(sorted.length * 0.5) - 1],
+      p95: sorted[Math.ceil(sorted.length * 0.95) - 1],
+      max: sorted.at(-1),
+    };
+  }
+  if (costs.backgroundSemantic?.calls) throw new Error("Hidden semantic scan");
+  return {
+    mode,
+    hidden,
+    renderer,
+    keys: keys.length,
+    backgroundBytes: hidden * logs.reduce((n, b) => n + b.length, 0),
+    elapsedMs,
+    maxFrameGap,
+    dispatchMs: stats(dispatch),
+    parseMs: stats(parse),
+    ackMs: stats(ack),
+    queuedToRenderMs: stats(render),
+    costs,
+    lastText,
+  };
+}

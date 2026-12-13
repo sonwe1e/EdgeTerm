@@ -5,11 +5,15 @@ import { createServer } from "vite";
 import { createRequire } from "node:module";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { measureTyping } from "./terminal-typing.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 const name = process.argv[2] ?? "";
-if (!/^[a-z0-9-]+$/.test(name)) {
-  console.error("usage: node scripts/check-multiterminal-output.mjs <new-results-name>");
+const typing = process.argv[3] === "--typing";
+if (!/^[a-z0-9-]+$/.test(name) || (process.argv.length > 3 && !typing)) {
+  console.error(
+    "usage: node scripts/check-multiterminal-output.mjs <new-results-name> [--typing [trace.json ...]]",
+  );
   process.exit(2);
 }
 
@@ -24,6 +28,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const encoder = new TextEncoder();
 const callbacks = { onData() {}, onResize() {}, onStatus() {}, onCommand() {},
   onCommandState() {}, suggest: () => [], forgetSuggestion() {} };
+window.fixture = { TerminalController, callbacks, nextFrame };
 
 window.measureOutput = async (mode) => {
   const stage = document.getElementById('stage');
@@ -138,8 +143,8 @@ try {
   page.on("pageerror", (error) => errors.push(String(error)));
   await page.goto(server.resolvedUrls.local[0] + "__multiterminal_output");
   await page.waitForFunction(() => window.ready === true);
-  const samples = [];
-  for (const mode of ["normal-scroll", "alternate-redraw", "alternate-idle"]) {
+  const samples = typing ? await measureTyping(page, process.argv.slice(4)) : [];
+  for (const mode of typing ? [] : ["normal-scroll", "alternate-redraw", "alternate-idle"]) {
     for (let i = 0; i < 3; i++) {
       samples.push(await page.evaluate((scenario) => window.measureOutput(scenario), mode));
     }
@@ -150,20 +155,28 @@ try {
   const result = {
     browser: browser.version(),
     channel: process.env.PERF_BROWSER || "msedge",
-    scope:
-      "Synthetic streams; headless browser only. Timings include instrumentation and are not native or OpenCode measurements.",
+    scope: typing
+      ? "Simulated keystrokes and local echo or recorded responses, headless browser with simulated IPC. No model, network or native process timing."
+      : "Synthetic streams; headless browser only. Timings include instrumentation and are not native or OpenCode measurements.",
     samples,
   };
-  const dir = path.join(".tmp", "records", "multiterminal-output", name);
+  const dir = path.join(
+    ".tmp",
+    "records",
+    typing ? "terminal-typing" : "multiterminal-output",
+    name,
+  );
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, "results.json"), JSON.stringify(result, null, 2), { flag: "wx" });
   console.log(JSON.stringify({ ...result, output: dir }, null, 2));
-  const failures = samples.filter(
-    (sample) =>
-      (sample.mode === "normal-scroll" &&
-        (sample.counts.hidden.scroll === 0 || sample.counts.hidden.passes !== 0)) ||
-      (sample.mode === "alternate-idle" && sample.counts.visible.backlogSlices !== 0),
-  );
+  const failures = typing
+    ? []
+    : samples.filter(
+        (sample) =>
+          (sample.mode === "normal-scroll" &&
+            (sample.counts.hidden.scroll === 0 || sample.counts.hidden.passes !== 0)) ||
+          (sample.mode === "alternate-idle" && sample.counts.visible.backlogSlices !== 0),
+      );
   if (failures.length) {
     console.error("hidden scroll or covered scrollback work regressed");
     process.exitCode = 1;
