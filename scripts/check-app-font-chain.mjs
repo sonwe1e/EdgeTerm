@@ -261,20 +261,20 @@ try {
   // what catches an App that hardcodes the variable while the store still
   // drives the slot pitch.
   const sample = () => invoke("sample");
-  // Collect the FULL wide/narrow × 12/18 matrix: an early throw would hide
+  // Collect the full wide/narrow × 12/15/18 matrix: an early throw would hide
   // whether later normal controls still hold. The expectations are the
   // audited literals (12px → 26px pitch / 24px row, 18px → 30px / 28px), not
   // values re-derived from the code under test.
   const failures = [];
-  const expectState = async (name, font, pitch, innerHeight, supportedWindow) => {
+  const expectState = async (name, font, pitch, innerHeight, metaSize, supportedWindow) => {
     const value = await sample();
     const checks = {
       appVariable: value.fontCss === `${font}px`,
       pitch:
         value.rowPitch.length > 1 && value.rowPitch.every((gap) => Math.abs(gap - pitch) < 0.1),
       innerHeight: value.entryHeight !== null && Math.abs(value.entryHeight - innerHeight) < 0.1,
-      // The panel's smallest type still grows with the panel font (font - 2).
-      metaFont: value.metaFont === `${font - 2}px`,
+      // File dates use the secondary text size, capped to preserve the name.
+      metaFont: value.metaFont === metaSize,
       // At a supported size the cluster stays inside its row, the list never
       // scrolls sideways, and the name keeps a usable box. Below the desktop
       // minimum these are observations, not gates: the dock is squeezed there
@@ -312,12 +312,22 @@ try {
   ]) {
     const supportedWindow = width >= minimum.width && height >= minimum.height;
     await page.setViewportSize({ width, height });
-    await invoke("font", 12);
-    await wait(200);
-    await expectState(`${width}x${height} at font 12`, 12, 26, 24, supportedWindow);
-    await invoke("font", 18);
-    await wait(200);
-    await expectState(`${width}x${height} at font 18`, 18, 30, 28, supportedWindow);
+    for (const [font, pitch, rowHeight, meta] of [
+      [12, 26, 24, "11px"],
+      [15, 27, 25, "14px"],
+      [18, 30, 28, "16px"],
+    ]) {
+      await invoke("font", font);
+      await wait(200);
+      await expectState(
+        width + "x" + height + " at font " + font,
+        font,
+        pitch,
+        rowHeight,
+        meta,
+        supportedWindow,
+      );
+    }
     await page.screenshot({ path: resultsPath.replace(/\.json$/, `-${width}.png`) });
   }
   assert.ok(failures.length === 0, `font chain failures: ${JSON.stringify(failures)}`);
@@ -341,7 +351,7 @@ try {
     channel,
     subjectRoot,
     scope:
-      "Production build (real vite.config). Real App → store.setPanelFontSize → App-owned --panel-font-size → FilerPanel rowHeight + real CSS row height → virtual rows; 10k synthetic entries; consecutive-row pitch within 0.1px of 26/30; the metadata cluster's font tracks the panel font and its date prints inside the row at supported desktop sizes; the list never scrolls sideways; mounted rows < 100 (windowed); unexpected IPC recorded and gated.",
+      "Production build (real vite.config). Real App → store.setPanelFontSize → App-owned --panel-font-size → FilerPanel rowHeight + real CSS row height → virtual rows; 10k synthetic entries; consecutive-row pitch within 0.1px of 26/27/30; the metadata cluster's font tracks the panel font and its date prints inside the row at supported desktop sizes; the list never scrolls sideways; mounted rows < 100 (windowed); unexpected IPC recorded and gated.",
     minimum,
     boundaryFindings,
     passedAll,
