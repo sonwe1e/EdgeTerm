@@ -79,6 +79,8 @@ import serverEnvironment from "@vscode/codicons/src/icons/server-environment.svg
 import settingsGear from "@vscode/codicons/src/icons/settings-gear.svg?raw";
 import shield from "@vscode/codicons/src/icons/shield.svg?raw";
 import sourceControl from "@vscode/codicons/src/icons/source-control.svg?raw";
+import screenNormal from "@vscode/codicons/src/icons/screen-normal.svg?raw";
+import layout from "@vscode/codicons/src/icons/layout.svg?raw";
 import screenFull from "@vscode/codicons/src/icons/screen-full.svg?raw";
 import splitHorizontal from "@vscode/codicons/src/icons/split-horizontal.svg?raw";
 import splitVertical from "@vscode/codicons/src/icons/split-vertical.svg?raw";
@@ -171,6 +173,8 @@ const SVGS = {
   shield,
   "source-control": sourceControl,
   "screen-full": screenFull,
+  "screen-normal": screenNormal,
+  layout,
   "split-horizontal": splitHorizontal,
   "split-vertical": splitVertical,
   "star-empty": starEmpty,

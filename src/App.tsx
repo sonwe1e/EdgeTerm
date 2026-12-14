@@ -32,6 +32,7 @@ import { AuthPromptDialog } from "./components/AuthPromptDialog";
 import { ClipboardWriteDialog } from "./components/ClipboardWriteDialog";
 import { CloseChoiceDialog } from "./components/CloseChoiceDialog";
 import { CloseSessionDialog } from "./components/CloseSessionDialog";
+import { SessionSwitcher } from "./components/SessionSwitcher";
 import { CommandPalette } from "./components/CommandPalette";
 import { newSessionProfile } from "./components/SessionDialog";
 import { quickConnectProfile } from "./quickConnect";
@@ -292,6 +293,23 @@ export default function App() {
   // The settings surface lives here rather than in the menu bar so the command
   // palette can open it too: its "Settings" group is the palette's own way in.
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const panelsCollapsed = useStore((s) => s.panelsCollapsed);
+  const toggleWorkspaceFocus = useStore((s) => s.toggleWorkspaceFocus);
+  // MRU contains only live session ids and never changes the user's strip order.
+  const recentTabs = useRef<string[]>([]);
+  const [switchOrder, setSwitchOrder] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!activeId) {
+      recentTabs.current = [];
+      return;
+    }
+    const live = new Set(useStore.getState().tabs.map((tab) => tab.info.id));
+    recentTabs.current = [
+      activeId,
+      ...recentTabs.current.filter((id) => live.has(id) && id !== activeId),
+    ];
+  }, [activeId]);
+  const openSwitcher = useCallback(() => setSwitchOrder(recentTabs.current), []);
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Hosts connected from the palette's field or an ssh:// link, newest first:
   // the palette offers them back so the same machine is one keystroke away.
@@ -327,7 +345,8 @@ export default function App() {
       return;
     }
     if (!agentComposeRequest) return;
-    if (!useStore.getState().panels.sender) useStore.getState().togglePanel("sender");
+    if (useStore.getState().panelsCollapsed || !useStore.getState().panels.sender)
+      useStore.getState().togglePanel("sender");
     setSenderExpanded(true);
     setBottomHeight((height) => Math.max(height, 250));
   }, [agentControlsVisible, agentComposeRequest]);
@@ -723,6 +742,12 @@ export default function App() {
         return false;
       };
       switch (shortcut.kind) {
+        case "switchSession":
+          openSwitcher();
+          return true;
+        case "focusWorkspace":
+          toggleWorkspaceFocus();
+          return true;
         case "commandPalette":
           openPalette();
           return true;
@@ -834,6 +859,8 @@ export default function App() {
       fileMode,
       newSession,
       openPalette,
+      openSwitcher,
+      toggleWorkspaceFocus,
       openSearch,
       requestCloseTab,
       setActive,
@@ -1163,6 +1190,7 @@ export default function App() {
         onFind={openSearch}
         onFindNext={findNext}
         onCommandPalette={openPalette}
+        onSwitchSession={openSwitcher}
         broadcast={broadcastInput}
         onBroadcast={toggleBroadcast}
         onFontSettings={() => setFontSettingsOpen(true)}
@@ -1172,7 +1200,7 @@ export default function App() {
         onAbout={() => setAboutOpen(true)}
       />
 
-      <div className="app-body">
+      <div className={panelsCollapsed ? "app-body is-focused-workspace" : "app-body"}>
         <div
           className="main"
           ref={mainRef}
@@ -1259,6 +1287,7 @@ export default function App() {
 
       <StatusBar onSaveSession={saveSession} />
 
+      {switchOrder && <SessionSwitcher order={switchOrder} onClose={() => setSwitchOrder(null)} />}
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}

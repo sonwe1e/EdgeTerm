@@ -199,7 +199,7 @@ export async function ensureController(id: string): Promise<TerminalController> 
         const store = useStore.getState();
         if (state === "running") store.markCommandStarted(id, kind);
         else if (state === "complete") {
-          store.markCommandCompleted(id, kind);
+          store.markCommandCompleted(id, kind, exit);
           // Only a shell that announces its status (OSC 133 D) can say this;
           // a command whose status is unknown stays quiet.
           if (exit !== null && exit !== undefined && exit !== 0)

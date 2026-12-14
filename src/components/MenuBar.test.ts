@@ -41,6 +41,7 @@ function Fixture() {
       onFind: noop,
       onFindNext: noop,
       onCommandPalette: noop,
+      onSwitchSession: noop,
       onSnippets: noop,
       broadcast: false,
       onBroadcast: noop,

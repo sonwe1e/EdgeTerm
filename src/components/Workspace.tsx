@@ -115,6 +115,7 @@ export function Workspace({ onNewSession, onSaveSession, onOpenProfile, children
   // (the guard the terminal's own autofocus uses).
   const emptyPrimary = useRef<HTMLButtonElement>(null);
   const tabCount = tabs.length;
+  const collapsed = useStore((s) => s.panelsCollapsed);
   useEffect(() => {
     if (document.activeElement !== document.body) return;
     if (tabCount === 0) {
@@ -124,7 +125,7 @@ export function Workspace({ onNewSession, onSaveSession, onOpenProfile, children
     document
       .querySelector<HTMLElement>('[data-focus-region="terminal"] .xterm-helper-textarea')
       ?.focus({ preventScroll: true });
-  }, [tabCount, tabs, panes]);
+  }, [tabCount, tabs, panes, collapsed]);
   const activeId = useStore((s) => s.activeId);
   const activePaneId = useStore((s) => s.activePaneId);
   const dropTarget = useStore((s) => s.dropTarget);
@@ -133,7 +134,8 @@ export function Workspace({ onNewSession, onSaveSession, onOpenProfile, children
   const newSessionKey = useStore((s) => chordLabel(s.shortcuts.newSession));
   // The capabilities the hero empty state used to leave to the View menu
   // (PD-05). Each panel entry reads its real binding.
-  const panels = useStore((s) => s.panels);
+  const visiblePanels = useStore((s) => s.panels);
+  const panels = collapsed ? null : visiblePanels;
   const togglePanel = useStore((s) => s.togglePanel);
   const filerKey = useStore((s) => chordLabel(s.shortcuts.panelFiler));
   const senderKey = useStore((s) => chordLabel(s.shortcuts.panelSender));
@@ -172,14 +174,14 @@ export function Workspace({ onNewSession, onSaveSession, onOpenProfile, children
   const capabilityEntries = [
     {
       id: "filer",
-      label: panels.filer ? t("empty.hideFiler") : t("empty.openFiler"),
+      label: panels?.filer ? t("empty.hideFiler") : t("empty.openFiler"),
       hint: t("empty.openFilerHint"),
       chord: filerKey,
       action: () => togglePanel("filer"),
     },
     {
       id: "sender",
-      label: panels.sender ? t("empty.hideSender") : t("empty.openSender"),
+      label: panels?.sender ? t("empty.hideSender") : t("empty.openSender"),
       hint: t("empty.openSenderHint"),
       chord: senderKey,
       action: () => togglePanel("sender"),

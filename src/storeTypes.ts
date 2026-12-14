@@ -72,6 +72,8 @@ export interface Tab {
    * `complete` is an unread notification: selecting the tab acknowledges it.
    */
   commandActivity: "idle" | "running" | "complete";
+  /** Confirmed nonzero shell exit, retained only until acknowledgement. */
+  failedExit?: number;
   /**
    * What that activity is about: the submitted command, or one turn of an
    * agentic CLI (Claude Code, Codex) that holds the terminal for a whole
@@ -474,7 +476,7 @@ export interface AppStore {
   /** Records a command, or an agentic CLI's turn, starting in a terminal. */
   markCommandStarted: (id: string, kind?: ActivityKind) => void;
   /** Leaves an unread completion on a background tab until it is selected. */
-  markCommandCompleted: (id: string, kind?: ActivityKind) => void;
+  markCommandCompleted: (id: string, kind?: ActivityKind, exit?: number | null) => void;
   /** Clears activity when a submitted write failed before reaching the shell. */
   clearCommandActivity: (id: string) => void;
   /**
@@ -507,6 +509,9 @@ export interface AppStore {
   broadcastExcludedGroups: string[];
   setBroadcastPeer: (id: string, included: boolean) => void;
   setBroadcastGroup: (groupId: string, included: boolean) => void;
+  /** Temporary workspace view. Dock preferences stay intact. */
+  panelsCollapsed: boolean;
+  toggleWorkspaceFocus: () => void;
   togglePanel: (panel: PanelName) => void;
   /**
    * Docks `panel` in `dock` in front of `before` (last when null) and shows

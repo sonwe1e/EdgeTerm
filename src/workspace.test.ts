@@ -124,6 +124,21 @@ describe("workspace persistence", () => {
     expect(changed[0].state).toBe("closed");
   });
 
+  it("remaps the focused pane on restart and ignores stale zoom targets", () => {
+    restoreWorkspace(fixture());
+    useStore.getState().toggleZoomedPane();
+    const saved = snapshotWorkspace(useStore.getState());
+    expect(saved.zoomedPaneId).toBe(saved.activePaneId);
+    restoreWorkspace(parseWorkspace(JSON.stringify(saved))!);
+    const { activePaneId, zoomedPaneId } = useStore.getState();
+    expect(activePaneId).not.toBe(saved.activePaneId);
+    expect(zoomedPaneId).toBe(activePaneId);
+    const stale = { ...fixture(), zoomedPaneId: "right" };
+    expect(parseWorkspace(JSON.stringify(stale))?.zoomedPaneId).toBeUndefined();
+    restoreWorkspace(fixture());
+    expect(useStore.getState().zoomedPaneId).toBeNull();
+  });
+
   it("restores duplicates, tab order, pane selection, numbers and separate directories with fresh IDs", () => {
     useStore.setState({ profiles: [{ ...profile, password: "new-secret" }] });
     const tabs = restoreWorkspace(parseWorkspace(JSON.stringify(fixture()))!);

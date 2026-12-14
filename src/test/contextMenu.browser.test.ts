@@ -45,6 +45,7 @@ function Fixture({
         onFind() {},
         onFindNext() {},
         onCommandPalette() {},
+        onSwitchSession() {},
         onSnippets() {},
         broadcast: false,
         onBroadcast() {},

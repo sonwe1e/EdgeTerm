@@ -94,6 +94,8 @@ export const createPreferenceActions: StateCreator<
   [],
   Pick<
     AppStore,
+    | "panelsCollapsed"
+    | "toggleWorkspaceFocus"
     | "togglePanel"
     | "movePanel"
     | "resetPanelLayout"
@@ -129,10 +131,18 @@ export const createPreferenceActions: StateCreator<
     | "applySettings"
   >
 > = (set, get) => ({
+  panelsCollapsed: false,
+  toggleWorkspaceFocus() {
+    set({ panelsCollapsed: !get().panelsCollapsed });
+  },
   togglePanel(panel) {
-    const panels = get().panels;
+    const { panels, panelsCollapsed } = get();
+    if (panelsCollapsed && panels[panel]) {
+      set({ panelsCollapsed: false });
+      return;
+    }
     const nextPanels = { ...panels, [panel]: !panels[panel] };
-    set({ panels: nextPanels });
+    set({ panels: nextPanels, panelsCollapsed: false });
     savePanels(nextPanels);
   },
 
@@ -143,12 +153,12 @@ export const createPreferenceActions: StateCreator<
       set({ panelDocks: nextDocks });
       savePanelDocks(nextDocks);
     }
-    if (!panels[panel]) get().togglePanel(panel);
+    if (!panels[panel] || get().panelsCollapsed) get().togglePanel(panel);
   },
 
   resetPanelLayout() {
     const panelDocks = defaultPanelDocks();
-    set({ panelDocks });
+    set({ panelDocks, panelsCollapsed: false });
     savePanelDocks(panelDocks);
   },
 
@@ -329,6 +339,7 @@ export const createPreferenceActions: StateCreator<
       language,
       shortcuts,
       panels: { ...DEFAULT_PANELS },
+      panelsCollapsed: false,
       panelDocks: defaultPanelDocks(),
       gutterMode: "both",
       filerSort: DEFAULT_FILE_SORT,
@@ -503,12 +514,12 @@ export const createPreferenceActions: StateCreator<
     const panels = parsePanels(values.panels, state.panels);
     set({ panelPreferencesRevision: get().panelPreferencesRevision + 1 });
     if (panels) {
-      set({ panels });
+      set({ panels, panelsCollapsed: false });
       savePanels(panels);
     }
     const panelDocks = parsePanelDocks(values.panelDocks);
     if (panelDocks) {
-      set({ panelDocks });
+      set({ panelDocks, panelsCollapsed: false });
       savePanelDocks(panelDocks);
     }
     if (typeof values.panelFontSize === "number") {

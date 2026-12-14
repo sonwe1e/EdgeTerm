@@ -32,6 +32,7 @@ function mountMenuBar() {
         onFind() {},
         onFindNext() {},
         onCommandPalette() {},
+        onSwitchSession() {},
         onSnippets() {},
         broadcast: false,
         onBroadcast() {},

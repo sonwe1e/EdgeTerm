@@ -33,7 +33,12 @@ export const acknowledgeTab = (tabs: Tab[], id: string | null): Tab[] => {
   if (id === null || !tabs.some((tab) => tab.info.id === id && unread(tab))) return tabs;
   return tabs.map((tab) =>
     tab.info.id === id && unread(tab)
-      ? { ...tab, commandActivity: "idle", attention: undefined }
+      ? {
+          ...tab,
+          commandActivity: tab.commandActivity === "complete" ? "idle" : tab.commandActivity,
+          failedExit: undefined,
+          attention: undefined,
+        }
       : tab,
   );
 };

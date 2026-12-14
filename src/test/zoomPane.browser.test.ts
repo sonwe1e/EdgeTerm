@@ -4,7 +4,9 @@ import { page, userEvent } from "vitest/browser";
 
 import App from "../App";
 import { defaultShortcuts } from "../shortcuts";
+import { targetSizeIssues, textContrastIssues } from "../uiAudit";
 import { useStore } from "../store";
+import { THEME_MODES } from "../types";
 import { disposeController, getController } from "../terminalRegistry";
 import { browserAfterEach, mount, twoFrames, pollUntil } from "./browserHarness";
 import { installBrowserHost, sshTab } from "./browserFixtures";
@@ -76,6 +78,110 @@ describe("pane zoom", () => {
     useStore.setState(initial, true);
   });
 
+  it("moves a zoomed tab without cloning the session or leaving a stale split", async () => {
+    await fixture();
+    const controller = getController("build");
+    useStore.getState().toggleZoomedPane();
+    await twoFrames();
+    await userEvent.click(document.querySelector<HTMLElement>('.tab[data-tab-id="build"]')!, {
+      button: "right",
+    });
+    await page.getByRole("menuitem", { name: "Move to Pane" }).click();
+    await page.getByRole("menuitem", { name: /Pane 2.*db/ }).click();
+    await twoFrames();
+    expect(useStore.getState().panes).toEqual([{ id: "right", activeTabId: "build" }]);
+    expect(useStore.getState().zoomedPaneId).toBeNull();
+    expect(getController("build")).toBe(controller);
+    expect(document.querySelectorAll(".tab")).toHaveLength(2);
+  });
+
+  it("finds an existing session across panes and switches back in recent order", async () => {
+    await fixture();
+    const other = sshTab("api", { name: "db", number: 3, paneId: "right" });
+    useStore.setState((s) => ({
+      tabs: [...s.tabs, { ...other, directories: { terminal: "/srv/api" } }],
+    }));
+    useStore.getState().markCommandCompleted("api", "command", 23);
+    useStore.getState().toggleZoomedPane();
+    await twoFrames();
+    const open = async () => {
+      await userEvent.keyboard("{Control>}{Shift>}e{/Shift}{/Control}");
+      await twoFrames();
+      const input = document.querySelector<HTMLInputElement>(".session-switcher input")!;
+      expect(input).not.toBeNull();
+      expect(document.activeElement).toBe(input);
+      return input;
+    };
+    const input = await open();
+    const dialog = input.closest<HTMLElement>(".session-switcher")!;
+    for (const theme of THEME_MODES) {
+      useStore.getState().setTheme(theme);
+      await twoFrames();
+      expect(textContrastIssues(dialog).issues, theme).toEqual([]);
+      await userEvent.keyboard("{ArrowDown}");
+      await twoFrames();
+      expect(textContrastIssues(dialog).issues, theme + " failure").toEqual([]);
+      await userEvent.keyboard("{ArrowUp}");
+    }
+    expect(targetSizeIssues(dialog).issues).toEqual([]);
+    await userEvent.click(document.querySelector<HTMLButtonElement>(".switch-tools button")!);
+    expect(document.querySelectorAll(".session-option")).toHaveLength(1);
+    expect(document.querySelector(".switch-state")?.textContent).toContain("23");
+    await userEvent.click(document.querySelector<HTMLButtonElement>(".switch-tools button")!);
+    await userEvent.type(input, "deploy@missing.internal");
+    await userEvent.keyboard("{Enter}");
+    expect(document.querySelector(".switch-empty")).toBeTruthy();
+    expect(useStore.getState().tabs).toHaveLength(3);
+    await userEvent.clear(input);
+    await userEvent.type(input, "db.internal /srv/api");
+    expect(document.querySelectorAll(".session-option")).toHaveLength(1);
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
+    );
+    expect(useStore.getState().activeId).toBe("build");
+    await userEvent.keyboard("{Enter}");
+    await twoFrames();
+    expect(useStore.getState().activeId).toBe("api");
+    expect(useStore.getState().zoomedPaneId).toBe("right");
+    expect(useStore.getState().tabs[2].failedExit).toBeUndefined();
+    expect(document.activeElement).toBe(getController("api")?.term.textarea);
+    await open();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await twoFrames();
+    expect(useStore.getState().activeId).toBe("db");
+    await open();
+    await userEvent.keyboard("{Enter}");
+    await twoFrames();
+    expect(useStore.getState().activeId).toBe("api");
+  });
+
+  it("restores the same panels, filters and divider after temporary focus mode", async () => {
+    await fixture();
+    useStore.getState().togglePanel("sessions");
+    await twoFrames();
+    const input = document.querySelector<HTMLInputElement>(".panel-filter input")!;
+    await userEvent.type(input, "db");
+    const panels = useStore.getState().panels;
+    const collapse = document.querySelector<HTMLButtonElement>(
+      ".layout-actions .switch-session-trigger + button",
+    )!;
+    await userEvent.click(collapse);
+    await twoFrames();
+    expect(input.isConnected).toBe(true);
+    expect(input.getClientRects()).toHaveLength(0);
+    expect(useStore.getState().panels).toBe(panels);
+    expect(document.querySelector(".pane-splitter")?.getClientRects().length).toBe(1);
+    await userEvent.keyboard("{Control>}{Shift>}u{/Shift}{/Control}");
+    await twoFrames();
+    expect(document.querySelector(".panel-filter input")).toBe(input);
+    expect(input.getClientRects().length).toBe(1);
+    expect(input.value).toBe("db");
+    useStore.getState().toggleWorkspaceFocus();
+    useStore.getState().togglePanel("sessions");
+    expect(useStore.getState().panelsCollapsed).toBe(false);
+    expect(useStore.getState().panels).toBe(panels);
+  });
+
   it("moves the zoom to the pane whose session was asked for", async () => {
     await fixture();
     await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
@@ -91,9 +197,10 @@ describe("pane zoom", () => {
     expect(useStore.getState().zoomedPaneId, "the zoom follows the request").toBe("right");
     const visible = slots().filter((slot) => slot.display !== "none");
     expect(visible.length, "exactly one pane is on screen").toBe(1);
-    expect(visible[0].node.textContent, "the session asked for is the one on screen").toContain(
-      "db",
-    );
+    expect(
+      visible[0].node.contains(getController("db")!.term.element!),
+      "db owns the visible terminal",
+    ).toBe(true);
 
     useStore.getState().setActivePane("left");
     await twoFrames();

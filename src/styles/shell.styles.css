@@ -612,3 +612,49 @@
   flex-basis: 100%;
   min-width: 0;
 }
+
+/* Keep the dock contents mounted so a temporary focus change preserves
+   selections, file lists, drafts and panel sizes. Never hide pane dividers. */
+.app-body.is-focused-workspace > :is(.bottom-dock, .splitter),
+.app-body.is-focused-workspace > .main > :is(.sidebar, .splitter) {
+  display: none;
+}
+
+.layout-actions .panel-action[aria-pressed="true"] {
+  color: var(--accent-bright);
+  background: var(--accent-soft);
+}
+
+.layout-actions .switch-session-trigger {
+  /* The count and its background must change themes in the same frame. */
+  transition: none;
+  position: relative;
+  width: auto;
+  gap: 5px;
+  padding: 0 7px;
+  margin-right: 4px;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-panel-alt);
+  border: 1px solid var(--border-strong);
+}
+
+.switch-session-trigger > span {
+  color: var(--fg);
+}
+
+.layout-actions .switch-session-trigger:hover {
+  color: var(--fg);
+  background: var(--bg-hover);
+}
+
+.switch-notice {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  right: -3px;
+  top: -2px;
+  border-radius: 50%;
+  background: var(--yellow);
+  box-shadow: 0 0 0 2px var(--bg-app);
+}

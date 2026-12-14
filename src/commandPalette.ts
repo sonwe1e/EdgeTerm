@@ -292,6 +292,8 @@ export const shortcutCommandId = (id: ShortcutCommand): string => "shortcut:" + 
 
 /** Commands whose home is not the actions group. */
 const GROUP_BY_COMMAND: Partial<Record<ShortcutCommand, PaletteGroupId>> = {
+  switchSession: "layout",
+  focusWorkspace: "layout",
   prevTab: "layout",
   nextTab: "layout",
   splitRight: "layout",

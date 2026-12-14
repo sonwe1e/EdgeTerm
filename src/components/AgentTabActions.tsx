@@ -1,3 +1,4 @@
+import { toolName } from "../sessionPresentation";
 import { showAgentComposer, useAgents } from "../agents/model";
 import { useStore } from "../store";
 import { useT } from "../useT";
@@ -9,11 +10,7 @@ export function AgentTabActions({ id }: { id: string }) {
   const activate = () => useStore.getState().setActive(id);
   return (
     <div className="agent-tab-actions">
-      {tool && (
-        <span className="agent-tool-name">
-          {tool === "opencode" ? "OpenCode" : tool === "pi" ? "Pi" : tool}
-        </span>
-      )}
+      {tool && <span className="agent-tool-name">{toolName(tool)}</span>}
       <button
         type="button"
         className={`agent-compose-launch${tool ? " has-tool" : ""}`}

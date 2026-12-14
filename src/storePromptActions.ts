@@ -66,7 +66,7 @@ export const createPromptActions: StateCreator<
   /** The Filer is on screen and shows this session: the only one it follows. */
   const filerShows = (sessionId: string): boolean => {
     const state = get();
-    return state.panels.filer && state.activeId === sessionId;
+    return !state.panelsCollapsed && state.panels.filer && state.activeId === sessionId;
   };
 
   /**
@@ -201,7 +201,7 @@ export const createPromptActions: StateCreator<
     revealInFiler(sessionId, path) {
       const token = (get().filerTarget?.token ?? 0) + 1;
       set({ filerTarget: { sessionId, path, token } });
-      if (!get().panels.filer) get().togglePanel("filer");
+      if (get().panelsCollapsed || !get().panels.filer) get().togglePanel("filer");
     },
 
     startFilerFollow(sessionId) {

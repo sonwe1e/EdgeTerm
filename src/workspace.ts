@@ -109,6 +109,8 @@ export function restoreWorkspace(snapshot: WorkspaceSnapshot): Tab[] {
     tabs,
     panes,
     layout: remap(snapshot.layout),
+    zoomedPaneId:
+      panes.length > 1 && snapshot.zoomedPaneId === snapshot.activePaneId ? activePaneId : null,
     activePaneId,
     activeId: panes.find((pane) => pane.id === activePaneId)?.activeTabId ?? null,
     tabFocusTarget: "terminal",
@@ -189,6 +191,7 @@ export function startWorkspace(eventsReady: Promise<unknown>): () => void {
         state.panes !== previous.panes ||
         state.layout !== previous.layout ||
         state.activePaneId !== previous.activePaneId ||
+        state.zoomedPaneId !== previous.zoomedPaneId ||
         state.localFilerPath !== previous.localFilerPath
       )
         save();

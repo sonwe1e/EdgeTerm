@@ -68,6 +68,7 @@ export function useFilerDirectory({
   } | null>(null);
   const filerTarget = useStore((s) => s.filerTarget);
   const activeId = useStore((s) => s.activeId);
+  const collapsed = useStore((s) => s.panelsCollapsed);
   // Local tabs share the same filesystem, but a request to read thousands of
   // entries belongs to the tab that asked for it.
   useEffect(cancel, [activeId, cancel]);
@@ -252,7 +253,11 @@ export function useFilerDirectory({
     return target.path;
   });
 
+  // Focus mode keeps the dock mounted. Skip listings while switching
+  // hidden terminals, and retain the rows and selection on a simple toggle.
+  const initialized = useRef<typeof source.current | null>(null);
   useEffect(() => {
+    if (collapsed || initialized.current === source.current) return;
     cancel();
     loading.current = false;
     setPath("");
@@ -309,15 +314,23 @@ export function useFilerDirectory({
           setBusy(false);
           setError(errorText(e));
         }
+      } finally {
+        if (!cancelled) initialized.current = origin;
       }
     })();
     return () => {
       cancelled = true;
       // A restarted effect on the same source must still honour its initial reveal.
-      if (target !== null && source.current === origin && consumedTarget.current === token)
+      if (
+        target !== null &&
+        initialized.current !== origin &&
+        source.current === origin &&
+        consumedTarget.current === token
+      )
         consumedTarget.current = 0;
     };
   }, [
+    collapsed,
     cancel,
     remoteId,
     offline,
@@ -344,23 +357,32 @@ export function useFilerDirectory({
    * no polling. A source change (to an SSH tab, to the local file system) is
    * the effect above's job and is left to it.
    */
-  const shownSession = useRef<{ session: string | null; source: string } | null>(null);
+  const shownSession = useRef<{ session: string | null; source: typeof source.current } | null>(
+    null,
+  );
   useEffect(() => {
-    const source = remoteId ?? LOCAL_SOURCE;
     const previous = shownSession.current;
-    shownSession.current = { session: activeId, source };
+    if (collapsed) {
+      if (previous) previous.session = null;
+      return;
+    }
+    shownSession.current = { session: activeId, source: source.current };
     if (offline || activeId === null || previous === null) return;
-    if (previous.source !== source || previous.session === activeId) return;
+    if (previous.source !== source.current || previous.session === activeId) return;
+    // An explicit reveal may have reopened the dock at a different path.
+    if (previous.session === null && (initialized.current !== source.current || loading.current))
+      return;
     const session: string = activeId;
     let cancelled = false;
     void (async () => {
       const followed = await useStore.getState().resolveFilerFollow(session);
-      if (!cancelled && followed !== null) await load(followed, true, true, "follow");
+      if (!cancelled && followed !== null && followed !== pathRef.current)
+        await load(followed, true, true, "follow");
     })();
     return () => {
       cancelled = true;
     };
-  }, [activeId, remoteId, offline, load]);
+  }, [activeId, remoteId, offline, load, collapsed]);
 
   const openParent = async (child: string) => {
     if (!child) return;

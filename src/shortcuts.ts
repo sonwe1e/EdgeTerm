@@ -35,6 +35,8 @@ const command = <T extends string>(id: T) => ({ id, action: { kind: id } });
 /** Binding ids, actions and settings display order share one definition. */
 export const SHORTCUT_COMMANDS = [
   command("commandPalette"),
+  command("switchSession"),
+  command("focusWorkspace"),
   command("snippets"),
   command("newSession"),
   command("broadcast"),
@@ -109,6 +111,8 @@ export const MAC_DEFAULTS: Readonly<ShortcutBindings> = {
   // ⇧⌘P is the searchable-command convention every editor uses, and no shell
   // reads it: macOS delivers it to the app before the terminal sees a key.
   commandPalette: chord("KeyP", { meta: true, shift: true }),
+  switchSession: chord("KeyE", { meta: true, shift: true }),
+  focusWorkspace: chord("KeyU", { meta: true, shift: true }),
   // ⌘⇧S for saved commands: the same family as the other ⌘⇧ commands, and
   // nothing in a shell reads it.
   snippets: chord("KeyS", { meta: true, shift: true }),
@@ -172,6 +176,8 @@ export const OTHER_DEFAULTS: Readonly<ShortcutBindings> = {
   // Ctrl+Shift+P costs the shell nothing (Shift is not encoded in a control
   // character) and is the same family as the other Ctrl+Shift commands above.
   commandPalette: chord("KeyP", { ctrl: true, shift: true }),
+  switchSession: chord("KeyE", { ctrl: true, shift: true }),
+  focusWorkspace: chord("KeyU", { ctrl: true, shift: true }),
   // S for saved commands: the shell receives the same ^S either way, so the
   // chord is free — and Ctrl+Shift+S is where every editor puts "save as".
   snippets: chord("KeyS", { ctrl: true, shift: true }),

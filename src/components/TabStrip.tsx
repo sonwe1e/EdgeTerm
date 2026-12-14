@@ -16,9 +16,10 @@ import {
   duplicateSshChannel,
   splitSession,
 } from "../actions";
-import type { Translate } from "../i18n";
+import { useAgents } from "../agents/model";
+import { activityLabel, needsReview, sessionPath, toolName } from "../sessionPresentation";
 import { closeOthersTargets, tabTitle, useStore, type DropTarget, type Tab } from "../store";
-import { clampStripIndex } from "../storeLayout";
+import { clampStripIndex, sessionKey } from "../storeLayout";
 import { getController } from "../terminalRegistry";
 import { colorForSession } from "../types";
 import { useT } from "../useT";
@@ -44,21 +45,6 @@ interface Props {
   paneId: string;
   /** Opens the dialog that saves this tab's connection settings. */
   onSaveSession: (id: string) => void;
-}
-
-/**
- * What the tab's activity treatment is reporting, or null while there is
- * nothing to report. An AI session's state comes from input and output
- * activity; a quiet interval is not proof that the tool finished its work.
- */
-function activityLabel(tab: Tab, t: Translate): string | null {
-  if (tab.commandActivity === "idle") return null;
-  if (tab.activityKind === "ai") {
-    return `${t("tab.ai")} ${t(tab.commandActivity === "running" ? "tab.aiActive" : "tab.aiAttention")}`;
-  }
-  const subject = t("tab.command");
-  const state = tab.commandActivity === "running" ? t("tab.running") : t("tab.finished");
-  return `${subject} ${state}`;
 }
 
 interface TabDrag {
@@ -181,21 +167,29 @@ export function dropMarkerIndex(
  * `listed` is the scope the strip covers - its own pane's tabs, or every tab
  * while that pane is zoomed and the other strips are unmounted.
  */
-export function attentionSessions(
-  listed: readonly { info: { id: string }; commandActivity: string; state: string }[],
-  shownId: string | null,
-): readonly { info: { id: string }; commandActivity: string; state: string }[] {
-  return listed.filter(
-    (tab) =>
-      tab.info.id !== shownId && (tab.commandActivity === "complete" || tab.state === "error"),
-  );
+export function attentionSessions<
+  T extends Pick<Tab, "commandActivity" | "state" | "attention"> & { info: { id: string } },
+>(listed: readonly T[], shownId: string | null): readonly T[] {
+  return listed.filter((tab) => tab.info.id !== shownId && needsReview(tab));
 }
 export function TabStrip({ paneId, onSaveSession }: Props) {
   const t = useT();
   const allTabs = useStore((s) => s.tabs);
+  const tools = useAgents((s) => s.recognized);
+  const repeated = useMemo(() => {
+    const seen = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const tab of allTabs) {
+      const key = sessionKey(tab.info);
+      if (seen.has(key)) duplicates.add(key);
+      seen.add(key);
+    }
+    return duplicates;
+  }, [allTabs]);
   // The strip is the pane's tabs in list order; see `placeTab` in the store.
   const tabs = useMemo(() => allTabs.filter((tab) => tab.paneId === paneId), [allTabs, paneId]);
-  const pane = useStore((s) => s.panes.find((item) => item.id === paneId));
+  const panes = useStore((s) => s.panes);
+  const pane = panes.find((item) => item.id === paneId);
   const shownId = pane?.activeTabId ?? null;
   const agentControlsVisible = useStore((s) => s.agentControlsVisible);
   const agentTab =
@@ -380,6 +374,8 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
   const listItems: MenuItem[] = listed.map((tab) => {
     const details = [
       tab.state === "connected" ? null : t(`tab.state.${tab.state}`),
+      tab.state === "connected" ? toolName(tools[tab.info.id]) : "",
+      sessionPath(tab),
       activityLabel(tab, t),
     ]
       .filter(Boolean)
@@ -517,6 +513,25 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
         shortcut: splitDownKey,
         action: () => void splitSession(id, "down"),
       },
+      ...(panes.length > 1
+        ? [
+            {
+              label: t("tab.moveToPane"),
+              icon: "multiple-windows",
+              children: panes.flatMap((target, index) => {
+                if (target.id === paneId) return [];
+                const shown = allTabs.find((item) => item.info.id === target.activeTabId);
+                const label = t("switch.pane", { number: index + 1 });
+                return [
+                  {
+                    label: shown ? label + " · " + tabTitle(shown) : label,
+                    action: () => moveTabToPane(id, target.id, Number.MAX_SAFE_INTEGER),
+                  },
+                ];
+              }),
+            } satisfies MenuItem,
+          ]
+        : []),
     ];
   };
 
@@ -837,7 +852,23 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
         const sessionColor = tab.info.color ?? colorForSession(tab.info.profileId ?? tab.info.name);
         const activity = activityLabel(tab, t);
         const state = t(`tab.state.${tab.state}`);
-        const details = [state, tab.message, activity].filter(Boolean).join(" · ");
+        const path = sessionPath(tab);
+        const tool = tab.state === "connected" ? toolName(tools[tab.info.id]) : "";
+        const directory = path.split(/[\\/]/).filter(Boolean).pop();
+        const context =
+          ((!agentTab || !active) && tool) ||
+          (repeated.has(sessionKey(tab.info)) && !tab.title && directory);
+        const details = [state, tab.message, activity, tool, path, tab.remoteTitle]
+          .filter(Boolean)
+          .join(" · ");
+        const tooltip = [
+          tab.info.protocol,
+          tab.info.address,
+          details,
+          tab.attention ? t("tab.awaitingInput") : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
         const element = (
           <div
             key={tab.info.id}
@@ -845,6 +876,7 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
               "tab",
               active ? "is-active" : "",
               tab.pinned ? "is-pinned" : "",
+              tab.failedExit !== undefined ? "is-command-failed" : "",
               `is-${tab.state}`,
               `is-command-${tab.commandActivity}`,
               tab.info.id === draggingTabId ? "is-dragging" : "",
@@ -869,7 +901,7 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
               requestCloseTabs([tab.info.id]);
             }}
             onKeyDown={(event) => onTabKeyDown(event, index, tab.info.id)}
-            title={`${tab.info.protocol} · ${tab.info.address} · ${details}${tab.attention ? ` · ${t("tab.awaitingInput")}` : ""}${tab.commandActivity === "complete" && tab.activityKind !== "ai" ? t("tab.selectToView") : ""}`}
+            title={`${tooltip}${tab.commandActivity === "complete" && tab.activityKind !== "ai" ? t("tab.selectToView") : ""}`}
           >
             {tab.pinned && (
               <span className="tab-pin" aria-hidden="true">
@@ -939,6 +971,17 @@ export function TabStrip({ paneId, onSaveSession }: Props) {
                 }}
               >
                 {tabTitle(tab)}
+              </span>
+            )}
+            {tab.failedExit !== undefined && (
+              <span className="tab-failure" aria-hidden="true">
+                <Icon name="warning" />
+                {tab.failedExit}
+              </span>
+            )}
+            {renamingId !== tab.info.id && context && context !== tabTitle(tab) && (
+              <span className="tab-context" aria-hidden="true">
+                {context}
               </span>
             )}
             <button

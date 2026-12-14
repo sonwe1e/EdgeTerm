@@ -58,6 +58,7 @@ export interface WorkspaceSnapshot {
   panes: PaneState["panes"];
   layout: LayoutNode;
   activePaneId: string;
+  zoomedPaneId?: string;
   localFilerPath?: string;
 }
 
@@ -265,6 +266,10 @@ export function parseWorkspace(raw: string | null): WorkspaceSnapshot | null {
       tabs,
       panes,
       layout: tree,
+      zoomedPaneId:
+        panes.length > 1 && value.zoomedPaneId === value.activePaneId
+          ? panes.find((pane) => pane.id === value.activePaneId)?.id
+          : undefined,
       activePaneId: panes.find((pane) => pane.id === value.activePaneId)?.id ?? panes[0].id,
       localFilerPath: workspacePath(value.localFilerPath),
     };
@@ -281,7 +286,10 @@ export function loadWorkspaceSnapshot(): WorkspaceSnapshot | null {
   }
 }
 
-export function snapshotWorkspace(state: PaneState, localFilerPath?: string): WorkspaceSnapshot {
+export function snapshotWorkspace(
+  state: PaneState & { zoomedPaneId?: string | null },
+  localFilerPath?: string,
+): WorkspaceSnapshot {
   return {
     version: 1,
     tabs: state.tabs.slice(0, WORKSPACE_LIMIT).map((tab) => {
@@ -305,6 +313,10 @@ export function snapshotWorkspace(state: PaneState, localFilerPath?: string): Wo
     panes: state.panes,
     layout: state.layout,
     activePaneId: state.activePaneId,
+    zoomedPaneId:
+      state.panes.length > 1 && state.zoomedPaneId === state.activePaneId
+        ? state.activePaneId
+        : undefined,
     localFilerPath,
   };
 }

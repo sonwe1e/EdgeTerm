@@ -176,6 +176,8 @@ export const createTabActions: StateCreator<
       const closePrompt = current.closePrompt?.filter((pending) => pending !== id) ?? null;
       set({
         ...settled,
+        zoomedPaneId:
+          current.zoomedPaneId && settled.panes.length > 1 ? settled.activePaneId : null,
         tabFocusTarget: settled.activeId === current.activeId ? current.tabFocusTarget : "terminal",
         tabs: acknowledgeTab(settled.tabs, settled.activeId),
         status: clearsSessionError ? t("status.ready") : current.status,
@@ -378,7 +380,12 @@ export const createTabActions: StateCreator<
       },
       tab.paneId,
     );
-    set({ ...settled, tabs: acknowledgeTab(settled.tabs, id), tabFocusTarget: "terminal" });
+    set({
+      ...settled,
+      zoomedPaneId: current.zoomedPaneId && settled.panes.length > 1 ? settled.activePaneId : null,
+      tabs: acknowledgeTab(settled.tabs, id),
+      tabFocusTarget: "terminal",
+    });
   },
 
   toggleZoomedPane() {
@@ -465,7 +472,11 @@ export const createTabActions: StateCreator<
         // reconnect starts with a clean terminal activity state as well.
         ...(state === "connected"
           ? {}
-          : { commandActivity: "idle" as const, activityKind: "command" as const }),
+          : {
+              commandActivity: "idle" as const,
+              failedExit: undefined,
+              activityKind: "command" as const,
+            }),
       }),
       ...(ended
         ? {
@@ -484,25 +495,27 @@ export const createTabActions: StateCreator<
     set({
       tabs: patchTab(get().tabs, id, {
         commandActivity: "running",
+        failedExit: undefined,
         activityKind: kind,
       }),
     });
   },
 
-  markCommandCompleted(id, kind = "command") {
+  markCommandCompleted(id, kind = "command", exit) {
     const state = get();
     set({
       tabs: patchTab(state.tabs, id, {
         // The active terminal already shows its returned prompt. Background
         // tabs retain a highlight until the user visits them.
         commandActivity: state.activeId === id ? "idle" : "complete",
+        failedExit: state.activeId !== id && exit ? exit : undefined,
         activityKind: kind,
       }),
     });
   },
 
   clearCommandActivity(id) {
-    set({ tabs: patchTab(get().tabs, id, { commandActivity: "idle" }) });
+    set({ tabs: patchTab(get().tabs, id, { commandActivity: "idle", failedExit: undefined }) });
   },
 
   setSize(id, cols, rows) {

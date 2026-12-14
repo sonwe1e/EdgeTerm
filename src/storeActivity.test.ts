@@ -70,6 +70,36 @@ describe("tab command activity", () => {
     expect(useStore.getState().tabs[1].commandActivity).toBe("idle");
   });
 
+  it("keeps a reported failure only until that session is visited or starts new work", () => {
+    const store = useStore.getState();
+    const failure = () => useStore.getState().tabs[1].failedExit;
+    store.markCommandCompleted("two", "command", 17);
+    expect(failure()).toBe(17);
+    store.markCommandStarted("two");
+    expect(failure()).toBeUndefined();
+    store.markCommandCompleted("two", "command", 0);
+    expect(failure()).toBeUndefined();
+    store.markCommandCompleted("two", "command", 7);
+    store.setActive("two");
+    expect(failure()).toBeUndefined();
+    store.markCommandCompleted("two", "command", 9);
+    expect(failure()).toBeUndefined();
+    store.setActive("one");
+    store.markCommandCompleted("two", "command", 2);
+    store.applyState("two", "closed", "exited");
+    expect(failure()).toBeUndefined();
+  });
+
+  it("acknowledges a bell without stopping an agent that is still running", () => {
+    const store = useStore.getState();
+    store.markCommandStarted("two", "ai");
+    store.noteTabBell("two");
+    expect(useStore.getState().tabs[1].attention).toBe(true);
+    store.setActive("two");
+    expect(useStore.getState().tabs[1].attention).toBeUndefined();
+    expect(useStore.getState().tabs[1].commandActivity).toBe("running");
+  });
+
   it("does not leave a notification for the visible terminal", () => {
     const store = useStore.getState();
     store.markCommandStarted("one");

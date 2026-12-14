@@ -128,6 +128,36 @@ afterEach(async () => {
   useStore.setState(initial, true);
 });
 
+it("defers hidden SSH listings and follows only the active session on return", async () => {
+  useStore.setState({ tabs: [remoteTab("a"), remoteTab("b", otherNpu)] });
+  openFiler();
+  await expect.poll(shownPath).toBe(experiments);
+  const store = useStore.getState();
+  store.toggleWorkspaceFocus();
+  await twoFrames();
+  store.toggleWorkspaceFocus();
+  await twoFrames();
+  expect(list).toHaveBeenCalledTimes(1);
+
+  store.toggleWorkspaceFocus();
+  await twoFrames();
+  store.setActive("b");
+  await twoFrames();
+  expect(home).toHaveBeenCalledTimes(1);
+  expect(list).toHaveBeenCalledTimes(1);
+  home.mockResolvedValue(otherHome);
+  store.toggleWorkspaceFocus();
+  await expect.poll(shownPath).toBe(otherHome);
+  expect(list.mock.calls.map((call) => call[0])).toEqual(["a", "b"]);
+
+  store.toggleWorkspaceFocus();
+  await twoFrames();
+  useStore.setState({ resolveFilerFollow: vi.fn().mockResolvedValue(comparison) });
+  store.toggleWorkspaceFocus();
+  await expect.poll(shownPath).toBe(comparison);
+  expect(list).toHaveBeenCalledTimes(3);
+});
+
 it("asks before reading an oversized folder and dismisses that choice on an SSH tab switch", async () => {
   list.mockImplementation(async (_id, path, limit) => ({
     path,

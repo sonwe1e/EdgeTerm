@@ -38,6 +38,7 @@ import { ask } from "../nativeDialog";
 import { programClipboardLabels, type ProgramClipboardMode } from "../osc52";
 import { DOCK_NAMES, dockLabels, dockOf, panelLabels, PANEL_NAMES } from "../panelDock";
 import { IS_MAC } from "../platform";
+import { needsReview } from "../sessionPresentation";
 import { chordLabel, type ShortcutCommand } from "../shortcuts";
 import { tabTitle, useActiveTab, useStore } from "../store";
 import type { GutterMode, RightClickAction, TerminalController } from "../terminal";
@@ -279,6 +280,7 @@ interface Props {
   onFindNext: () => void;
   /** Opens the command palette: the menu's index into every command. */
   onCommandPalette: () => void;
+  onSwitchSession: () => void;
   /** Opens the saved-command list. */
   onSnippets: () => void;
   /** Synchronized input is on, so the check mark reflects it. */
@@ -333,6 +335,13 @@ export function MenuBar(props: Props) {
       .catch(() => {});
   }, [windowTitle]);
   const panels = useStore((s) => s.panels);
+  const collapsed = useStore((s) => s.panelsCollapsed);
+  const toggleWorkspaceFocus = useStore((s) => s.toggleWorkspaceFocus);
+  const split = useStore((s) => s.panes.length > 1);
+  const sessionCount = useStore((s) => s.tabs.length);
+  const attention = useStore(
+    (s) => s.tabs.filter((tab) => tab.info.id !== s.activeId && needsReview(tab)).length,
+  );
   const togglePanel = useStore((s) => s.togglePanel);
   const panelDocks = useStore((s) => s.panelDocks);
   const movePanel = useStore((s) => s.movePanel);
@@ -750,6 +759,19 @@ export function MenuBar(props: Props) {
           shortcut: accel("commandPalette"),
           action: props.onCommandPalette,
         },
+        {
+          label: t("sc.switchSession.label"),
+          shortcut: accel("switchSession"),
+          icon: "multiple-windows",
+          action: props.onSwitchSession,
+        },
+        {
+          label: t("sc.focusWorkspace.label"),
+          shortcut: accel("focusWorkspace"),
+          icon: "layout",
+          checked: collapsed,
+          action: toggleWorkspaceFocus,
+        },
         "separator",
         {
           label: t("menu.snippets"),
@@ -761,19 +783,19 @@ export function MenuBar(props: Props) {
         {
           label: t("menu.panelSessions"),
           shortcut: accel("panelSessions"),
-          checked: panels.sessions,
+          checked: !collapsed && panels.sessions,
           action: () => togglePanel("sessions"),
         },
         {
           label: t("menu.panelFiler"),
           shortcut: accel("panelFiler"),
-          checked: panels.filer,
+          checked: !collapsed && panels.filer,
           action: () => togglePanel("filer"),
         },
         {
           label: t("menu.panelSender"),
           shortcut: accel("panelSender"),
-          checked: panels.sender,
+          checked: !collapsed && panels.sender,
           action: () => togglePanel("sender"),
         },
         {
@@ -824,8 +846,6 @@ export function MenuBar(props: Props) {
           label: t("sc.zoomPane.label"),
           icon: "screen-full",
           shortcut: accel("zoomPane"),
-          // Zoom hides the other strips; this entry is the only place that says
-          // the split still exists and one pane is filling it.
           checked: zoomedPaneId === activePaneId,
           action: () => useStore.getState().toggleZoomedPane(),
         },
@@ -1311,6 +1331,61 @@ export function MenuBar(props: Props) {
           its own; on Windows / Linux the window controls follow them. */}
       <div className="menubar-right" data-tauri-drag-region>
         <div className="layout-actions">
+          <button
+            type="button"
+            className="panel-action switch-session-trigger"
+            aria-haspopup="dialog"
+            aria-label={t("sc.switchSession.label")}
+            title={[
+              t("sc.switchSession.label"),
+              accel("switchSession"),
+              attention ? t("switch.attention", { count: attention }) : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={props.onSwitchSession}
+          >
+            <Icon name="multiple-windows" />
+            <span>{sessionCount}</span>
+            {attention > 0 && <span className="switch-notice" aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            className="panel-action"
+            aria-pressed={collapsed}
+            aria-label={t("sc.focusWorkspace.label")}
+            title={[
+              collapsed ? t("switch.showPanels") : t("sc.focusWorkspace.label"),
+              accel("focusWorkspace"),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={toggleWorkspaceFocus}
+          >
+            <Icon name="layout" />
+          </button>
+          {split && (
+            <button
+              type="button"
+              className="panel-action"
+              aria-pressed={zoomedPaneId === activePaneId}
+              aria-label={
+                zoomedPaneId === activePaneId ? t("switch.restore") : t("sc.zoomPane.label")
+              }
+              title={[
+                zoomedPaneId === activePaneId ? t("switch.restore") : t("sc.zoomPane.label"),
+                accel("zoomPane"),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => useStore.getState().toggleZoomedPane()}
+            >
+              <Icon name={zoomedPaneId === activePaneId ? "screen-normal" : "screen-full"} />
+            </button>
+          )}
           <button
             className="panel-action"
             disabled={!activeId}
