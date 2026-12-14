@@ -1034,6 +1034,7 @@ function FilerPanelBase() {
               if (event.key !== "Escape" || filter === "") return;
               event.preventDefault();
               event.stopPropagation();
+              clearSelection();
               setFilter("");
             }}
           />
@@ -1041,6 +1042,21 @@ function FilerPanelBase() {
             <span className="filer-filter-count" role="status">
               {t("filer.filterCount", { shown: sortedEntries.length, total: entries.length })}
             </span>
+          )}
+          {filter !== "" && (
+            <button
+              type="button"
+              className="panel-action filter-clear"
+              title={t("panel.clearFilter")}
+              aria-label={t("panel.clearFilter")}
+              onClick={() => {
+                clearSelection();
+                setFilter("");
+                filterRef.current?.focus();
+              }}
+            >
+              <Icon name="close" />
+            </button>
           )}
         </div>
       )}

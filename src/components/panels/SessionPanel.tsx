@@ -864,6 +864,7 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
           aria-keyshortcuts="/"
           onChange={(event) => setFilter(event.target.value)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             // Step back to the whole tree before anything else claims Esc.
             if (event.key === "Escape" && filter !== "") {
               event.preventDefault();
@@ -874,16 +875,27 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
             // Down / Enter hand the query to the tree it filters. The field
             // used to swallow both, leaving no way into the rows except Tab.
             // An IME's Enter picks a candidate, so it is not a hand-off.
-            if (
-              (event.key === "ArrowDown" || event.key === "Enter") &&
-              !event.nativeEvent.isComposing
-            ) {
+            if (event.key === "ArrowDown" || event.key === "Enter") {
               event.preventDefault();
               setActive(treeItems[0]?.id ?? null);
               treeRef.current?.focus({ preventScroll: true });
             }
           }}
         />
+        {filter !== "" && (
+          <button
+            type="button"
+            className="panel-action filter-clear"
+            title={t("panel.clearFilter")}
+            aria-label={t("panel.clearFilter")}
+            onClick={() => {
+              setFilter("");
+              filterRef.current?.focus();
+            }}
+          >
+            <Icon name="close" />
+          </button>
+        )}
       </div>
 
       <details className="ssh-connection-options">

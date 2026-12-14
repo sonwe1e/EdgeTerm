@@ -464,7 +464,8 @@
   margin-left: var(--sp-8);
   color: var(--fg-faint);
   font-family: var(--font-mono);
-  font-size: max(10px, calc(var(--panel-font-size) - 2px));
+  /* Reserve room for the name at the largest panel font. */
+  font-size: clamp(10px, var(--fs-sm), 16px);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   transition: color var(--dur-2) ease;
@@ -866,6 +867,14 @@
 .filer-filter-row:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.filer-filter-row .filter-clear {
+  margin-right: -5px;
+}
+
+.filer-filter-row:has(.filter-clear) input::-webkit-search-cancel-button {
+  display: none;
 }
 
 .filer-filter-icon {

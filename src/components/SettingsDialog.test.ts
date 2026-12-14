@@ -96,6 +96,46 @@ describe("Settings dialog (PD-06)", () => {
     expect(host.querySelector(".ssh-reuse-setting")).not.toBeNull();
   });
 
+  it("filters by localized labels and option text, and keeps controls mounted", () => {
+    const onClose = vi.fn();
+    mount({ onClose, onDisplaySettings: vi.fn() });
+    const input = host.querySelector<HTMLInputElement>(".settings-search input")!;
+    const search = (value: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          input,
+          value,
+        );
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const visible = () => groups().filter((group) => !group.hidden);
+    const shell = host.querySelector(".settings-shell");
+    expect(document.activeElement).toBe(input);
+    search("LIGHT theme");
+    expect(visible()).toHaveLength(1);
+    expect(row("Theme").hidden).toBe(false);
+    expect(row("Display Settings…").hidden).toBe(true);
+    search("no-such-keyword");
+    expect(visible()).toHaveLength(0);
+    expect(host.querySelector(".settings-empty")).not.toBeNull();
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(visible()).toHaveLength(6);
+    const buttons = host.querySelectorAll<HTMLButtonElement>(".settings-sidebar nav button");
+    act(() => buttons[2].click());
+    expect(visible()).toHaveLength(1);
+    expect(visible()[0].querySelector(".settings-shell")).toBe(shell);
+    search("ssh");
+    expect(visible().some((group) => group.querySelector(".ssh-reuse-setting"))).toBe(true);
+    act(() => useStore.getState().setLanguage("zh-CN"));
+    search("连接 SSH");
+    expect(visible()[0].querySelector(".ssh-reuse-setting")).not.toBeNull();
+  });
+
   it("edits the theme through the same store the View menu reads", () => {
     mount({ onClose: vi.fn(), onDisplaySettings: vi.fn() });
     act(() => {

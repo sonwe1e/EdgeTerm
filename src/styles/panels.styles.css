@@ -18,8 +18,7 @@
   border-top: 1px solid var(--border);
 }
 
-/* Panel headers: a small-caps title with a line icon on the left (the VS
-   Code / Termius section-label idiom) and quiet icon buttons on the right.
+/* Panel headers keep the title on the left and actions on the right.
    The right inset matches the rows below it (margin 6 + padding 6 = 12px),
    so the header's action buttons line up with the list's right edge. The
    hairline under it bounds every panel's title bar, and the header is the
@@ -57,36 +56,28 @@
   color: var(--fg-faint);
 }
 
-/* Collect UI's compact navigation pills translate well to a terminal's
-   dense chrome: colour identifies the workspace without tinting its data.
-   The 12% tint stays; the text takes the ink of the same hue, because the
-   light canvases' own mid-tones only reach 4.0-4.4:1 on it (5.4-5.7:1 with
-   the ink). See the --panel-*-ink tokens in foundation.styles.css. */
+/* Let the icons identify each dock. Keep the label and badge legible
+   beside them, including when the panel is moved to a narrower dock. */
 .panel-title:is(.is-session, .is-sender, .is-filer) {
   flex: 0 1 auto;
   height: var(--h-control);
   margin-right: auto;
-  padding: 0 var(--sp-8);
-  border-radius: var(--radius-lg);
-  letter-spacing: 0.035em;
+  font-size: var(--fs);
+  color: var(--fg);
+  text-transform: none;
+  letter-spacing: normal;
 }
 
-.panel-title.is-session {
+.panel-title.is-session > .icon {
   color: var(--panel-session-ink);
-  background: color-mix(in srgb, var(--panel-session) 12%, transparent);
 }
 
-.panel-title.is-sender {
+.panel-title.is-sender > .icon {
   color: var(--panel-sender-ink);
-  background: color-mix(in srgb, var(--panel-sender) 12%, transparent);
 }
 
-.panel-title.is-filer {
+.panel-title.is-filer > .icon {
   color: var(--panel-filer-ink);
-  background: color-mix(in srgb, var(--panel-filer) 12%, transparent);
-}
-.panel-title:is(.is-session, .is-sender, .is-filer) > .icon {
-  color: currentColor;
 }
 
 /* Secondary word beside a title ("local", "ssh"): a lowercase pill. It sits on
@@ -198,6 +189,15 @@
 }
 .panel-filter input:focus {
   border-color: var(--accent);
+}
+
+.panel-filter:has(.filter-clear) input {
+  padding-right: 32px;
+}
+.panel-filter .filter-clear {
+  position: absolute;
+  top: calc(var(--sp-2) + (var(--h-control-lg) - var(--h-control)) / 2);
+  right: 13px;
 }
 
 .panel-filter-icon {

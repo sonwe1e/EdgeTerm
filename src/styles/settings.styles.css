@@ -1,28 +1,153 @@
-/* Settings dialog (PD-06): the preferences the review found scattered over
-   seven places, gathered into groups. The dialog shell — header, body,
-   footer, .btn — comes from dialogs.styles.css; this file only adds the
-   groups, rows and choice segments. */
-
-.settings-dialog {
-  width: min(660px, calc(100vw - 32px));
+.dialog.settings-dialog {
+  width: min(840px, calc(100vw - 32px));
+  height: min(650px, 88vh);
 }
 
-.settings-body {
+.settings-browser {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.settings-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: clamp(186px, 16em, 32%);
+  flex: none;
   gap: var(--sp-12);
+  padding: 16px 10px;
+  background: var(--bg-panel-alt);
+  border-right: 1px solid var(--border);
 }
 
-.settings-intro {
-  margin: 0;
-  color: var(--fg-faint);
-  line-height: 1.6;
+.settings-search,
+.settings-sidebar nav button {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-height: 2.65em;
+  padding: 4px 10px;
+  color: var(--fg-dim);
+  border-radius: var(--radius-md);
 }
-/* Each group is a card on the dialog surface, the way the session form's
-   sections read. */
+
+.settings-search {
+  flex: none;
+  padding-right: 4px;
+  background: var(--bg-field);
+  border: 1px solid var(--border-strong);
+}
+
+.settings-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.settings-search input,
+.settings-search input:focus {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--h-control);
+  padding: 0;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  color: var(--fg);
+  background: transparent;
+}
+
+.settings-sidebar nav {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  gap: 3px;
+  padding: 2px;
+}
+
+.settings-sidebar nav button {
+  flex: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.settings-sidebar nav button:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.settings-sidebar nav button[aria-pressed="true"] {
+  color: var(--fg);
+  font-weight: 600;
+  background: var(--bg-active);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.settings-sidebar nav button[aria-pressed="true"] .icon,
+.settings-group .settings-group-heading .icon {
+  color: var(--accent-bright);
+}
+
+.settings-browser .settings-body {
+  padding: 18px 22px;
+  gap: 22px;
+  min-width: 0;
+  overscroll-behavior: contain;
+}
+
+.settings-body [hidden] {
+  display: none;
+}
+
 .settings-group {
-  padding: var(--sp-12);
+  flex: none;
+  min-width: 0;
+}
+
+.settings-terminal-sample {
+  background: var(--bg-terminal);
   border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  background: var(--bg-panel-alt);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  margin-bottom: 6px;
+  font: var(--buffer-font-size) / 1.45 var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-terminal-sample span {
+  margin-right: 1em;
+  color: var(--fg-faint);
+}
+.settings-terminal-sample b {
+  color: var(--green-ink);
+}
+.settings-empty {
+  margin: auto;
+  color: var(--fg-dim);
+}
+.settings-note {
+  align-self: center;
+  margin-right: auto;
+  color: var(--fg-dim);
+}
+
+@media (max-width: 680px) {
+  .settings-browser {
+    flex-direction: column;
+  }
+  .settings-sidebar {
+    width: 100%;
+    padding: 8px 12px;
+    gap: 6px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .settings-sidebar nav {
+    flex-direction: row;
+  }
+  .settings-browser .settings-body {
+    padding: 12px 16px;
+  }
 }
 
 .settings-group-heading {
@@ -33,10 +158,6 @@
   color: var(--fg);
   font-size: var(--fs);
   font-weight: 600;
-}
-
-.settings-group-heading .icon {
-  color: var(--fg-dim);
 }
 
 .settings-group-heading small {
@@ -55,7 +176,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-4) var(--sp-12);
-  padding: var(--sp-6) 0;
+  padding: var(--sp-8) 0;
 }
 
 .settings-shell {
@@ -80,7 +201,7 @@
 }
 
 .settings-row-hint {
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-size: var(--fs-sm);
   line-height: 1.45;
 }

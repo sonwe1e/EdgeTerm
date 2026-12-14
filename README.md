@@ -23,9 +23,15 @@ For a portable upgrade, keep the `data` directory beside `EdgeTerm.exe`. It hold
 ## Getting started
 
 1. Choose **Session → New Session…** (`Alt+N` on Windows). Select **Local Shell** for a terminal on this computer. For SSH, enter the host, user and authentication method. Choose **Connect** or **Save & connect** to open it, or **Save** to connect later from the Session panel.
-2. Right-click a tab to split the workspace. Drag tabs between panes. **View → Keyboard Shortcuts…** lists the current bindings.
+2. Right-click a tab to split the workspace or choose **Move to Pane**. You can also drag tabs between panes. **View → Keyboard Shortcuts…** lists the current bindings.
 3. Open **View → Filer Panel** (`Ctrl+Alt+→` on Windows) to browse the active session’s files. On Windows, `Ctrl+Shift+J` reveals the shell’s working directory when available. In a remote file view, drop local files to upload them. Use **Compare** in the dual-pane view to compare a local and a remote file.
 4. Open **View → Sender Panel** (`Ctrl+Alt+↓` on Windows) for reusable commands and multiline scripts. Check the selected targets before sending to multiple sessions. For live keystrokes, enable **Session → Broadcast Input** and turn it off when finished.
+
+## Working with several terminals
+
+- Press `Ctrl+Shift+E` to search open sessions across panes. Enter a host and directory together to distinguish tabs on the same machine, or search for a detected tool such as Pi or OpenCode. Press Enter with an empty search to return to the previous session. **Needs review** filters for background completions, bells and connection errors.
+- Press `Ctrl+Shift+U` to hide the side and bottom panels temporarily. Press it again to restore them. `Ctrl+Shift+Z` zooms the active pane or returns to the split layout. Use Command instead of Ctrl for these three shortcuts on macOS.
+- In **View → Settings**, search by label or option. Escape clears the search when the field has text. A second Escape closes the dialog.
 
 ## Common tasks
 

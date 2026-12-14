@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactElement, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 import { exportAppData, importAppData, importSshConfig } from "../dataTransfer";
 import { errorText } from "../errorInfo";
@@ -25,7 +25,124 @@ interface Props {
   onDisplaySettings: () => void;
 }
 
-/** A group of rows: one card with a heading, the way the session form reads. */
+function SettingsBrowser({
+  children,
+}: {
+  children: ReactElement<{ icon: IconName; title: string }>[];
+}) {
+  const t = useT();
+  const [category, setCategory] = useState(-1);
+  const [query, setQuery] = useState("");
+  const [empty, setEmpty] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+
+  // Search the localized labels, hints and option text as rendered, including
+  // shared controls. Keep every row mounted so edits and native focus survive.
+  useLayoutEffect(() => {
+    const container = body.current;
+    if (!container) return;
+    const words = query.trim().toLowerCase().split(/\s+/);
+    let found = false;
+    container.querySelectorAll<HTMLElement>(".settings-group").forEach((group, index) => {
+      const heading = group.querySelector(".settings-group-heading")?.textContent ?? "";
+      let visible = false;
+      for (const row of group.querySelectorAll<HTMLElement>(
+        ":scope > .settings-row, :scope > .ssh-reuse-setting",
+      )) {
+        const text = (heading + " " + row.textContent).toLowerCase();
+        row.hidden = !words.every((word) => text.includes(word));
+        if (!row.hidden) visible = true;
+      }
+      group.hidden = !visible || (category >= 0 && category !== index);
+      if (!group.hidden) found = true;
+    });
+    container.scrollTop = 0;
+    setEmpty(!found);
+  }, [query, category, t]);
+
+  const clear = () => {
+    setQuery("");
+    input.current?.focus();
+  };
+  const items = [
+    { icon: "list-selection" as const, title: t("settings.all") },
+    ...children.map((group) => group.props),
+  ];
+  return (
+    <div className="settings-browser">
+      <div className="settings-sidebar">
+        <div className="settings-search">
+          <Icon name="search" />
+          <input
+            ref={input}
+            type="text"
+            role="searchbox"
+            aria-label={t("settings.search")}
+            placeholder={t("settings.search")}
+            value={query}
+            spellCheck={false}
+            onChange={(event) => {
+              setCategory(-1);
+              setQuery(event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && query && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                clear();
+              }
+            }}
+          />
+          {query && (
+            <button
+              type="button"
+              className="panel-action"
+              onClick={clear}
+              aria-label={t("settings.clearSearch")}
+            >
+              <Icon name="close" />
+            </button>
+          )}
+        </div>
+        <nav aria-label={t("settings.categories")}>
+          {items.map(({ icon, title }, index) => (
+            <button
+              key={icon}
+              type="button"
+              aria-pressed={category === index - 1}
+              onClick={() => {
+                setQuery("");
+                setCategory(index - 1);
+              }}
+            >
+              <Icon name={icon} />
+              {title}
+            </button>
+          ))}
+        </nav>
+      </div>
+      <div className="dialog-body settings-body" ref={body}>
+        {children}
+        {empty && (
+          <div className="settings-empty" role="status">
+            {t("settings.noMatches")}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TerminalSample({ gutter }: { gutter: GutterMode }) {
+  return (
+    <div className="settings-terminal-sample" aria-hidden="true">
+      {(gutter === "both" || gutter === "time") && <span>12:08:32</span>}
+      {(gutter === "both" || gutter === "line") && <span>42</span>}
+      <b>~/workspace</b> $ git status
+    </div>
+  );
+}
+
 function SettingsGroup({
   icon,
   title,
@@ -164,7 +281,7 @@ export function SettingsDialog({ onClose, onDisplaySettings }: Props) {
   const setTheme = useStore((s) => s.setTheme);
   const language = useStore((s) => s.language);
   const setLanguage = useStore((s) => s.setLanguage);
-  const panels = useStore((s) => s.panels);
+  const panels = useStore((s) => (s.panelsCollapsed ? null : s.panels));
   const togglePanel = useStore((s) => s.togglePanel);
   const panelDocks = useStore((s) => s.panelDocks);
   const movePanel = useStore((s) => s.movePanel);
@@ -265,6 +382,7 @@ export function SettingsDialog({ onClose, onDisplaySettings }: Props) {
       open
       labelledBy="settings-title"
       contentClassName="settings-dialog"
+      initialFocus=".settings-search input"
       onClose={onClose}
       dismissable={false}
     >
@@ -279,10 +397,9 @@ export function SettingsDialog({ onClose, onDisplaySettings }: Props) {
           <Icon name="close" />
         </button>
       </div>
-      <div className="dialog-body settings-body">
-        <p className="settings-intro">{t("settings.intro")}</p>
-
+      <SettingsBrowser>
         <SettingsGroup icon="symbol-color" title={t("settings.groupAppearance")}>
+          <TerminalSample gutter={gutterMode} />
           <SettingsRow label={t("menu.theme")}>
             <SettingsChoices
               name={t("menu.theme")}
@@ -404,7 +521,7 @@ export function SettingsDialog({ onClose, onDisplaySettings }: Props) {
                 <label key={panel} className="settings-choice">
                   <input
                     type="checkbox"
-                    checked={panels[panel]}
+                    checked={panels?.[panel] ?? false}
                     onChange={() => togglePanel(panel)}
                   />
                   <span>{panelNames[panel]}</span>
@@ -479,8 +596,11 @@ export function SettingsDialog({ onClose, onDisplaySettings }: Props) {
             </button>
           </SettingsRow>
         </SettingsGroup>
-      </div>
+      </SettingsBrowser>
       <div className="dialog-footer">
+        <span className="settings-note" title={t("settings.intro")}>
+          {t("settings.live")}
+        </span>
         <button type="button" className="btn" onClick={onClose}>
           {t("common.close")}
         </button>

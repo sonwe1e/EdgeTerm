@@ -58,6 +58,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import App from ${JSON.stringify(path.join(repoRoot, "src/App.tsx"))};
 import { useStore } from ${JSON.stringify(path.join(repoRoot, "src/store.ts"))};
+import { useAgents } from ${JSON.stringify(path.join(repoRoot, "src/agents/model.ts"))};
 import { useFileTransfers } from ${JSON.stringify(path.join(repoRoot, "src/fileTransfers.ts"))};
 import ${JSON.stringify(path.join(repoRoot, "src/styles.css"))};
 
@@ -313,6 +314,20 @@ window.__refinement = {
       panes: [{ id: paneId, activeTabId: localTab.info.id }] }));
     await frames();
   },
+  async workSessions() {
+    const remote = ["api", "web", "docs", "tests", "logs"].map((folder, i) => ({
+      ...sshTab, info: { ...sshTab.info, id: "dev-" + folder },
+      number: i + 2, ordinal: i + 1, directories: { terminal: "/srv/" + folder },
+      commandActivity: ["running", "idle", "complete", "complete", "idle"][i],
+      attention: i === 4, failedExit: i === 3 ? 1 : undefined,
+    }));
+    flushSync(() => {
+      useStore.setState({ tabs: [{...localTab, directories: { terminal: "/workspace/edge" }}, ...remote],
+        activeId: localTab.info.id, panes: [{ id: paneId, activeTabId: localTab.info.id }] });
+      useAgents.setState({ recognized: { [localTab.info.id]: "opencode", "dev-web": "pi" } });
+    });
+    await frames();
+  },
   /** Activates the connected SSH tab: the session all three status popovers
       describe (host vitals, transfers, tunnels). */
   async ssh() {
@@ -343,6 +358,7 @@ window.__refinement = {
   },
   /** Back to the terminal view with every panel docked. */
   async shell() {
+    useAgents.setState({ recognized: {} });
     flushSync(() => useStore.setState({
       tabs: [localTab], activeId: localTab.info.id, panes: [{ id: paneId, activeTabId: localTab.info.id }],
       panels: { sessions: true, sender: true, filer: true },
@@ -708,6 +724,72 @@ try {
     );
     await page.locator(".settings-dialog .btn", { hasText: "Close" }).first().click();
     await page.waitForSelector(".settings-dialog", { state: "detached", timeout: 3000 });
+  }
+
+  if (wantsScene("settings-search")) {
+    await page.setViewportSize({ width: 900, height: 560 });
+    await call("theme", "light");
+    await shoot(
+      "settings-search",
+      async () => {
+        await page.getByRole("menuitem", { name: "View", exact: true }).click();
+        await page.locator(".menu-dropdown .menu-entry", { hasText: "Settings" }).last().click();
+        await call("terminal", { language: "zh-CN" });
+        await page.locator(".settings-search input").fill("ssh");
+        await page.waitForSelector(".settings-group:visible .ssh-reuse-setting");
+      },
+      { dialog: ".settings-dialog", matches: ".settings-group:not([hidden])" },
+    );
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".settings-group:visible .settings-shell:visible");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".settings-dialog", { state: "detached", timeout: 3000 });
+    await call("terminal", { language: "en", theme: "dark" });
+    await page.setViewportSize({ width: 1100, height: 720 });
+  }
+
+  if (wantsAny("session-switcher", "focus-workspace")) {
+    await call("workSessions");
+    if (wantsScene("session-switcher")) {
+      await shoot(
+        "session-switcher",
+        async () => {
+          await page.keyboard.press("Control+Shift+E");
+          await page.waitForSelector(".session-switcher input:focus", { timeout: 3000 });
+        },
+        { dialog: ".session-switcher", option: ".session-option" },
+      );
+      await page.keyboard.type("build-box /srv/tests");
+      const matches = page.locator(".session-option");
+      if ((await matches.count()) !== 1 || !(await matches.locator('[data-state="error"]').count()))
+        throw new Error("switcher failed to distinguish the failed session on a shared host");
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".session-switcher", { state: "detached", timeout: 3000 });
+    }
+    if (wantsScene("focus-workspace")) {
+      const sidebar = await page.waitForSelector(".main > .sidebar");
+      const paneWidth = () =>
+        page
+          .locator(".pane-stack")
+          .first()
+          .evaluate((el) => el.clientWidth);
+      const initial = await paneWidth();
+      await shoot(
+        "focus-workspace",
+        async () => {
+          await page.keyboard.press("Control+Shift+U");
+          await page.waitForSelector(".app-body.is-focused-workspace", { timeout: 3000 });
+        },
+        { pane: ".pane-stack" },
+      );
+      if ((await sidebar.isVisible()) || (await paneWidth()) <= initial)
+        throw new Error("focus mode did not expand the terminal");
+      await page.keyboard.press("Control+Shift+U");
+      await page.waitForSelector(".main > .sidebar:visible", { timeout: 3000 });
+      if (!(await sidebar.isVisible()) || (await paneWidth()) !== initial)
+        throw new Error("focus mode did not restore the mounted sidebar and original width");
+    }
+    await call("shell");
   }
 
   if (wantsAny("multi-tabs", "multi-tabs-menu", "multi-tabs-narrow-light")) {

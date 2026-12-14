@@ -113,6 +113,19 @@ it("filters the listing in place, drops hidden selections, and steps back", asyn
   expect(row(0), "the whole folder is back").not.toBeNull();
 });
 
+it("clears a partial match and returns keyboard focus to the filter", async () => {
+  await open();
+  const filter = document.querySelector<HTMLInputElement>(".filer-filter")!;
+  await userEvent.type(filter, "999");
+  await userEvent.click(
+    document.querySelector<HTMLButtonElement>(".filer-filter-row .filter-clear")!,
+  );
+  await twoFrames();
+  expect(filter.value).toBe("");
+  expect(document.activeElement).toBe(filter);
+  expect(row(0)).not.toBeNull();
+});
+
 it("opens the filter with the slash key from the list", async () => {
   await open();
   // The list owns the keys: rows are buttons, not focus targets.
