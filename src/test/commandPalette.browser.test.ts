@@ -142,6 +142,31 @@ describe("the command palette in the real app", () => {
     await browserAfterEach();
   });
 
+  it("skips the saved catalogue during background output and still sees live edits on open", async () => {
+    applyFixture();
+    mount(h(App));
+    await twoFrames();
+    let reads = 0;
+    const watched = {
+      ...PROFILE,
+      get host() {
+        reads++;
+        return PROFILE.host;
+      },
+    };
+    useStore.setState({ profiles: [watched] });
+    await twoFrames();
+    reads = 0;
+    useStore.setState((s) => ({ tabs: s.tabs.map((tab) => ({ ...tab, cols: 101 })) }));
+    await twoFrames();
+    expect(reads).toBe(0);
+    await pressPaletteChord();
+    await typeQuery("2223");
+    useStore.setState({ profiles: [{ ...PROFILE, name: "Updated profile", port: 2223 }] });
+    await twoFrames();
+    expect(options().some((row) => row.textContent?.includes("Updated profile"))).toBe(true);
+  });
+
   it("finds a session by the port in its address", async () => {
     await page.viewport(1280, 800);
     applyFixture();

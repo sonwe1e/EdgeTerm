@@ -98,6 +98,7 @@ export function CommandPalette({
   }, [open]);
 
   const ranked = useMemo(() => {
+    if (!open) return [];
     const base = rankCommands(commands, query, recents);
     if (!onQuickConnect) return base;
     // A query that parses as `user@host:port` is a target, not a search: its
@@ -142,7 +143,7 @@ export function CommandPalette({
         ...rememberedMatches,
       ];
     return [...base, ...rememberedMatches];
-  }, [commands, query, recents, recentTargets, onQuickConnect, describeQuickConnect, t]);
+  }, [open, commands, query, recents, recentTargets, onQuickConnect, describeQuickConnect, t]);
 
   // One heading per group, rows of the same group kept together. The flattened
   // order below is what the arrow keys walk and what the option ids number, so

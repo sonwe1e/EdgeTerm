@@ -227,30 +227,17 @@ export default function App() {
   const addAuthPrompt = useStore((s) => s.addAuthPrompt);
   const clearAuthPrompt = useStore((s) => s.clearAuthPrompt);
   const theme = useStore((s) => s.theme);
-  // The palette needs the open tabs and saved sessions, but App must not
-  // re-render on every background activity tick: these project just the fields
-  // a palette label reads, as JSON strings, so useShallow keeps the reference
-  // until one of those fields actually changes.
+  // A closed palette must not scan every saved profile on each store update.
+  // While open, follow immutable profile edits and only the displayed tab fields.
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const paletteProfiles = useStore((state) => (paletteOpen ? state.profiles : null));
   const paletteTabKeys = useStore(
-    useShallow((s) =>
-      s.tabs.map((tab) =>
-        JSON.stringify([tab.info.id, tabTitle(tab), tab.info.address ?? "", tab.number]),
-      ),
-    ),
-  );
-  const paletteProfileKeys = useStore(
-    useShallow((s) =>
-      s.profiles.map((profile) =>
-        JSON.stringify([
-          profile.id,
-          profile.name,
-          profile.kind,
-          profile.host ?? "",
-          profile.username ?? "",
-          profile.shell ?? "",
-          profile.port ?? 0,
-        ]),
-      ),
+    useShallow((state) =>
+      paletteOpen
+        ? state.tabs.map((tab) =>
+            JSON.stringify([tab.info.id, tabTitle(tab), tab.info.address ?? ""]),
+          )
+        : [],
     ),
   );
   // A boolean, not the tab: the tab object changes with every resize and
@@ -310,18 +297,10 @@ export default function App() {
     ];
   }, [activeId]);
   const openSwitcher = useCallback(() => setSwitchOrder(recentTabs.current), []);
-  const [paletteOpen, setPaletteOpen] = useState(false);
   // Hosts connected from the palette's field or an ssh:// link, newest first:
   // the palette offers them back so the same machine is one keystroke away.
   const recentTargets = useStore((s) => s.quickConnectRecents);
-  // Bumped when the palette opens: the history list is captured in memory, so
-  // the catalogue is rebuilt at that moment instead of on every recorded
-  // command (which would re-render the window on each Enter).
-  const [historyTag, setHistoryTag] = useState(0);
-  const openPalette = useCallback(() => {
-    setHistoryTag((tag) => tag + 1);
-    setPaletteOpen(true);
-  }, []);
+  const openPalette = useCallback(() => setPaletteOpen(true), []);
   const [quitPromptOpen, setQuitPromptOpen] = useState(false);
   // The close-choice dialog ("minimize to tray, or quit?"), shown while the
   // closeAction setting is "ask".
@@ -914,103 +893,92 @@ export default function App() {
 
   // The palette catalogue is rebuilt only when something it displays changes:
   // the language, a rebinding, the theme, or one of the tab/session labels.
-  const paletteCommands = useMemo(
-    () =>
-      buildPaletteCommands({
-        t,
-        shortcuts,
-        theme,
-        tabs: paletteTabKeys.map((key) => {
-          const [id, title, address] = JSON.parse(key) as [string, string, string, number];
-          return { id, title, hint: address };
-        }),
-        recentProfiles,
-        profiles: paletteProfileKeys.map((key) => {
-          const [id, name, kind, host, username, shell, port] = JSON.parse(key) as [
-            string,
-            string,
-            string,
-            string,
-            string,
-            string,
-            number,
-          ];
-          // The port is part of how this session is reached, so it belongs in
-          // the hint the palette scores: Ctrl+P then finds it by address, the
-          // way the tree's filter does (see sessionFilter.ts).
-          const target = host ? (username ? username + "@" + host : host) : shell;
-          const address = host && port ? target + ":" + port : target;
-          return { id, name, hint: [kind, address].filter(Boolean).join(" · ") };
-        }),
-        snippets: snippets.map(({ id, name, command }) => ({ id, name, command })),
-        history: commandHistory.recent(40).map(({ command, host }) => ({ command, host })),
-        actions: {
-          runShortcut: (action) => {
-            runShortcut(action);
-          },
-          // The three the keyboard leaves to the terminal's own key filter.
-          // From the palette there is no filter to answer them, so the row
-          // goes to the terminal directly and reports a refusal the same way
-          // the two copy chords do.
-          runTerminalCommand: (command) => {
-            const state = useStore.getState();
-            const controller = state.activeId ? getController(state.activeId) : null;
-            if (command === "copy") {
-              // copyFromTerminal already answers a refused copy with a status.
-              copyFromTerminal((target) => target.copySelection());
-              return;
-            }
-            if (!controller) {
-              // The palette closes on run, so silence here reads as a command
-              // that worked: say which surface is missing instead.
-              state.setStatus(t(state.activeId ? "status.noTerminal" : "status.noActiveSession"));
-              return;
-            }
-            if (command === "paste") void controller.pasteFromClipboard();
-            else controller.selectAll();
-          },
-          sendSnippet: (id) => {
-            const snippet = useStore.getState().snippets.find((item) => item.id === id);
-            if (snippet) snippetsUi.runSnippet(snippet);
-          },
-          saveLastCommandAsSnippet: snippetsUi.saveLastCommandAsSnippet,
-          sendHistory: (command) => {
-            // The same funnel typed commands use: it refuses a non-shell
-            // session with a reason instead of writing bytes nowhere.
-            void sendSnippet({ id: "history", name: command, command });
-          },
-          openSnippetsDialog: snippetsUi.openSnippets,
-          activateTab: (id) => setActive(id),
-          connectProfile: (id) => {
-            const profile = useStore.getState().profiles.find((item) => item.id === id);
-            if (profile) void openSession(profile);
-          },
-          setTheme,
-          openDisplaySettings: () => setFontSettingsOpen(true),
-          openShortcutSettings: () => setShortcutsOpen(true),
-          openSettings: () => setSettingsOpen(true),
-          openAbout: () => setAboutOpen(true),
-          checkForUpdates: () => void updater.checkForUpdates(),
-          importSshConfig: () => void importSshConfig(),
-        },
-      }),
-    [
-      copyFromTerminal,
-      historyTag,
-      paletteProfileKeys,
-      paletteTabKeys,
-      recentProfiles,
-      runShortcut,
-      setActive,
-      setTheme,
-      snippetsUi,
-      shortcuts,
-      snippets,
+  const paletteCommands = useMemo(() => {
+    if (!paletteProfiles) return [];
+    return buildPaletteCommands({
       t,
+      shortcuts,
       theme,
-      updater,
-    ],
-  );
+      tabs: paletteTabKeys.map((key) => {
+        const [id, title, address] = JSON.parse(key) as [string, string, string];
+        return { id, title, hint: address };
+      }),
+      recentProfiles,
+      profiles: paletteProfiles.map(({ id, name, kind, host, username, shell, port }) => {
+        // The port is part of how this session is reached, so it belongs in
+        // the hint the palette scores: Ctrl+P then finds it by address, the
+        // way the tree's filter does (see sessionFilter.ts).
+        const target = host ? (username ? username + "@" + host : host) : shell;
+        const address = host && port ? target + ":" + port : target;
+        return { id, name, hint: [kind, address].filter(Boolean).join(" · ") };
+      }),
+      snippets: snippets.map(({ id, name, command }) => ({ id, name, command })),
+      history: commandHistory.recent(40).map(({ command, host }) => ({ command, host })),
+      actions: {
+        runShortcut: (action) => {
+          runShortcut(action);
+        },
+        // The three the keyboard leaves to the terminal's own key filter.
+        // From the palette there is no filter to answer them, so the row
+        // goes to the terminal directly and reports a refusal the same way
+        // the two copy chords do.
+        runTerminalCommand: (command) => {
+          const state = useStore.getState();
+          const controller = state.activeId ? getController(state.activeId) : null;
+          if (command === "copy") {
+            // copyFromTerminal already answers a refused copy with a status.
+            copyFromTerminal((target) => target.copySelection());
+            return;
+          }
+          if (!controller) {
+            // The palette closes on run, so silence here reads as a command
+            // that worked: say which surface is missing instead.
+            state.setStatus(t(state.activeId ? "status.noTerminal" : "status.noActiveSession"));
+            return;
+          }
+          if (command === "paste") void controller.pasteFromClipboard();
+          else controller.selectAll();
+        },
+        sendSnippet: (id) => {
+          const snippet = useStore.getState().snippets.find((item) => item.id === id);
+          if (snippet) snippetsUi.runSnippet(snippet);
+        },
+        saveLastCommandAsSnippet: snippetsUi.saveLastCommandAsSnippet,
+        sendHistory: (command) => {
+          // The same funnel typed commands use: it refuses a non-shell
+          // session with a reason instead of writing bytes nowhere.
+          void sendSnippet({ id: "history", name: command, command });
+        },
+        openSnippetsDialog: snippetsUi.openSnippets,
+        activateTab: (id) => setActive(id),
+        connectProfile: (id) => {
+          const profile = useStore.getState().profiles.find((item) => item.id === id);
+          if (profile) void openSession(profile);
+        },
+        setTheme,
+        openDisplaySettings: () => setFontSettingsOpen(true),
+        openShortcutSettings: () => setShortcutsOpen(true),
+        openSettings: () => setSettingsOpen(true),
+        openAbout: () => setAboutOpen(true),
+        checkForUpdates: () => void updater.checkForUpdates(),
+        importSshConfig: () => void importSshConfig(),
+      },
+    });
+  }, [
+    copyFromTerminal,
+    paletteProfiles,
+    paletteTabKeys,
+    recentProfiles,
+    runShortcut,
+    setActive,
+    setTheme,
+    snippetsUi,
+    shortcuts,
+    snippets,
+    t,
+    theme,
+    updater,
+  ]);
 
   // F6 / Shift+F6 cycle the focus regions. This runs in the capture phase
   // because xterm answers function keys itself and keeps the event from
