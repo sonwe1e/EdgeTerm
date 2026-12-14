@@ -31,12 +31,13 @@ For a portable upgrade, keep the `data` directory beside `EdgeTerm.exe`. It hold
 
 - Press `Ctrl+Shift+E` to search open sessions across panes. Enter a host and directory together to distinguish tabs on the same machine, or search for a detected tool such as Pi or OpenCode. Press Enter with an empty search to return to the previous session. **Needs review** filters for background completions, bells and connection errors.
 - Press `Ctrl+Shift+U` to hide the side and bottom panels temporarily. Press it again to restore them. `Ctrl+Shift+Z` zooms the active pane or returns to the split layout. Use Command instead of Ctrl for these three shortcuts on macOS.
-- In **View → Settings**, search by label or option. Escape clears the search when the field has text. A second Escape closes the dialog.
+- In **View → Settings**, search by label or option. Press `↓` or Enter to focus the first result without changing it. Escape clears the search when the field has text. A second Escape closes the dialog.
 
 ## Common tasks
 
 | Task | How to do it |
 | --- | --- |
+| Transfer several files over SFTP | Look up **SFTP channels** in Settings. The default is one channel. Set a limit of up to four to transfer files in parallel over one SSH connection. Single files still use one channel. |
 | Resume a file transfer | Open **Transfers** in the status bar. Pause retains the partial file. After restarting the app, reconnect to the same server and resume the interrupted job. Clearing the recovery record leaves the partial file on disk. Tar folder uploads start with a new or empty destination. A retry that finds partially extracted files switches to per-file transfer. |
 | Edit and commit | Open a text file in the built-in editor. In a local or SSH worktree, **View → Source Control** lets you review differences, stage files or hunks, and review staged changes before committing. Git must be on the worktree host’s `PATH`. Use the terminal for fetch, pull and push. |
 | Work over SSH | Import hosts from `~/.ssh/config` or configure jump hosts in a saved session. The status bar opens **Resources** for the active host and **Tunnels** for local or remote TCP forwarding. Closing the owning tab stops its tunnels. |

@@ -121,7 +121,17 @@
 .settings-terminal-sample b {
   color: var(--green-ink);
 }
+.settings-results {
+  flex: none;
+  font-size: var(--fs-sm);
+  color: var(--fg-dim);
+  margin-bottom: -8px;
+}
+
 .settings-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-8);
   margin: auto;
   color: var(--fg-dim);
 }
@@ -160,15 +170,18 @@
   font-weight: 600;
 }
 
+.settings-group-heading > span {
+  flex: none;
+}
+
 .settings-group-heading small {
-  overflow: hidden;
+  min-width: 0;
   margin-left: auto;
   color: var(--fg-faint);
   font-size: var(--fs-sm);
   font-weight: 400;
   text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.45;
 }
 
 .settings-row {

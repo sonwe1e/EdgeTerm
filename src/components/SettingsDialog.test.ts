@@ -115,6 +115,24 @@ describe("Settings dialog (PD-06)", () => {
     expect(visible()).toHaveLength(1);
     expect(row("Theme").hidden).toBe(false);
     expect(row("Display Settings…").hidden).toBe(true);
+    const down = (key: string, isComposing = false) =>
+      act(() => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key, isComposing, bubbles: true, cancelable: true }),
+        );
+      });
+    expect(host.querySelector(".settings-results")?.textContent).toContain("1 found");
+    down("Enter", true);
+    expect(document.activeElement).toBe(input);
+    down("ArrowDown");
+    expect(document.activeElement).toBe(radio("Theme", "dark"));
+    expect(useStore.getState().theme).toBe("dark");
+    input.focus();
+    search("sftp channels");
+    down("Enter");
+    expect(document.activeElement).toBe(rowButton("Transfer Settings"));
+    expect(useFileTransfers.getState().open).toBe(false);
+    input.focus();
     search("no-such-keyword");
     expect(visible()).toHaveLength(0);
     expect(host.querySelector(".settings-empty")).not.toBeNull();

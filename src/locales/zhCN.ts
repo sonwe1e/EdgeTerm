@@ -1264,6 +1264,7 @@ export const zhCN: Catalog = {
   "tab.moveToPane": "移到其他窗格",
   "tab.failedExit": "执行失败 · 退出码 {code}",
   "settings.search": "搜索设置",
+  "settings.matches": "找到 {count} 项设置 · 按 ↓ 定位到第一项",
   "settings.noMatches": "没有匹配的设置",
   "settings.clearSearch": "清空搜索",
   "settings.categories": "设置分类",
@@ -1623,7 +1624,7 @@ export const zhCN: Catalog = {
   "settings.reset": "重置",
   "settings.displaySettingsHint":
     "面板与终端的字号、字体、行距、回滚行数、光标样式与闪烁、GPU 渲染器与无缝冷历史。",
-  "settings.transferHint": "请求数、分块大小、并发文件数、限速、fsync 与 tar 打包。",
+  "settings.transferHint": "请求数、分块大小、并发文件数、SFTP 通道数、限速、fsync 与 tar 打包。",
   "settings.transferSettings": "传输设置",
   "settings.transferLocation": "这些设置位于状态栏「传输」浮层内的「设置」折叠区。",
   "settings.panelsVisible": "面板显隐",

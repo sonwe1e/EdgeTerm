@@ -1331,6 +1331,7 @@ export const en = {
   "tab.moveToPane": "Move to Pane",
   "tab.failedExit": "Failed · exit {code}",
   "settings.search": "Search settings",
+  "settings.matches": "{count} found · Press ↓ to focus the first setting",
   "settings.noMatches": "No matching settings",
   "settings.clearSearch": "Clear search",
   "settings.categories": "Settings categories",
@@ -1703,7 +1704,7 @@ export const en = {
   "settings.displaySettingsHint":
     "Panel and terminal font size, family and line spacing, scrollback lines, cursor style and blink, the GPU renderer and seamless cold history.",
   "settings.transferHint":
-    "Request count, chunk size, concurrent files, rate limit, fsync and tar packing.",
+    "Requests, chunk size, concurrent files, SFTP channels, rate limit, fsync and tar.",
   "settings.transferSettings": "Transfer Settings",
   "settings.transferLocation":
     "These live in the Settings disclosure inside the status bar's Transfers popover.",

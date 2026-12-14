@@ -33,7 +33,7 @@ function SettingsBrowser({
   const t = useT();
   const [category, setCategory] = useState(-1);
   const [query, setQuery] = useState("");
-  const [empty, setEmpty] = useState(false);
+  const [count, setCount] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLDivElement>(null);
 
@@ -42,23 +42,23 @@ function SettingsBrowser({
   useLayoutEffect(() => {
     const container = body.current;
     if (!container) return;
-    const words = query.trim().toLowerCase().split(/\s+/);
-    let found = false;
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    let found = 0;
     container.querySelectorAll<HTMLElement>(".settings-group").forEach((group, index) => {
       const heading = group.querySelector(".settings-group-heading")?.textContent ?? "";
-      let visible = false;
+      let visible = 0;
       for (const row of group.querySelectorAll<HTMLElement>(
         ":scope > .settings-row, :scope > .ssh-reuse-setting",
       )) {
-        const text = (heading + " " + row.textContent).toLowerCase();
+        const text = words.length ? (heading + " " + row.textContent).toLowerCase() : "";
         row.hidden = !words.every((word) => text.includes(word));
-        if (!row.hidden) visible = true;
+        if (!row.hidden) visible++;
       }
       group.hidden = !visible || (category >= 0 && category !== index);
-      if (!group.hidden) found = true;
+      if (!group.hidden) found += visible;
     });
     container.scrollTop = 0;
-    setEmpty(!found);
+    setCount(found);
   }, [query, category, t]);
 
   const clear = () => {
@@ -87,7 +87,18 @@ function SettingsBrowser({
               setQuery(event.target.value);
             }}
             onKeyDown={(event) => {
-              if (event.key === "Escape" && query && !event.nativeEvent.isComposing) {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === "ArrowDown" || event.key === "Enter") {
+                event.preventDefault();
+                // Move to the selected radio or first actionable control without
+                // changing a preference or invoking an action on the user's behalf.
+                body.current
+                  ?.querySelector<HTMLElement>(
+                    ".settings-group:not([hidden]) > :is(.settings-row, .ssh-reuse-setting):not([hidden]) :is(button, input:not([type=radio]), input:checked, select):enabled",
+                  )
+                  ?.focus();
+              }
+              if (event.key === "Escape" && query) {
                 event.preventDefault();
                 clear();
               }
@@ -122,10 +133,18 @@ function SettingsBrowser({
         </nav>
       </div>
       <div className="dialog-body settings-body" ref={body}>
+        {query.trim() && count > 0 && (
+          <div className="settings-results" role="status">
+            {t("settings.matches", { count })}
+          </div>
+        )}
         {children}
-        {empty && (
+        {count === 0 && (
           <div className="settings-empty" role="status">
             {t("settings.noMatches")}
+            <button className="panel-empty-action" type="button" onClick={clear}>
+              {t("settings.clearSearch")}
+            </button>
           </div>
         )}
       </div>
