@@ -56,6 +56,7 @@ import { ContextMenu, type MenuItem } from "../ContextMenu";
 import { DeleteEntryDialog } from "../DeleteEntryDialog";
 import { MoveEntriesDialog } from "../MoveEntriesDialog";
 import { FilerTransferSummary } from "../FilerTransferSummary";
+import { FileFilter } from "../FileFilter";
 import { Icon } from "../icons";
 import { FilePropertiesDialog } from "../FilePropertiesDialog";
 import { ImagePreviewDialog } from "../ImagePreviewDialog";
@@ -1003,62 +1004,15 @@ function FilerPanelBase() {
       </div>
 
       {entries.length > 0 && (
-        <div className="filer-filter-row">
-          <Icon name="search" className="filer-filter-icon" aria-hidden="true" />
-          <input
-            ref={filterRef}
-            className="filer-filter"
-            type="search"
-            value={filter}
-            placeholder={t("filer.filterPlaceholder")}
-            aria-label={t("filer.filterPlaceholder")}
-            onChange={(event) => {
-              // Narrowing the list hides rows that are still selected; a
-              // delete or move would then act on files the reader cannot see.
-              if (event.target.value !== filter) clearSelection();
-              setFilter(event.target.value);
-            }}
-            onKeyDown={(event) => {
-              // An IME candidate list answers Enter/Escape itself; committing a
-              // path or clearing the filter while a composition is open acts
-              // on text the reader has not finished typing.
-              if (event.nativeEvent.isComposing) return;
-              // The filter feeds the list, so its own keys hand the keyboard
-              // back to the rows instead of trapping it in the field.
-              if (event.key === "ArrowDown" || event.key === "Enter") {
-                event.preventDefault();
-                listRef.current?.focus();
-                return;
-              }
-              // Step back to the whole folder before anything else claims Esc.
-              if (event.key !== "Escape" || filter === "") return;
-              event.preventDefault();
-              event.stopPropagation();
-              clearSelection();
-              setFilter("");
-            }}
-          />
-          {filter.trim() !== "" && (
-            <span className="filer-filter-count" role="status">
-              {t("filer.filterCount", { shown: sortedEntries.length, total: entries.length })}
-            </span>
-          )}
-          {filter !== "" && (
-            <button
-              type="button"
-              className="panel-action filter-clear"
-              title={t("panel.clearFilter")}
-              aria-label={t("panel.clearFilter")}
-              onClick={() => {
-                clearSelection();
-                setFilter("");
-                filterRef.current?.focus();
-              }}
-            >
-              <Icon name="close" />
-            </button>
-          )}
-        </div>
+        <FileFilter
+          inputRef={filterRef}
+          listRef={listRef}
+          filter={filter}
+          setFilter={setFilter}
+          shown={sortedEntries.length}
+          total={entries.length}
+          clearSelection={clearSelection}
+        />
       )}
 
       {/* An operation's failure keeps the listing it happened to: the banner
@@ -1162,7 +1116,9 @@ function FilerPanelBase() {
             // The folder has rows and the filter removed all of them: say so,
             // or an empty list reads as an empty folder.
             <div className="panel-empty" role="status">
-              <span>{t("filer.noMatches", { filter: filter.trim() })}</span>
+              <span className="filter-empty-text">
+                {t("filer.noMatches", { filter: filter.trim() })}
+              </span>
               <button
                 type="button"
                 className="panel-empty-action"

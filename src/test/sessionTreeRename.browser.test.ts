@@ -92,10 +92,13 @@ it("returns the keyboard to the filter after clearing it", async () => {
   mount(h(SessionPanel, { onEditProfile: vi.fn(), onNewSession: vi.fn() }));
   await twoFrames();
   const input = document.querySelector<HTMLInputElement>(".panel-filter input")!;
-  await userEvent.type(input, "no-such-session");
+  const tree = document.querySelector<HTMLElement>('[role="tree"]')!;
+  tree.style.width = "200px";
+  await userEvent.type(input, "no-such-session-with-a-long-hostname.example.invalid");
   await twoFrames();
   const clear = document.querySelector<HTMLButtonElement>(".panel-empty-action")!;
   expect(clear, "the empty state offers a way out").toBeTruthy();
+  expect(tree.scrollWidth).toBeLessThanOrEqual(tree.clientWidth + 1);
   await userEvent.click(clear);
   await twoFrames();
   expect(document.querySelector(".panel-empty-action"), "the message is gone").toBeNull();
@@ -151,6 +154,39 @@ it("finds a session by the group it lives in", async () => {
   await userEvent.type(input, "vault-zzz");
   await twoFrames();
   expect(named(), "text matching no group hides it").toBe(false);
+});
+
+it("keeps result folds local and hands the keyboard to the first matching profile", async () => {
+  const onEditProfile = vi.fn();
+  mount(h(SessionPanel, { onEditProfile, onNewSession: vi.fn() }));
+  useStore.setState({
+    groups: [{ id: "g", name: "Lab", kind: "ssh", parentId: null }],
+    profiles: [{ ...profile, groupId: "g" }],
+  });
+  await twoFrames();
+  const filter = document.querySelector<HTMLInputElement>(".panel-filter input")!;
+  const tree = document.querySelector<HTMLElement>('[role="tree"]')!;
+  const group = () => document.getElementById("session-group-g")!;
+  const headings = () => tree.querySelectorAll('[aria-level="1"]');
+  expect(group().getAttribute("aria-expanded")).toBe("false");
+  await userEvent.type(filter, "lab.inv");
+  expect(headings()).toHaveLength(1);
+  await userEvent.keyboard("{Enter}");
+  await twoFrames();
+  expect(document.activeElement).toBe(tree);
+  expect(tree.getAttribute("aria-activedescendant")).toBe("session-row-p1");
+  await userEvent.keyboard("{F2}");
+  expect(onEditProfile).toHaveBeenCalledWith(expect.objectContaining({ id: "p1" }));
+  await userEvent.click(group());
+  expect(group().getAttribute("aria-expanded")).toBe("false");
+  expect(tree.querySelector(".panel-empty")).toBeNull();
+  expect(document.getElementById("session-row-p1")).toBeNull();
+  await userEvent.keyboard("/abxyz{ArrowDown}");
+  expect(document.activeElement).toBe(filter);
+  expect(headings()).toHaveLength(0);
+  await userEvent.keyboard("{Escape}");
+  expect(headings()).toHaveLength(4);
+  expect(group().getAttribute("aria-expanded")).toBe("false");
 });
 
 it("finds a session by its host, not only by its name", async () => {

@@ -128,11 +128,16 @@ describe("pane zoom", () => {
     expect(document.querySelectorAll(".session-option")).toHaveLength(1);
     expect(document.querySelector(".switch-state")?.textContent).toContain("23");
     await userEvent.click(document.querySelector<HTMLButtonElement>(".switch-tools button")!);
+    const top = input.getBoundingClientRect().top;
     await userEvent.type(input, "deploy@missing.internal");
     await userEvent.keyboard("{Enter}");
     expect(document.querySelector(".switch-empty")).toBeTruthy();
     expect(useStore.getState().tabs).toHaveLength(3);
-    await userEvent.clear(input);
+    expect(input.getBoundingClientRect().top).toBeCloseTo(top, 0);
+    await userEvent.click(dialog.querySelector<HTMLButtonElement>(".panel-empty-action")!);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("");
+    expect(dialog.querySelectorAll(".session-option")).toHaveLength(3);
     await userEvent.type(input, "db.internal /srv/api");
     expect(document.querySelectorAll(".session-option")).toHaveLength(1);
     input.dispatchEvent(

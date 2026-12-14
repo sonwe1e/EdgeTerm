@@ -79,6 +79,23 @@ function PathChangingBrowser() {
 }
 
 describe("FTP/SFTP dual-pane filter", () => {
+  it("keeps empty searches editable and clears the correct pane with one click", async () => {
+    const listRef = { current: null };
+    mount(h(FileBrowser, browser({ listRef })));
+    await twoFrames();
+    const filter = document.querySelector<HTMLInputElement>(".filer-filter")!;
+    await userEvent.type(filter, "no-such-item");
+    await userEvent.keyboard("{Enter}");
+    expect(document.activeElement).toBe(filter);
+    const clear = document.querySelector<HTMLButtonElement>(".filter-clear")!;
+    expect(clear.getAttribute("aria-label")).toContain("SFTP 服务器");
+    await userEvent.click(clear);
+    expect(document.activeElement).toBe(filter);
+    expect(filter.value).toBe("");
+    await userEvent.keyboard("file-b{ArrowDown}");
+    expect(document.activeElement).toBe(list());
+  });
+
   it("narrows the listing in place, and Escape gives it back", async () => {
     useStore.getState().setLanguage("en");
     mount(h(StatefulBrowser));

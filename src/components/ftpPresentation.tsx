@@ -37,6 +37,7 @@ import {
   joinRemote as fileJoinRemote,
   remoteParent as fileRemoteParent,
 } from "./panels/filerPresentation";
+import { FileFilter } from "./FileFilter";
 import { Icon } from "./icons";
 import { SortIndicator } from "./SortIndicator";
 import { rowPitch, useFileListKeyboard, useVisibleFiles } from "./useFileListKeyboard";
@@ -318,43 +319,16 @@ export function FileBrowser({
 
       {directoryNotice}
       {entries.length > 0 && (
-        <div className="filer-filter-row">
-          <Icon name="search" className="filer-filter-icon" aria-hidden="true" />
-          <input
-            ref={filterRef}
-            className="filer-filter"
-            type="search"
-            value={filter}
-            // Two panes share this component: the label says which listing the
-            // box narrows, so a screen reader (and a test) can tell them apart.
-            placeholder={t("filer.filterPlaceholder")}
-            aria-label={`${t("filer.filterPlaceholder")} — ${title}`}
-            onChange={(event) => {
-              if (event.target.value !== filter) onSelectionChange({ paths: [], anchor: null });
-              setFilter(event.target.value);
-            }}
-            onKeyDown={(event) => {
-              // A composing Enter/Escape belongs to the input method.
-              if (event.nativeEvent.isComposing) return;
-              // The filter narrows this pane's rows; its own keys hand the
-              // keyboard back so the list can be walked without Tab.
-              if (event.key === "ArrowDown" || event.key === "Enter") {
-                event.preventDefault();
-                listRef?.current?.focus();
-                return;
-              }
-              if (event.key !== "Escape" || filter === "") return;
-              event.preventDefault();
-              event.stopPropagation();
-              setFilter("");
-            }}
-          />
-          {filter.trim() !== "" && (
-            <span className="filer-filter-count" role="status">
-              {t("filer.filterCount", { shown: sortedEntries.length, total: entries.length })}
-            </span>
-          )}
-        </div>
+        <FileFilter
+          inputRef={filterRef}
+          listRef={listRef}
+          filter={filter}
+          setFilter={setFilter}
+          shown={sortedEntries.length}
+          total={entries.length}
+          pane={title}
+          clearSelection={() => onSelectionChange({ paths: [], anchor: null })}
+        />
       )}
 
       {/* Sortable captions, mirroring the Filer panel's: no `aria-label`
@@ -432,7 +406,9 @@ export function FileBrowser({
         )}
         {filteredEmpty && (
           <div className="panel-empty" role="status">
-            <span>{t("filer.noMatches", { filter: filter.trim() })}</span>
+            <span className="filter-empty-text">
+              {t("filer.noMatches", { filter: filter.trim() })}
+            </span>
             <button
               type="button"
               className="panel-empty-action"

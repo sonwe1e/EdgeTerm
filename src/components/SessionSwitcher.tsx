@@ -76,10 +76,19 @@ export function SessionSwitcher({ order, onClose }: { order: string[]; onClose: 
       .sort((a, b) => a.rank - b.rank || a.tab.number - b.tab.number);
   }, [tabs, active, panes, tools, order, t]);
 
-  const words = query.trim().toLowerCase().split(/\s+/);
-  const matches = rows.filter(
-    (row) => (!attention || row.review) && words.every((word) => row.searchable.includes(word)),
-  );
+  const matches = useMemo(() => {
+    const words = query.trim().toLowerCase().split(/\s+/);
+    return rows.filter(
+      (row) => (!attention || row.review) && words.every((word) => row.searchable.includes(word)),
+    );
+  }, [rows, query, attention]);
+  const reviewCount = useMemo(() => rows.filter((row) => row.review).length, [rows]);
+  const resetFilters = () => {
+    setQuery("");
+    setAttention(false);
+    setSelected(undefined);
+    input.current?.focus();
+  };
   const index = Math.max(
     0,
     matches.findIndex((row) => row.id === selected),
@@ -159,7 +168,7 @@ export function SessionSwitcher({ order, onClose }: { order: string[]; onClose: 
           }}
         >
           <Icon name="bell" />
-          {t("switch.attention", { count: rows.filter((row) => row.review).length })}
+          {t("switch.attention", { count: reviewCount })}
         </button>
       </div>
       <div id="switch-list" role="listbox" aria-label={t("sc.switchSession.label")} ref={list}>
@@ -202,7 +211,16 @@ export function SessionSwitcher({ order, onClose }: { order: string[]; onClose: 
           </div>
         ))}
       </div>
-      {!matches.length && <div className="switch-empty">{t("switch.empty")}</div>}
+      {!matches.length && (
+        <div className="switch-empty">
+          <span role="status">{t("switch.empty")}</span>
+          {(query || attention) && (
+            <button type="button" className="panel-empty-action" onClick={resetFilters}>
+              {t("panel.clearFilter")}
+            </button>
+          )}
+        </div>
+      )}
       <div className="switch-footer">
         <kbd>↑ ↓</kbd>
         {t("switch.select")}

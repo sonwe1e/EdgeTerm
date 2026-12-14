@@ -157,11 +157,45 @@ interface Props {
   onNewSession: (group?: SessionGroup) => void;
 }
 
+// Keep live tab activity local to the power button. The tree only needs a
+// snapshot of live connections when opening a profile's context menu.
+function SessionPower() {
+  const t = useT();
+  // The header's power toggle acts on the active tab, like Session →
+  // Disconnect / Reconnect Session.
+  const activeTab = useStore((s) => s.tabs.find((tab) => tab.info.id === s.activeId));
+
+  return (
+    <button
+      className={`panel-action panel-power${
+        activeTab?.state === "connected" ? " is-connected" : ""
+      }${activeTab?.state === "connecting" ? " is-connecting" : ""}`}
+      // A connect in flight is cancellable (see `disconnectSession`), so
+      // the most visible switch stays live: only a missing active tab
+      // leaves nothing to act on. The connecting state is told apart by
+      // the pulsing `is-connecting` style and the "cancel connection"
+      // title, not by a dead button.
+      disabled={!activeTab}
+      onClick={() => {
+        if (activeTab) toggleSessionConnection(activeTab.info.id);
+      }}
+      title={
+        activeTab
+          ? `${powerTitles(t)[activeTab.state]} · ${tabTitle(activeTab)}`
+          : t("panel.noActiveSession")
+      }
+      aria-label={activeTab ? powerTitles(t)[activeTab.state] : t("panel.noActiveSession")}
+    >
+      {/* Power symbol: an open ring with a bar through the gap. */}
+      <Icon name="plug" />
+    </button>
+  );
+}
+
 export function SessionPanel({ onEditProfile, onNewSession }: Props) {
   const t = useT();
   const profiles = useStore((s) => s.profiles);
   const groups = useStore((s) => s.groups);
-  const tabs = useStore((s) => s.tabs);
   // Which saved sessions were connected to recently, so a long tree says
   // which ones are in use without a favourites list to maintain.
   const recentProfiles = useStore((s) => s.recentProfiles);
@@ -172,11 +206,14 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
   const removeGroup = useStore((s) => s.removeGroup);
   const setStatus = useStore((s) => s.setStatus);
   const language = useStore((s) => s.language);
-  // The header's power toggle acts on the active tab, like Session →
-  // Disconnect / Reconnect Session.
-  const activeTab = useStore((s) => s.tabs.find((tab) => tab.info.id === s.activeId));
-
-  const [filter, setFilter] = useState("");
+  const [filter, setQuery] = useState("");
+  // Search expands matched paths. Folding a result only affects this query,
+  // so clearing the field always restores the original tree.
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const setFilter = (value: string) => {
+    setQuery(value);
+    if (folded.size) setFolded(new Set());
+  };
   // What has been typed for type-ahead, and when: a pause starts a new search.
   const typeAhead = useRef<TypeAheadBuffer>({ text: "", at: 0 });
   const filterRef = useRef<HTMLInputElement>(null);
@@ -229,7 +266,7 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
     });
   }, [groups, profiles, t]);
 
-  const sections = useMemo<KindSection[]>(() => {
+  const matchedSections = useMemo<KindSection[]>(() => {
     const needle = filter.trim().toLowerCase();
     return listings.map(({ kind, byGroup, nodes }) => {
       const rows: Row[] = [];
@@ -278,6 +315,30 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
       return { type: "section", id: sectionRowId(kind), kind, level: 1, count, collapsed, rows };
     });
   }, [listings, filter, open]);
+
+  const sections = useMemo(() => {
+    if (!filtering) return matchedSections;
+    // Fold after matching so hidden descendants still count, and matching
+    // empty groups remain distinguishable from an empty search.
+    return matchedSections.flatMap((section) => {
+      if (!section.rows.length) return [];
+      if (folded.has(section.id)) return [{ ...section, collapsed: true, rows: [] }];
+      if (!folded.size) return [section];
+      const rows: Row[] = [];
+      let foldedLevel = Infinity;
+      for (const row of section.rows) {
+        if (row.level > foldedLevel) continue;
+        if (row.type === "group" && folded.has(row.id)) {
+          rows.push({ ...row, collapsed: true });
+          foldedLevel = row.level;
+        } else {
+          rows.push(row);
+          foldedLevel = Infinity;
+        }
+      }
+      return [{ ...section, rows }];
+    });
+  }, [matchedSections, filtering, folded]);
 
   const treeItems = useMemo(
     () => sections.flatMap((section) => [section, ...section.rows]),
@@ -452,6 +513,14 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
   };
 
   const toggle = (row: Branch) => {
+    if (filtering) {
+      setFolded((prev) => {
+        const next = new Set(prev);
+        if (!next.delete(row.id)) next.add(row.id);
+        return next;
+      });
+      return;
+    }
     const key = openKey(row);
     setOpen((prev) => ({ ...prev, [key]: !isOpen(prev, key) }));
   };
@@ -615,10 +684,14 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
     // Key setup runs against the profile's own live session — the install
     // rides that connection and the check opens a fresh one beside it — so
     // the entry waits until such a session is up.
-    const live = tabs.find(
-      (tab) =>
-        tab.profile.id === profile.id && tab.state === "connected" && isSshTransport(tab.info.kind),
-    );
+    const live = useStore
+      .getState()
+      .tabs.find(
+        (tab) =>
+          tab.profile.id === profile.id &&
+          tab.state === "connected" &&
+          isSshTransport(tab.info.kind),
+      );
     const keyLogin: MenuItem = {
       label: t("panel.setUpKeyLogin"),
       icon: "key",
@@ -819,29 +892,7 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
           <Icon name="server" />
           {t("panel.sessions")}
         </div>
-        <button
-          className={`panel-action panel-power${
-            activeTab?.state === "connected" ? " is-connected" : ""
-          }${activeTab?.state === "connecting" ? " is-connecting" : ""}`}
-          // A connect in flight is cancellable (see `disconnectSession`), so
-          // the most visible switch stays live: only a missing active tab
-          // leaves nothing to act on. The connecting state is told apart by
-          // the pulsing `is-connecting` style and the "cancel connection"
-          // title, not by a dead button.
-          disabled={!activeTab}
-          onClick={() => {
-            if (activeTab) toggleSessionConnection(activeTab.info.id);
-          }}
-          title={
-            activeTab
-              ? `${powerTitles(t)[activeTab.state]} · ${tabTitle(activeTab)}`
-              : t("panel.noActiveSession")
-          }
-          aria-label={activeTab ? powerTitles(t)[activeTab.state] : t("panel.noActiveSession")}
-        >
-          {/* Power symbol: an open ring with a bar through the gap. */}
-          <Icon name="plug" />
-        </button>
+        <SessionPower />
         <button
           className="panel-action"
           onClick={() => onNewSession()}
@@ -877,7 +928,13 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
             // An IME's Enter picks a candidate, so it is not a hand-off.
             if (event.key === "ArrowDown" || event.key === "Enter") {
               event.preventDefault();
-              setActive(treeItems[0]?.id ?? null);
+              const first = filtering
+                ? (treeItems.find((row) => row.type === "profile") ??
+                  treeItems.find((row) => row.type === "group") ??
+                  treeItems[0])
+                : treeItems[0];
+              if (!first) return;
+              setActive(first.id);
               treeRef.current?.focus({ preventScroll: true });
             }
           }}
@@ -931,9 +988,11 @@ export function SessionPanel({ onEditProfile, onNewSession }: Props) {
         {/* Rows, not the session count: a folder the query names is a match
             too, and saying "nothing matched" above the thing that matched
             is the one message this panel must not print. */}
-        {filtering && sections.every((section) => section.rows.length === 0) && (
-          <div className="panel-empty">
-            <span>{t("panel.noMatches", { filter: filter.trim() })}</span>
+        {filtering && sections.length === 0 && (
+          <div className="panel-empty" role="status">
+            <span className="filter-empty-text">
+              {t("panel.noMatches", { filter: filter.trim() })}
+            </span>
             {/* The filter is the reason the list is empty, so the way out of
                 it belongs here rather than only in the field. */}
             {/* Back to the field, not to the document: the button is about to

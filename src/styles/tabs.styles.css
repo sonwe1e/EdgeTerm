@@ -424,6 +424,10 @@
 }
 
 .dialog.session-switcher {
+  /* Keep the search field stationary as the result count changes. */
+  align-self: start;
+  margin-top: min(10vh, 96px);
+  max-height: 84vh;
   --switch-secondary: color-mix(in srgb, var(--fg-dim) 76%, var(--fg));
   width: min(620px, calc(100vw - 32px));
   font-size: var(--fs);
@@ -570,6 +574,10 @@
   color: color-mix(in srgb, var(--red-ink) 70%, var(--fg));
 }
 .switch-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-8);
   text-align: center;
   padding: 32px 12px;
   color: var(--switch-secondary);

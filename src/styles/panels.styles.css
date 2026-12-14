@@ -247,10 +247,21 @@
 .panel-empty.is-error .panel-empty-title {
   color: var(--red);
 }
+/* The complete query remains editable in the field. A long pasted path
+   must not push the recovery action out of a narrow, short dock. */
+.filter-empty-text {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
 .panel-empty-action {
   display: block;
   margin: var(--sp-2) auto 0;
-  height: var(--h-control);
+  min-height: max(var(--h-control), 1.6em);
   padding: 0 var(--sp-10);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
