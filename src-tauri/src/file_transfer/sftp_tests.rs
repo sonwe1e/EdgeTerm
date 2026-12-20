@@ -9,6 +9,10 @@ use std::pin::Pin;
 use std::task::{Context as TaskContext, Poll};
 use tokio::io::{AsyncWrite, ReadBuf};
 
+#[path = "publication_tests.rs"]
+mod publication;
+pub(super) use publication::interrupt_at;
+
 // Benchmark only. Observe when russh cannot accept more bytes from the
 // subsystem writer. Never inspect the payload or infer TCP/server timings.
 pub(super) struct MeasuredStream<S> {

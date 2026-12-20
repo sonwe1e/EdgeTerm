@@ -1493,6 +1493,8 @@ async fn download(
                 if !coalesced {
                     job.save_async(cp).await?;
                 }
+                #[cfg(test)]
+                tests::interrupt_at("prefix");
                 saved = cp.offset;
             }
         }
@@ -2062,7 +2064,11 @@ async fn commit(
         if !coalesced {
             job.save_async(cp).await?;
         }
+        #[cfg(test)]
+        tests::interrupt_at("before-rename");
         local::replace(Path::new(&cp.temporary), Path::new(&cp.item.local))?;
+        #[cfg(test)]
+        tests::interrupt_at("after-rename");
         cp.complete = true;
         job.save_async(cp).await?;
     }
