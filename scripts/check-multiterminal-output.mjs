@@ -8,11 +8,13 @@ import path from "node:path";
 import { measureLifecycle } from "./terminal-lifecycle.mjs";
 import { measureWorkspace } from "./terminal-workspace.mjs";
 import { measureTyping } from "./terminal-typing.mjs";
+import { measureMarkers } from "./terminal-markers.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 const name = process.argv[2] ?? "";
 const flag = process.argv[3];
 const custom = new Map([
+  ["--markers", { directory: "terminal-markers", run: measureMarkers }],
   [
     "--typing",
     { directory: "terminal-typing", run: (page) => measureTyping(page, process.argv.slice(4)) },
@@ -42,7 +44,7 @@ const custom = new Map([
 ]).get(flag);
 if (!/^[a-z0-9-]+$/.test(name) || (process.argv.length > 3 && !custom)) {
   console.error(
-    "usage: node scripts/check-multiterminal-output.mjs <new-results-name> [--typing [trace.json ...] | --typing-tui [trace.json ...] | --workspace [idle-seconds [cycles]] | --lifecycle [rounds]]",
+    "usage: node scripts/check-multiterminal-output.mjs <new-results-name> [--markers | --typing [trace.json ...] | --typing-tui [trace.json ...] | --workspace [idle-seconds [cycles]] | --lifecycle [rounds]]",
   );
   process.exit(2);
 }
@@ -213,7 +215,9 @@ try {
       samples.push(await page.evaluate((scenario) => window.measureOutput(scenario), mode));
     }
   }
-  if (errors.length || samples.some((sample) => !(sample.ok ?? sample.lastText.every(Boolean)))) {
+  const failed =
+    errors.length > 0 || samples.some((sample) => !(sample.ok ?? sample.lastText.every(Boolean)));
+  if (failed && flag !== "--markers") {
     throw new Error(`fixture failed: ${JSON.stringify({ errors, samples })}`);
   }
   const result = {
@@ -224,10 +228,14 @@ try {
         ? "Simulated keystrokes and local echo or recorded responses, headless browser with simulated IPC. No model, network or native process timing."
         : "Synthetic streams; headless browser only. Timings include instrumentation and are not native or OpenCode measurements.",
     samples,
+    ...(failed ? { errors } : {}),
   };
   const dir = path.join(".tmp", "records", custom?.directory ?? "multiterminal-output", name);
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, "results.json"), JSON.stringify(result, null, 2), { flag: "wx" });
+  if (failed) {
+    throw new Error(`fixture failed: ${JSON.stringify({ errors, output: dir })}`);
+  }
   console.log(JSON.stringify({ ...result, output: dir }, null, 2));
   const failures = custom
     ? []

@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 describe("InputLatency", () => {
-  it("measures the gap from a keystroke to its echo", () => {
+  it("measures the gap from input to the next output", () => {
     const meter = new InputLatency();
     expect(meter.reading(0)).toBeNull();
     meter.markSent(1_000);
@@ -24,37 +24,46 @@ describe("InputLatency", () => {
     expect(meter.reading(1_050)).toEqual({ ms: 42, samples: 1 });
   });
 
-  it("only counts the first output after a keystroke", () => {
+  it("only counts the first output after the most recent input", () => {
     const meter = new InputLatency();
+    meter.markSent(990);
     meter.markSent(1_000);
     meter.markOutput(1_030);
-    // A command's later output is not another round trip.
+    // Even if the actual echo is later, we cannot identify it.
     expect(meter.markOutput(1_050)).toBe(false);
     expect(meter.reading(1_100)).toEqual({ ms: 30, samples: 1 });
   });
 
-  it("takes the median of the last few trips", () => {
+  it("takes the median of the last five observations", () => {
     const meter = new InputLatency();
-    for (const ms of [10, 90, 20]) {
-      meter.markSent(0);
-      meter.markOutput(ms);
+    let now = 0;
+    for (const ms of [10, 90, 20, 40, 30, 50]) {
+      meter.markSent(now);
+      now += ms;
+      meter.markOutput(now);
     }
-    expect(meter.reading(100)).toEqual({ ms: 20, samples: 3 });
-    for (const ms of [40, 30]) {
-      meter.markSent(0);
-      meter.markOutput(ms);
-    }
-    // Five samples now: 10, 20, 30, 40, 90 — the median is 30, not the last.
-    expect(meter.reading(100)).toEqual({ ms: 30, samples: 5 });
+    expect(meter.reading(now)).toEqual({ ms: 40, samples: 5 });
   });
 
-  it("rejects a gap no round trip can explain", () => {
+  it("rejects clock reversals and expires unanswered input", () => {
     const meter = new InputLatency();
     meter.markSent(1_000);
-    expect(meter.markOutput(1_000 - 5), "a clock that went backwards").toBe(false);
+    expect(meter.markOutput(995)).toBe(false);
     meter.markSent(1_000);
-    expect(meter.markOutput(1_000 + 120_000), "a slept machine").toBe(false);
-    expect(meter.reading(1_000)).toBeNull();
+    expect(meter.markOutput(1_000 + LATENCY_FRESH_MS + 1)).toBe(false);
+    expect(meter.reading(17_000)).toBeNull();
+  });
+
+  it("cannot revive expired observations when a timer was delayed", () => {
+    const meter = new InputLatency();
+    for (let i = 0; i < 5; i++) {
+      meter.markSent(i * 100);
+      meter.markOutput(i * 100 + 2);
+    }
+    expect(meter.reading(16_000)).toBeNull();
+    meter.markSent(16_000);
+    meter.markOutput(16_085);
+    expect(meter.reading(16_085)).toEqual({ ms: 85, samples: 1 });
   });
 
   it("goes stale instead of showing an old number", () => {
@@ -65,15 +74,21 @@ describe("InputLatency", () => {
     expect(meter.reading(25 + LATENCY_FRESH_MS + 1)).toBeNull();
   });
 
-  it("notifies subscribers on a new sample and on expiry", () => {
+  it("updates the median as individual observations expire without new output", () => {
     vi.useFakeTimers();
-    let calls = 0;
-    const meter = new InputLatency(() => calls++);
-    meter.markSent(0);
-    meter.markOutput(20);
-    expect(calls).toBe(1);
-    vi.advanceTimersByTime(LATENCY_FRESH_MS + 100);
-    expect(calls, "expiry re-renders so the chip can disappear").toBe(2);
+    const readings: (number | undefined)[] = [];
+    const meter = new InputLatency(() => readings.push(meter.reading(performance.now())?.ms));
+    for (const gap of [2, 84]) {
+      meter.markSent(performance.now());
+      vi.advanceTimersByTime(gap);
+      meter.markOutput(performance.now());
+    }
+    expect(readings).toEqual([2, 43]);
+    vi.advanceTimersByTime(LATENCY_FRESH_MS);
+    expect(readings).toEqual([2, 43, 84]);
+    vi.advanceTimersByTime(2);
+    expect(readings).toEqual([2, 43, 84, undefined]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
