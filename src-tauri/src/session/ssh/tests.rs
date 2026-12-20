@@ -29,6 +29,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
 
+#[cfg(windows)]
+#[path = "fixed_input_tests.rs"]
+mod fixed_input;
+
 const HOST: &str = "192.0.2.10";
 const ED25519_A: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIcCiNIPQD3zMS3LgYoVYM8VShLj/4dvS3+yBaPqfGSr";

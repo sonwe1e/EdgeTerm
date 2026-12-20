@@ -63,6 +63,7 @@ fn export_bindings() {
             commands::list_system_fonts,
             commands::system_monospace_family,
             commands::write_session,
+            commands::write_fixed_sessions,
             commands::resize_session,
             commands::zmodem_file_info,
             commands::zmodem_create_file,

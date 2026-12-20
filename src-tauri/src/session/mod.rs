@@ -2,6 +2,8 @@ pub mod auth;
 pub mod cwd;
 pub mod encoding;
 pub mod exec;
+#[cfg(all(test, windows))]
+mod fixed_input_tests;
 pub mod ftp;
 pub mod history;
 pub mod local;
@@ -115,6 +117,8 @@ pub enum SessionCommand {
 }
 
 pub struct SessionHandle {
+    /// The output stream UUID also names this particular connection for input.
+    pub generation: String,
     pub info: SessionInfo,
     pub tx: mpsc::UnboundedSender<SessionCommand>,
     /// What the session's bytes are in; keyboard text is encoded to it by
@@ -216,6 +220,33 @@ impl SessionManager {
         let handle = Self::handle(&guard, id)?;
         let bytes = encoding::encode_input(handle.encoding, text);
         Self::dispatch(handle, SessionCommand::Write(bytes))
+    }
+
+    /// Validate the entire reviewed set before queueing the first write. Reconnect
+    /// cannot swap a handle between validation and dispatch. The owner can still
+    /// exit mid-dispatch, so callers must never retry the batch on failure.
+    pub fn write_fixed(&self, targets: &[(String, String)], text: &str) -> Result<()> {
+        let guard = self.sessions.lock();
+        let mut seen = std::collections::HashSet::new();
+        if targets.is_empty() {
+            return Err(AppError::new("no fixed recipients"));
+        }
+        for (id, generation) in targets {
+            let handle = Self::handle(&guard, id)?;
+            if generation.is_empty()
+                || handle.generation != *generation
+                || handle.tx.is_closed()
+                || !seen.insert(id)
+            {
+                return Err(AppError::new("fixed recipient changed or unavailable"));
+            }
+        }
+        for (id, _) in targets {
+            let handle = Self::handle(&guard, id)?;
+            let bytes = encoding::encode_input(handle.encoding, text);
+            Self::dispatch(handle, SessionCommand::Write(bytes))?;
+        }
+        Ok(())
     }
 
     fn handle<'a>(
@@ -873,6 +904,7 @@ mod tests {
         let manager = Arc::new(SessionManager::default());
         let (tx, mut rx) = mpsc::unbounded_channel();
         manager.insert(SessionHandle {
+            generation: "confirmed".into(),
             info: SessionInfo {
                 id: "confirmed-write".into(),
                 profile_id: None,
@@ -922,6 +954,7 @@ mod tests {
         let manager = SessionManager::default();
         let (tx, mut rx) = mpsc::unbounded_channel();
         manager.insert(SessionHandle {
+            generation: "original".into(),
             info: SessionInfo {
                 id: "gbk".into(),
                 profile_id: None,
@@ -947,6 +980,25 @@ mod tests {
         assert_eq!(bytes, b"ls \xc4\xe3\xba\xc3\r".to_vec());
 
         assert!(manager.write_text("missing", "x").is_err());
+
+        let target = ("gbk".to_string(), "original".to_string());
+        let reviewed = [target.clone(), ("peer".into(), "peer-1".into())];
+        assert!(manager.write_fixed(&reviewed, "missing peer").is_err());
+        assert!(manager
+            .write_fixed(&[target.clone(), target.clone()], "duplicate")
+            .is_err());
+        assert!(rx.try_recv().is_err());
+        manager
+            .write_fixed(std::slice::from_ref(&target), "你好")
+            .unwrap();
+        assert!(
+            matches!(rx.try_recv(), Ok(SessionCommand::Write(data)) if data == b"\xc4\xe3\xba\xc3")
+        );
+        let mut replacement = manager.remove("gbk").unwrap();
+        replacement.generation = "reconnected".into();
+        manager.insert(replacement);
+        assert!(manager.write_fixed(&[target], "late").is_err());
+        assert!(rx.try_recv().is_err());
     }
 
     /// A close names a tab that may still be connecting: the registration made
@@ -1013,6 +1065,7 @@ mod tests {
 
         let (tx, mut rx) = mpsc::unbounded_channel();
         manager.insert(SessionHandle {
+            generation: "live".into(),
             info: SessionInfo {
                 id: "live".into(),
                 profile_id: None,

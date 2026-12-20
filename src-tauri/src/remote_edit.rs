@@ -554,6 +554,7 @@ mod tests {
         let sessions = crate::session::SessionManager::default();
         let (tx, rx) = mpsc::unbounded_channel();
         sessions.insert(crate::session::SessionHandle {
+            generation: id.to_string(),
             info: crate::model::SessionInfo {
                 id: id.to_string(),
                 profile_id: None,

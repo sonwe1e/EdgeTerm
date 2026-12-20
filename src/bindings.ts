@@ -143,6 +143,7 @@ export const commands = {
 	 *  goes out in the session's own encoding.
 	 */
 	writeSession: (id: string, data: string) => __TAURI_INVOKE<null>("write_session", { id, data }),
+	writeFixedSessions: (targets: ([string, string])[], data: string) => __TAURI_INVOKE<null>("write_fixed_sessions", { targets, data }),
 	resizeSession: (id: string, cols: number, rows: number) => __TAURI_INVOKE<null>("resize_session", { id, cols, rows }),
 	zmodemFileInfo: (path: string) => __TAURI_INVOKE<ZmodemFileInfo>("zmodem_file_info", { path }),
 	zmodemCreateFile: (path: string) => __TAURI_INVOKE<null>("zmodem_create_file", { path }),

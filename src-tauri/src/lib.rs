@@ -469,6 +469,7 @@ pub fn run() {
             commands::list_sessions,
             commands::default_recording_dir,
             commands::write_session,
+            commands::write_fixed_sessions,
             commands::write_session_bytes,
             commands::resize_session,
             commands::zmodem_file_info,

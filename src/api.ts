@@ -306,6 +306,12 @@ export const clearCommandHistory = () => invoke<void>("clear_command_history");
  */
 const outputConnections = new Map<string, { token: string; consumption: OutputConsumption }>();
 
+/** Reconnects reuse the tab id but always allocate a different stream token. */
+export const sessionGeneration = (id: string) => outputConnections.get(id)?.token;
+
+export const writeFixedSessions = (targets: readonly (readonly [string, string])[], data: string) =>
+  invoke<void>("write_fixed_sessions", { targets, data });
+
 export const openSession = (
   profile: SessionProfile,
   sessionId: string,

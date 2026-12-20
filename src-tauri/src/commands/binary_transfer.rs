@@ -8,6 +8,16 @@ pub fn write_session(state: State<'_, AppState>, id: String, data: String) -> Re
     state.sessions.write_text(&id, &data)
 }
 
+#[tauri::command]
+#[cfg_attr(feature = "bindings", specta::specta)]
+pub fn write_fixed_sessions(
+    state: State<'_, AppState>,
+    targets: Vec<(String, String)>,
+    data: String,
+) -> Result<()> {
+    state.sessions.write_fixed(&targets, &data)
+}
+
 #[derive(serde::Deserialize, Debug)]
 pub(super) struct BinarySessionTarget {
     pub(super) id: String,
