@@ -49,6 +49,7 @@ function Fixture({
         onSnippets() {},
         broadcast: false,
         onBroadcast() {},
+        onReviewBroadcast() {},
         onFontSettings() {},
         onSettings() {},
         onKeyboardShortcuts() {},

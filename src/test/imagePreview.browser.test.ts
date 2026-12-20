@@ -2,7 +2,8 @@ import { createElement as h } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 
-vi.mock("../api", () => ({
+vi.mock("../api", async (original) => ({
+  ...(await original<typeof import("../api")>()),
   // Known 1×1 PNG. The real browser must decode it from a Blob URL.
   previewImageFile: async () =>
     Uint8Array.from(

@@ -494,6 +494,7 @@ export interface AppStore {
    * `createBroadcastActions` for why it is never restored.
    */
   broadcastInput: boolean;
+  fixedBroadcast: import("./broadcast").FixedBroadcast | null;
   /**
    * Enables or disables synchronized input. Enabling is refused (and reported
    * in the status bar) when no other connected shell would receive bytes.

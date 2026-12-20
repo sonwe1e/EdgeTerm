@@ -7,6 +7,8 @@ vi.mock("../../api", async (original) => ({
   listSenderCommands: vi.fn(),
   saveSenderCommand: vi.fn(),
   deleteSenderCommand: vi.fn(),
+  sessionGeneration: vi.fn((id: string) => "token-" + id),
+  writeFixedSessions: vi.fn(async () => undefined),
 }));
 vi.mock("../../senderSend", async (original) => ({
   ...(await original<typeof import("../../senderSend")>()),
@@ -237,6 +239,40 @@ it("sends a manual all-target command only to connected terminal sessions", asyn
     expect.any(Object),
     expect.any(Function),
   );
+});
+
+it("reviews fixed recipients before dispatch and excludes new connections during review", async () => {
+  const tab = senderTab("shell", "connected");
+  tab.profile.username = "user";
+  tab.directories = { terminal: "/example" };
+  const tabs = [tab, senderTab("files", "connected", "sftp")];
+  useStore.setState({ tabs, activeId: tab.info.id });
+  await render();
+  const target = host.querySelectorAll<HTMLSelectElement>(".sender-options select")[1]!;
+  await act(async () => {
+    target.value = "fixed";
+    target.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  type("whoami");
+  confirmDelete.mockResolvedValueOnce(false);
+  const send = host.querySelector<HTMLButtonElement>(".sender-send:not(.is-stop)")!;
+  await click(send);
+  expect(confirmDelete).toHaveBeenCalledWith(
+    expect.stringContaining("user@fixture · /example"),
+    expect.any(Object),
+  );
+  expect(api.writeFixedSessions).not.toHaveBeenCalled();
+  confirmDelete.mockImplementationOnce(async () => {
+    useStore.setState({ tabs: [...tabs, senderTab("late", "connected")], activeId: "late" });
+    return true;
+  });
+  await click(send);
+  expect(api.writeFixedSessions).toHaveBeenCalledExactlyOnceWith(
+    [["shell", "token-shell"]],
+    "whoami\n",
+  );
+  expect(sendUnits).not.toHaveBeenCalled();
+  expect(useStore.getState().status).toContain("Queued");
 });
 
 it("does not send an all-target command when no terminal session is connected", async () => {

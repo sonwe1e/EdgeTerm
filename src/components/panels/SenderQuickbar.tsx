@@ -8,7 +8,12 @@ import { type LineEnding, type SavedCommand } from "../../types";
 import { Icon } from "../icons";
 import { showAgentComposer } from "../../agents/model";
 import { SenderCommandOptions } from "./SenderCommandOptions";
-import { describeEvery, type CommandContextMenu, type Editing } from "./senderShared";
+import {
+  describeEvery,
+  describeRepeatTarget,
+  type CommandContextMenu,
+  type Editing,
+} from "./senderShared";
 import { Target } from "./senderShared";
 
 interface Props {
@@ -74,9 +79,10 @@ export function SenderQuickbar({
   // cadence and target here — the target select shows what a new start would
   // use, not what the schedule is already sending to.
   const repeatCadence = schedule
-    ? `${t("sender.everyWord")} ${describeEvery(schedule.spec.every)} · ${
-        schedule.spec.target === "all" ? t("sender.allSessionsWord") : t("sender.oneSession")
-      }`
+    ? `${t("sender.everyWord")} ${describeEvery(schedule.spec.every)} · ${describeRepeatTarget(
+        schedule,
+        t,
+      )}`
     : "";
   return (
     <div className="panel-header sender-quickbar">
@@ -206,6 +212,7 @@ export function SenderQuickbar({
         >
           <option value="current">{t("sender.currentSession")}</option>
           <option value="all">{t("sender.allSessions", { count: allTargetCount })}</option>
+          <option value="fixed">{t("sender.fixed", { count: allTargetCount })}</option>
         </select>
         <Icon name="chevron-down" className="select-chevron" />
       </label>

@@ -6,6 +6,7 @@ import {
   type Session,
 } from "zmodem.js";
 import { ZmodemInput } from "./zmodemInput";
+import { transferStarted } from "./terminalOwnership";
 import { errorText } from "./errorInfo";
 import { t } from "./i18n";
 
@@ -152,6 +153,7 @@ export class ZmodemController {
       this.outboundError = null;
       const session = detection.confirm();
       this.activeSession = session;
+      transferStarted(this.sessionId);
       // Sentry deliberately echoes the first ZRQINIT/ZRINIT header through
       // to_terminal. Suppress that one callback so xterm does not render the
       // binary header as `**B0000…` text.

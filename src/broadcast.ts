@@ -1,4 +1,20 @@
 import { isFileSession, type SessionKind, type SessionState } from "./types";
+import type { AppStore } from "./storeTypes";
+
+/** The first entry is the source. Each review creates a distinct operation. */
+export type FixedBroadcast = readonly (readonly [id: string, generation: string])[];
+
+/** The live exclusion list is independent of an explicitly reviewed set. */
+export function broadcastPeerCount(state: AppStore): number {
+  if (!state.broadcastInput) return 0;
+  if (state.fixedBroadcast) return state.fixedBroadcast.length - 1;
+  return broadcastTargets(
+    state.tabs,
+    state.activeId,
+    state.broadcastExcluded,
+    state.broadcastExcludedGroups,
+  ).length;
+}
 
 /**
  * Synchronized input: what the reader types in the focused session is also
@@ -63,13 +79,20 @@ export const canBroadcast = (
  * exact match is safe here (an arrow key is `\x1b[A`, never `\x1b[?1;2c`).
  */
 export function isTerminalResponse(data: string): boolean {
+  if (data.startsWith("\x1b]")) {
+    return /^\x1b\](?:4;\d+|1[012]);rgb:[\da-f]+\/[\da-f]+\/[\da-f]+\x1b\\$/i.test(data);
+  }
   if (!data.startsWith("\x1b[")) return data.startsWith("\x1bP") && data.endsWith("\x1b\\");
   return (
     // DA1 / DA2 / DA3.
     /^\x1b\[[>?]?[0-9;]*c$/.test(data) ||
     // Device status report and cursor position report.
     /^\x1b\[[0-9;]*n$/.test(data) ||
-    /^\x1b\[[0-9]+;[0-9]+R$/.test(data) ||
+    /^\x1b\[\??[0-9]+;[0-9]+R$/.test(data) ||
+    // Focus changes, mode reports and screen/cell dimensions.
+    /^\x1b\[[IO]$/.test(data) ||
+    /^\x1b\[\??\d+;\d+\$y$/.test(data) ||
+    /^\x1b\[[468];\d+;\d+t$/.test(data) ||
     // XTVERSION.
     /^\x1b\[>[0-9;]*x$/.test(data)
   );

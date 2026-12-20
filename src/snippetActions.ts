@@ -16,6 +16,10 @@ import { isFileSession } from "./types";
 export function sendSnippet(snippet: Snippet): boolean {
   if (!sendCommandText(snippet.command)) return false;
   const state = useStore.getState();
+  if (state.fixedBroadcast) {
+    state.setStatus(t("broadcast.queued", { count: state.fixedBroadcast.length }));
+    return true;
+  }
   // With synchronized input on, the same line went to every checked shell.
   // Saying only "Sent" hides how far it went — which is the one thing a
   // reader sending to several hosts needs to know.

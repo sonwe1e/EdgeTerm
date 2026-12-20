@@ -38,7 +38,7 @@ import { setSemanticColorTheme } from "./semanticColors";
 import { selectionEdit } from "./terminalSelectionEdit";
 import { terminalColdHistoryEnabled } from "./storePreferences";
 import { DEFAULT_FIND_OPTIONS, type FindOptions, type SearchResults } from "./terminalSearch";
-import { latencyMeter } from "./inputLatency";
+import { forgetLatency, latencyMeter } from "./inputLatency";
 import { type TransferNoticeKind } from "./terminalTransfer";
 import type { BackspaceKey, ThemeMode } from "./types";
 import { ZmodemController } from "./zmodem";
@@ -56,6 +56,11 @@ export class TerminalController {
   /** Invalidates delayed UI input across disconnect/reconnect. */
   connectionRevision = 0;
   private inputEpoch = ++nextInputEpoch;
+
+  /** A paste or IME composition started for a different set of recipients. */
+  invalidateDelayedInput() {
+    this.inputEpoch = ++nextInputEpoch;
+  }
 
   // Delayed input belongs to the program that requested it. A round trip
   // through the alternate buffer can end in the same mode on a new prompt.
@@ -1234,8 +1239,7 @@ export class TerminalController {
       consumed?.();
       return;
     }
-    // The first bytes back after a keystroke are that keystroke's answer: the
-    // meter turns the gap into the typing-latency chip's sample.
+    // The next output can be unrelated to the most recent input.
     if (data.length > 0) latencyMeter(this.sessionId).markOutput(performance.now());
     this.outputBytes += data.length;
     // Cheap enough for the byte path: one timestamp, only while a turn is
@@ -1311,6 +1315,7 @@ export class TerminalController {
    */
   setLocked(locked: boolean) {
     if (this.locked === locked) return;
+    forgetLatency(this.sessionId);
     this.backgroundWrites.drain();
     this.connectionRevision += 1;
     this.inputEpoch = ++nextInputEpoch;

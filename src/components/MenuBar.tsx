@@ -286,6 +286,7 @@ interface Props {
   /** Synchronized input is on, so the check mark reflects it. */
   broadcast: boolean;
   onBroadcast: () => void;
+  onReviewBroadcast: () => void;
   onFontSettings: () => void;
   /** Opens the settings surface, which App owns so the palette can share it. */
   onSettings: () => void;
@@ -556,6 +557,11 @@ export function MenuBar(props: Props) {
           shortcut: accel("broadcast"),
           checked: props.broadcast,
           action: props.onBroadcast,
+        },
+        {
+          label: t("broadcast.review"),
+          icon: "broadcast",
+          action: props.onReviewBroadcast,
         },
         "separator",
         {

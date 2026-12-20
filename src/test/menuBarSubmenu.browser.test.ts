@@ -36,6 +36,7 @@ function mountMenuBar() {
         onSnippets() {},
         broadcast: false,
         onBroadcast() {},
+        onReviewBroadcast() {},
         onFontSettings() {},
         onSettings() {},
         onKeyboardShortcuts() {},

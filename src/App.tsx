@@ -41,6 +41,7 @@ import { FontSizeDialog } from "./components/FontSizeDialog";
 import { HostKeyDialog } from "./components/HostKeyDialog";
 import { Icon } from "./components/icons";
 import { MenuBar } from "./components/MenuBar";
+import { FixedBroadcastDialog } from "./components/FixedBroadcastDialog";
 import { DockArea, PanelDropOverlay } from "./components/PanelDocks";
 import { PasteWarningDialog } from "./components/PasteWarningDialog";
 import { SearchOverlay, type SearchOverlayHandle } from "./components/SearchOverlay";
@@ -65,7 +66,7 @@ import { commandHistory } from "./history";
 import { requestSnippetsOpen, sendSnippet } from "./snippetActions";
 import type { PanelDock } from "./panelDock";
 import { HAS_TRAY, IS_WINDOWS } from "./platform";
-import { broadcastTargets } from "./broadcast";
+import { broadcastPeerCount } from "./broadcast";
 import { buildPaletteCommands } from "./commandPalette";
 import { surfaceOwnsKeyboard } from "./menuKeyboard";
 import { importSshConfig } from "./dataTransfer";
@@ -195,10 +196,7 @@ export default function App() {
   const setActive = useStore((s) => s.setActive);
   const setTheme = useStore((s) => s.setTheme);
   const broadcastInput = useStore((s) => s.broadcastInput);
-  const broadcastCount = useStore(
-    (s) =>
-      broadcastTargets(s.tabs, s.activeId, s.broadcastExcluded, s.broadcastExcludedGroups).length,
-  );
+  const broadcastCount = useStore(broadcastPeerCount);
   const activateAdjacentTab = useStore((s) => s.activateAdjacentTab);
   const activateAdjacentPane = useStore((s) => s.activateAdjacentPane);
   const closeTab = useStore((s) => s.closeTab);
@@ -230,6 +228,7 @@ export default function App() {
   // A closed palette must not scan every saved profile on each store update.
   // While open, follow immutable profile edits and only the displayed tab fields.
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [reviewBroadcast, setReviewBroadcast] = useState(false);
   const paletteProfiles = useStore((state) => (paletteOpen ? state.profiles : null));
   const paletteTabKeys = useStore(
     useShallow((state) =>
@@ -1161,6 +1160,10 @@ export default function App() {
         onSwitchSession={openSwitcher}
         broadcast={broadcastInput}
         onBroadcast={toggleBroadcast}
+        onReviewBroadcast={() => {
+          useStore.getState().setBroadcastInput(false);
+          setReviewBroadcast(true);
+        }}
         onFontSettings={() => setFontSettingsOpen(true)}
         onSettings={() => setSettingsOpen(true)}
         onKeyboardShortcuts={() => setShortcutsOpen(true)}
@@ -1168,6 +1171,7 @@ export default function App() {
         onAbout={() => setAboutOpen(true)}
       />
 
+      {reviewBroadcast && <FixedBroadcastDialog onClose={() => setReviewBroadcast(false)} />}
       <div className={panelsCollapsed ? "app-body is-focused-workspace" : "app-body"}>
         <div
           className="main"

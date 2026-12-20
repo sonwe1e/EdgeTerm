@@ -3,8 +3,16 @@ import { errorText } from "./errorInfo";
 import { t } from "./i18n";
 
 import { SENDER_REPEAT_KEY } from "./persistKeys";
-import { newStopSignal, senderTargetIds, sendScheduledUnits, type StopSignal } from "./senderSend";
+import {
+  type FixedRecipient,
+  newStopSignal,
+  senderTargetIds,
+  sendFixedUnits,
+  sendScheduledUnits,
+  type StopSignal,
+} from "./senderSend";
 import { buildUnits, type SendUnit } from "./senderUnits";
+import { onTransferStart } from "./terminalOwnership";
 import { useStore } from "./store";
 import type { LineEnding } from "./types";
 
@@ -65,9 +73,11 @@ interface ScheduleSpec {
   ending: LineEnding;
   /**
    * `all` resolves the open terminal sessions at every tick; `current`
-   * pins the session that was active when the schedule started.
+   * pins the session that was active when the schedule started. Fixed
+   * schedules retain only the connections reviewed before starting.
    */
-  target: "current" | "all";
+  target: "current" | "all" | "fixed";
+  recipients?: readonly FixedRecipient[];
   sessionId: string | null;
   /** Seconds between sends. */
   every: number;
@@ -87,6 +97,7 @@ interface Active {
   units: SendUnit[];
   timer: number | null;
   stop: StopSignal;
+  unsubscribe?: () => void;
 }
 
 let active: Active | null = null;
@@ -112,20 +123,13 @@ export function useSchedule(): ScheduleState | null {
   return useSyncExternalStore(subscribeSchedule, getSchedule);
 }
 
-/** Sessions a tick goes to right now; closed tabs and file sessions are not typed into. */
-function targetsOf(spec: ScheduleSpec): { ids: string[]; gone: boolean } {
-  const tabs = useStore.getState().tabs;
-  return {
-    ids: senderTargetIds(tabs, spec.sessionId, spec.target),
-    gone: spec.target === "current" && !tabs.some((tab) => tab.info.id === spec.sessionId),
-  };
-}
-
 /**
  * Why a repeat could not start: a sentence the reader's language supplies, or
  * text from a parser that already says what is wrong.
  */
-type ScheduleProblem = { key: "sender.emptyRepeat" | "sender.noSession" } | { text: string };
+type ScheduleProblem =
+  | { key: "sender.emptyRepeat" | "sender.noSession" | "sender.noConnectedTerminals" }
+  | { text: string };
 
 /**
  * Starts sending `spec` on its timer, replacing any schedule running. The
@@ -140,6 +144,8 @@ export function startSchedule(spec: ScheduleSpec): ScheduleProblem | null {
   }
   if (units.length === 0) return { key: "sender.emptyRepeat" };
   if (spec.target === "current" && !spec.sessionId) return { key: "sender.noSession" };
+  if (spec.target === "fixed" && !spec.recipients?.length)
+    return { key: "sender.noConnectedTerminals" };
 
   stopSchedule();
   const entry: Active = {
@@ -149,17 +155,39 @@ export function startSchedule(spec: ScheduleSpec): ScheduleProblem | null {
     stop: newStopSignal(),
   };
   active = entry;
+  const setStatus = (message: string) => useStore.getState().setStatus(message);
+  if (spec.target === "fixed") {
+    // A long interval must not leave a disconnected schedule looking armed.
+    const recipients = spec.recipients ?? [];
+    const unsubscribeTransfer = onTransferStart((id) => {
+      const busy = recipients.find((peer) => peer.id === id);
+      if (active !== entry || !busy) return;
+      stopSchedule();
+      setStatus(t("sender.fixedUnavailable", { label: busy.label }));
+    });
+    const unsubscribeTabs = useStore.subscribe((state, previous) => {
+      if (active !== entry || state.tabs === previous.tabs) return;
+      const live = new Set(senderTargetIds(state.tabs, null, "all"));
+      const lost = recipients.find(({ id }) => !live.has(id));
+      if (!lost) return;
+      stopSchedule();
+      setStatus(t("sender.fixedUnavailable", { label: lost.label }));
+    });
+    entry.unsubscribe = () => {
+      unsubscribeTransfer();
+      unsubscribeTabs();
+    };
+  }
   notify();
 
-  const setStatus = (message: string) => useStore.getState().setStatus(message);
   const tick = async () => {
     if (active !== entry) return;
     entry.timer = null;
     entry.state = { ...entry.state, nextAt: null };
     notify();
 
-    const { ids, gone } = targetsOf(spec);
-    if (gone) {
+    const tabs = useStore.getState().tabs;
+    if (spec.target === "current" && !tabs.some((tab) => tab.info.id === spec.sessionId)) {
       stopSchedule();
       setStatus(t("sender.repeatStopped"));
       return;
@@ -169,7 +197,19 @@ export function startSchedule(spec: ScheduleSpec): ScheduleProblem | null {
     // the timer keeps waiting and the count keeps saying what happened.
     let wrote = false;
     let failure: { reason: unknown } | undefined;
-    if (ids.length > 0) {
+    if (spec.target === "fixed") {
+      try {
+        await sendFixedUnits(spec.recipients ?? [], entry.units, spec.ending, entry.stop);
+        wrote = true;
+      } catch (error) {
+        if (active === entry) {
+          stopSchedule();
+          setStatus(t("sender.error", { error: errorText(error) }));
+        }
+        return;
+      }
+    } else {
+      const ids = senderTargetIds(tabs, spec.sessionId, spec.target);
       try {
         ({ wrote, failure } = await sendScheduledUnits(ids, entry.units, spec.ending, entry.stop));
       } catch (reason) {
@@ -181,9 +221,13 @@ export function startSchedule(spec: ScheduleSpec): ScheduleProblem | null {
     const errorStatus = failure ? t("sender.error", { error: errorText(failure.reason) }) : null;
     const sent = wrote ? entry.state.sent + 1 : entry.state.sent;
     if (spec.times > 0 && sent >= spec.times) {
-      active = null;
-      notify();
-      setStatus(errorStatus ?? t("sender.repeatDone", { count: sent }));
+      stopSchedule();
+      setStatus(
+        errorStatus ??
+          t(spec.target === "fixed" ? "sender.fixedRepeatDone" : "sender.repeatDone", {
+            count: sent,
+          }),
+      );
       return;
     }
     if (errorStatus) setStatus(errorStatus);
@@ -201,6 +245,7 @@ export function stopSchedule(): void {
   const entry = active;
   if (!entry) return;
   active = null;
+  entry.unsubscribe?.();
   if (entry.timer !== null) window.clearTimeout(entry.timer);
   entry.stop.stop();
   notify();

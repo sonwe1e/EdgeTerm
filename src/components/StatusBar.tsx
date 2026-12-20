@@ -4,7 +4,8 @@ import { copiedErrorText } from "../errorInfo";
 import { revealLocalPath } from "../openExternal";
 import { writeSystemClipboard } from "../systemClipboard";
 import { t as translateMsg } from "../i18n";
-import { broadcastTargets } from "../broadcast";
+import { broadcastPeerCount } from "../broadcast";
+import { getSchedule, stopSchedule, useSchedule } from "../senderSchedule";
 import { useActiveTab, useStore } from "../store";
 import { isFileSession, type LegacyAlgorithms } from "../types";
 import { useT } from "../useT";
@@ -28,6 +29,26 @@ const legacyTitle = (servers: LegacyAlgorithms[]): string =>
     ...servers.map(({ address, algorithms }) => `${address}: ${algorithms.join(", ")}`),
   ].join("\n");
 
+function FixedRepeatStop() {
+  const schedule = useSchedule();
+  const t = useT();
+  if (schedule?.spec.target !== "fixed") return null;
+  return (
+    <button
+      type="button"
+      className="status-item is-broadcasting fixed-repeat-stop"
+      title={schedule.spec.recipients?.map(({ label }) => label).join("\n")}
+      onClick={() => {
+        if (getSchedule()?.spec !== schedule.spec) return;
+        stopSchedule();
+        useStore.getState().setStatus(t("sender.fixedStopped"));
+      }}
+    >
+      {t("sender.stopFixedRepeat", { count: schedule.spec.recipients?.length ?? 0 })}
+    </button>
+  );
+}
+
 function StatusBarBase({
   onSaveSession,
 }: {
@@ -40,6 +61,7 @@ function StatusBarBase({
   const status = useStore((s) => s.status);
   const agentControlsVisible = useStore((s) => s.agentControlsVisible);
   const broadcastInput = useStore((s) => s.broadcastInput);
+  const fixedBroadcast = useStore((s) => s.fixedBroadcast);
   const setBroadcastInput = useStore((s) => s.setBroadcastInput);
   const [targetsOpen, setTargetsOpen] = useState(false);
   const targetsRef = useRef<HTMLDivElement>(null);
@@ -50,11 +72,7 @@ function StatusBarBase({
   useEffect(() => {
     if (!broadcastInput) setTargetsOpen(false);
   }, [broadcastInput]);
-  const broadcastCount = useStore((s) =>
-    s.broadcastInput
-      ? broadcastTargets(s.tabs, s.activeId, s.broadcastExcluded, s.broadcastExcludedGroups).length
-      : 0,
-  );
+  const broadcastCount = useStore(broadcastPeerCount);
   const error = useStore((s) => s.error);
   const errorRequestId = useStore((s) => s.errorRequestId);
   const setError = useStore((s) => s.setError);
@@ -203,6 +221,7 @@ function StatusBarBase({
           </>
         )}
       </span>
+      <FixedRepeatStop />
       {broadcastInput && (
         <>
           {/* A live mode with a blast radius stays in the bar while it is on:
@@ -210,12 +229,14 @@ function StatusBarBase({
           <button
             type="button"
             className="status-item is-broadcasting"
-            title={t("broadcast.indicator", { count: broadcastCount })}
+            title={t(fixedBroadcast ? "broadcast.fixedHint" : "broadcast.targetsHint")}
             aria-pressed="true"
             onClick={() => setBroadcastInput(false)}
           >
             <Icon name="broadcast" />
-            {t("broadcast.indicator", { count: broadcastCount })}
+            {t(fixedBroadcast ? "broadcast.fixed" : "broadcast.indicator", {
+              count: broadcastCount,
+            })}
           </button>
           {/* The recipients are editable beside it: "which shells" is the
               question a reader asks right after turning this on. Both the

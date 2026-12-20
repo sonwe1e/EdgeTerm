@@ -1,6 +1,10 @@
 import * as api from "./api";
+import { t } from "./i18n";
 import type { SendUnit } from "./senderUnits";
+import { recipientLabel } from "./sessionPresentation";
+import { useStore } from "./store";
 import { getController } from "./terminalRegistry";
+import { onTransferStart } from "./terminalOwnership";
 import type { Tab } from "./storeTypes";
 import { isFileSession, type LineEnding } from "./types";
 
@@ -67,6 +71,88 @@ export function newStopSignal(): StopSignal {
 }
 
 const busy = new Set<string>();
+
+export interface FixedRecipient {
+  readonly id: string;
+  readonly generation: string;
+  readonly label: string;
+}
+
+/** Capture before the confirmation dialog. Never rebuild the list after the user reviews it. */
+export function captureSenderRecipients(tabs: readonly Tab[]): FixedRecipient[] {
+  const eligible = new Set(senderTargetIds(tabs, null, "all"));
+  return tabs
+    .filter((tab) => eligible.has(tab.info.id))
+    .map((tab) => {
+      const { id } = tab.info;
+      const label = recipientLabel(tab);
+      const generation = api.sessionGeneration(id);
+      if (!generation) throw new Error(t("sender.fixedUnavailable", { label }));
+      return { id, generation, label };
+    });
+}
+
+/** Fixed sends advance one line at a time across the whole group. No automatic retries. */
+export async function sendFixedUnits(
+  recipients: readonly FixedRecipient[],
+  units: SendUnit[],
+  ending: LineEnding,
+  stop: StopSignal,
+  onProgress?: (sent: number, total: number) => void,
+): Promise<void> {
+  if (!recipients.length) throw new Error(t("sender.noConnectedTerminals"));
+  const owned = new Set<string>();
+  const unsubscribe = onTransferStart((id) => {
+    if (owned.has(id)) stop.stop();
+  });
+  try {
+    for (let index = 0; index < units.length && !stop.stopped; index++) {
+      const live = new Set(senderTargetIds(useStore.getState().tabs, null, "all"));
+      for (const { id, generation, label } of recipients) {
+        if (
+          !generation ||
+          !live.has(id) ||
+          api.sessionGeneration(id) !== generation ||
+          getController(id)?.isTransferActive() ||
+          (index === 0 && busy.has(id))
+        ) {
+          throw new Error(t("sender.fixedUnavailable", { label }));
+        }
+        if (index === 0) {
+          busy.add(id);
+          owned.add(id);
+        }
+      }
+      const unit = units[index];
+      const tracked = recipients.map(({ id }) => trackLine(id, unit, ending));
+      // Validate all generations under one backend lock before the first enqueue.
+      // A disconnect during dispatch still leaves the batch outcome uncertain.
+      try {
+        await api.writeFixedSessions(
+          recipients.map(({ id, generation }) => [id, generation]),
+          unit,
+        );
+      } catch {
+        for (const controller of tracked) controller?.cancelCommandSent();
+        throw new Error(t("sender.fixedFailed", { line: index + 1 }));
+      }
+      onProgress?.(index + 1, units.length);
+      if (index + 1 < units.length && !stop.stopped) {
+        await Promise.race([
+          Promise.all(
+            tracked.map((controller) =>
+              controller ? controller.waitForCommand(LINE_TIMEOUT_MS) : delay(LINE_GAP_MS),
+            ),
+          ),
+          stop.promise,
+        ]);
+      }
+    }
+  } finally {
+    unsubscribe();
+    for (const id of owned) busy.delete(id);
+  }
+}
 
 interface SendOutcome {
   sent: string[];
@@ -149,24 +235,26 @@ async function sendSequence(
   for (let index = 0; index < units.length; index += 1) {
     if (stop.stopped) return;
     const unit = units[index];
-    const controller = getController(id);
-    // Told before the write so the prompt on screen becomes the completion
-    // signature; false when the terminal cannot track this line.
-    const tracked =
-      ending !== "none" && controller !== undefined && controller.noteCommandSent(unit);
+    const tracked = trackLine(id, unit, ending);
     try {
       await api.writeSession(id, unit);
     } catch (error) {
-      if (tracked) controller.cancelCommandSent();
+      tracked?.cancelCommandSent();
       throw error;
     }
     onLine?.(index);
     if (index === units.length - 1) return;
     await Promise.race([
-      tracked ? controller.waitForCommand(LINE_TIMEOUT_MS) : delay(LINE_GAP_MS),
+      tracked ? tracked.waitForCommand(LINE_TIMEOUT_MS) : delay(LINE_GAP_MS),
       stop.promise,
     ]);
   }
+}
+
+function trackLine(id: string, unit: SendUnit, ending: LineEnding) {
+  const controller = getController(id);
+  // Register before writing so the visible prompt becomes the completion signature.
+  return ending !== "none" && controller?.noteCommandSent(unit) ? controller : undefined;
 }
 
 const delay = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));

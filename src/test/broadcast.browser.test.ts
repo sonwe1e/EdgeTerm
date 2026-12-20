@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import App from "../App";
+import { openSession, closeSession, sessionGeneration } from "../api";
+import { getSchedule, startSchedule, stopSchedule } from "../senderSchedule";
+import { captureSenderRecipients } from "../senderSend";
 import { defaultShortcuts } from "../shortcuts";
 import { useStore, type Tab } from "../store";
 import { disposeController, getController } from "../terminalRegistry";
@@ -26,6 +29,13 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
   transformCallback: () => ++serial,
   unregisterCallback() {},
   async invoke(command: string, args: Record<string, unknown>) {
+    if (command === "open_session") return { status: "connected" };
+    if (command === "write_fixed_sessions") {
+      for (const [id, generation] of args.targets as [string, string][]) {
+        if (sessionGeneration(id) !== generation) throw new Error("stale connection");
+        WRITES.push({ id, data: String(args.data) });
+      }
+    }
     if (command === "write_session") {
       WRITES.push({ id: String(args.id), data: String(args.data) });
     }
@@ -137,10 +147,94 @@ describe("synchronized input", () => {
   });
 
   afterEach(async () => {
+    stopSchedule();
+    for (const id of ["build", "db", "edge"]) {
+      if (sessionGeneration(id)) await closeSession(id);
+    }
     await browserAfterEach();
     for (const tab of useStore.getState().tabs) disposeController(tab.info.id);
     useStore.setState(initial, true);
     WRITES.length = 0;
+  });
+
+  it("keeps a fixed repeat stoppable with the Sender panel hidden", async () => {
+    await fixture();
+    const { tabs } = useStore.getState();
+    for (const row of tabs) await openSession(row.profile, row.info.id, () => {});
+    expect(
+      startSchedule({
+        target: "fixed",
+        recipients: captureSenderRecipients(tabs),
+        text: "date",
+        ending: "lf",
+        sessionId: null,
+        every: 60,
+        times: 0,
+      }),
+    ).toBeNull();
+    await twoFrames();
+    const stop = document.querySelector<HTMLButtonElement>(".fixed-repeat-stop")!;
+    expect(stop.textContent).toContain("Stop repeat · 2");
+    expect(written("db")).toBe("date\n");
+    await userEvent.click(stop);
+    expect(getSchedule()).toBeNull();
+  });
+
+  it("reviews a fixed selection, excludes a late arrival and stops from the indicator", async () => {
+    await fixture(false, true);
+    // Live broadcast switched off after its last peer was unchecked. The
+    // fixed dialog can still explicitly select a previously excluded peer.
+    useStore.getState().setBroadcastInput(true);
+    useStore.getState().setBroadcastPeer("edge", false);
+    useStore.getState().setBroadcastPeer("db", false);
+    expect(useStore.getState().broadcastInput).toBe(false);
+    for (const row of useStore.getState().tabs) {
+      await openSession(row.profile, row.info.id, () => {});
+    }
+    const session = [...document.querySelectorAll<HTMLElement>(".menu-item")].find(
+      (node) => node.textContent?.trim() === "Session",
+    )!;
+    await userEvent.click(session);
+    await twoFrames();
+    const review = [...document.querySelectorAll<HTMLElement>(".menu-entry")].find((node) =>
+      node.textContent?.includes("Fixed Recipients"),
+    )!;
+    await userEvent.click(review);
+    await twoFrames();
+    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!;
+    expect(dialog.textContent).toContain("db.internal");
+    expect(dialog.textContent).toContain("edge.internal");
+    const checks = dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    expect(checks[0].checked).toBe(false);
+    expect(checks[1].checked).toBe(false);
+    const source = getController("build")!;
+    const originalTarget = source.inputTarget;
+    await userEvent.click(checks[0]);
+    await userEvent.click(dialog.querySelector<HTMLButtonElement>(".is-primary")!);
+    await twoFrames();
+    expect(useStore.getState().fixedBroadcast?.map(([id]) => id)).toEqual(["build", "db"]);
+    expect(source.inputTarget).not.toBe(originalTarget);
+    const fixedTarget = source.inputTarget;
+    await new Promise<void>((resolve) =>
+      getController("db")!.write(new TextEncoder().encode("\x1b[?6n"), resolve),
+    );
+    await expect.poll(() => written("db")).toMatch(/^\x1b\[\?\d+;\d+R$/);
+    expect(written("build")).toBe("");
+    WRITES.length = 0;
+    getController("build")!.focus();
+    await userEvent.keyboard("x");
+    useStore.setState((s) => ({ tabs: [...s.tabs, tab("late", 4, "left")] }));
+    await userEvent.keyboard("y");
+    await expect.poll(() => written("db")).toBe("xy");
+    expect(written("build")).toBe("xy");
+    expect(written("edge")).toBe("");
+    expect(written("late")).toBe("");
+    const indicator = document.querySelector<HTMLElement>(".status-item.is-broadcasting")!;
+    expect(indicator.textContent).toContain("Fixed broadcast · 1");
+    await userEvent.click(indicator);
+    expect(source.inputTarget).not.toBe(fixedTarget);
+    expect(useStore.getState().fixedBroadcast).toBeNull();
+    expect(useStore.getState().broadcastInput).toBe(false);
   });
 
   it("sends one keystroke to every connected shell, and stops when switched off", async () => {

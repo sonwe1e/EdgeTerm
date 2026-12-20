@@ -354,6 +354,7 @@ export function SenderPanel({ compact, canCompact, onExpandedChange }: SenderPan
                     <option value="all">
                       {t("sender.allSessions", { count: allTargetCount })}
                     </option>
+                    <option value="fixed">{t("sender.fixed", { count: allTargetCount })}</option>
                   </select>
                   <Icon name="chevron-down" className="select-chevron" />
                 </span>

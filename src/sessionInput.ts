@@ -1,8 +1,43 @@
 import * as api from "./api";
-import { broadcastTargets, isTerminalResponse } from "./broadcast";
+import { broadcastTargets, type FixedBroadcast, isTerminalResponse } from "./broadcast";
+import { fixedRecipientsAvailable } from "./fixedBroadcast";
+import { t } from "./i18n";
 import { latencyMeter } from "./inputLatency";
 import { bufferPendingInput } from "./pendingInput";
 import { useStore } from "./store";
+
+// Only one invoke per operation can be in flight. The snapshot's identity
+// invalidates queued events on Stop, even if the same peers are re-armed.
+const queues = new WeakMap<FixedBroadcast, Promise<void>>();
+
+function queueFixedInput(targets: FixedBroadcast, id: string, data: string) {
+  const previous = queues.get(targets) ?? Promise.resolve();
+  const next = previous.then(async () => {
+    const state = useStore.getState();
+    if (state.fixedBroadcast !== targets) return;
+    if (id !== targets[0][0] || !fixedRecipientsAvailable(state, targets)) {
+      useStore.setState({
+        broadcastInput: false,
+        fixedBroadcast: null,
+        status: t("broadcast.changed"),
+      });
+      return;
+    }
+    latencyMeter(id).markSent(performance.now());
+    try {
+      await api.writeFixedSessions(targets, data);
+    } catch {
+      if (useStore.getState().fixedBroadcast === targets) {
+        useStore.setState({
+          broadcastInput: false,
+          fixedBroadcast: null,
+          status: t("broadcast.failed"),
+        });
+      }
+    }
+  });
+  queues.set(targets, next);
+}
 
 /**
  * Every byte the reader types in a terminal leaves through here. It used to be
@@ -19,12 +54,17 @@ export function sendSessionInput(id: string, data: string): void {
     bufferPendingInput(id, data);
     return;
   }
-  void api.writeSession(id, data).catch(() => undefined);
-  // The keystroke is on its way; the answer may arrive on a later turn.
-  latencyMeter(id).markSent(performance.now());
   // A protocol reply is this pane's answer to this pane's program; every
   // other shell would be answering a question it never asked.
-  if (!store.broadcastInput || isTerminalResponse(data)) return;
+  const response = isTerminalResponse(data);
+  if (!response && store.fixedBroadcast) {
+    queueFixedInput(store.fixedBroadcast, id, data);
+    return;
+  }
+  void api.writeSession(id, data).catch(() => undefined);
+  if (response) return;
+  latencyMeter(id).markSent(performance.now());
+  if (!store.broadcastInput) return;
   for (const target of broadcastTargets(
     store.tabs,
     id,

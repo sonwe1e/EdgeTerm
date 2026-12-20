@@ -246,10 +246,21 @@ export const en = {
   "broadcast.on": "Broadcasting input to {count} sessions",
   "broadcast.off": "Broadcast input off",
   "broadcast.needsSecondSession": "Open another connected shell session before broadcasting input",
-  "broadcast.indicator": "Broadcast to {count}",
+  "broadcast.indicator": "Live broadcast · {count}",
   "broadcast.targets": "Broadcast targets",
   "broadcast.group": "Group: {name}",
-  "broadcast.targetsHint": "Untick a shell to leave it out of synchronized input",
+  "broadcast.targetsHint": "Live broadcast includes new connections. Untick a shell to exclude it.",
+  "broadcast.review": "Broadcast to Fixed Recipients…",
+  "broadcast.source": "Source · {label}",
+  "broadcast.startFixed": "Broadcast to {count}",
+  "broadcast.fixed": "Fixed broadcast · {count}",
+  "broadcast.fixedHint":
+    "Only the selected connections receive input. Changing source or losing a recipient stops broadcast. Click the status indicator to stop.",
+  "broadcast.changed":
+    "Broadcast stopped. A connection changed or is busy. Review the terminals before restarting.",
+  "broadcast.failed":
+    "Broadcast stopped. Some input may have reached the terminals. Check each one before continuing.",
+  "broadcast.queued": "Input queued for {count} terminals",
   "broadcast.chooseTargets": "Choose broadcast targets",
   "broadcast.leftOutByGroup": "Left out with the group {name}",
   "broadcast.noPeers": "No other connected shell is open",
@@ -311,7 +322,7 @@ export const en = {
   "status.remoteTitle": "Window title reported by the program: {title}",
   "status.latency": "{ms} ms",
   "status.latencyTitle":
-    "Typing latency: from a keystroke until its echo comes back (median of the last few)",
+    "Input to next output (recent median). Other activity can produce output before an echo.",
   "status.noFailedCommand": "No failed command to jump to",
   "menu.nextCommand": "Next Command",
   "menu.copyCommandOutput": "Copy Last Command Output",
@@ -866,6 +877,20 @@ export const en = {
   "sender.targets": "Sender targets",
   "sender.currentSession": "Current Session",
   "sender.allSessions": "All Sessions ({count})",
+  "sender.fixed": "Fixed ({count})",
+  "sender.stopFixedRepeat": "Stop repeat · {count}",
+  "sender.fixedTitle": "Review fixed recipients",
+  "sender.fixedReview":
+    "Queue this command for these {count} connections only?\n\n{list}\n\nA disconnect, terminal transfer or conflicting Sender job stops further lines. Check each prompt before continuing.",
+  "sender.fixedReviewRepeat":
+    "Repeat on these {count} connections only, even when the panel is hidden?\n\n{list}\n\nNew connections will not join. Repeats can reach a running program. A disconnect, terminal transfer or conflicting Sender job stops the schedule.",
+  "sender.fixedUnavailable":
+    "Stopped. This connection changed or is busy or unavailable. Check earlier writes before restarting.\n{label}",
+  "sender.fixedFailed":
+    "Stopped at line {line}. Some recipients may have received it. Check each session before retrying.",
+  "sender.fixedQueued": "Queued for {count} fixed recipients",
+  "sender.fixedStopped": "Stopped. Already queued lines may still arrive.",
+  "sender.fixedRepeatDone": "Queued {count} repeats for the fixed recipients",
   "sender.continueEditing": "Continue editing",
   "sender.new": "New command",
   "sender.expand": "Expand Sender",

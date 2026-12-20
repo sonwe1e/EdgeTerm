@@ -1,7 +1,13 @@
 import type { Translate } from "../../i18n";
+import type { ScheduleState } from "../../senderSchedule";
 import { type LineEnding, type SavedCommand } from "../../types";
 
-export type Target = "current" | "all";
+export type Target = "current" | "all" | "fixed";
+
+export function describeRepeatTarget({ spec }: ScheduleState, t: Translate) {
+  if (spec.target === "fixed") return t("sender.fixed", { count: spec.recipients?.length ?? 0 });
+  return spec.target === "all" ? t("sender.allSessionsWord") : t("sender.oneSession");
+}
 
 export type CommandContextMenu = {
   commandId: string;

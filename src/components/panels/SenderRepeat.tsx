@@ -6,7 +6,7 @@ import { firstLine } from "../../senderUnits";
 import { type LineEnding } from "../../types";
 import { Icon } from "../icons";
 import { NumericSettingInput } from "../NumericSettingInput";
-import { describeEvery } from "./senderShared";
+import { describeEvery, describeRepeatTarget } from "./senderShared";
 
 interface Props {
   schedule: ScheduleState | null;
@@ -51,9 +51,7 @@ export function SenderRepeat({
             <span className="sender-repeat-meta">
               {t("sender.everyWord")} {describeEvery(schedule.spec.every)}
               {" · "}
-              {schedule.spec.target === "all"
-                ? t("sender.allSessionsWord")
-                : t("sender.oneSession")}
+              {describeRepeatTarget(schedule, t)}
             </span>
             <span className="sender-repeat-count">
               {schedule.sent}

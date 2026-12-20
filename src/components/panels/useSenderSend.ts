@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../../errorInfo";
 import type { Translate } from "../../i18n";
+import { ask } from "../../nativeDialog";
 import {
   clampRepeat,
   loadRepeatSettings,
@@ -8,7 +9,15 @@ import {
   storeRepeatSettings,
   useSchedule,
 } from "../../senderSchedule";
-import { newStopSignal, senderTargetIds, sendUnits, type StopSignal } from "../../senderSend";
+import {
+  captureSenderRecipients,
+  type FixedRecipient,
+  newStopSignal,
+  senderTargetIds,
+  sendFixedUnits,
+  sendUnits,
+  type StopSignal,
+} from "../../senderSend";
 import { buildUnits, type SendUnit } from "../../senderUnits";
 import type { Tab } from "../../store";
 import { useStore } from "../../store";
@@ -61,13 +70,44 @@ export function useSenderSend({ tabs, activeId, setStatus, t, activeTab }: Optio
   }, [schedule]);
 
   // A manual send does not outlive the panel; a schedule does.
-  useEffect(() => () => stopRef.current?.stop(), []);
+  const review = useRef<symbol | null>(null);
+  useEffect(
+    () => () => {
+      review.current = null;
+      stopRef.current?.stop();
+    },
+    [],
+  );
 
   // Use one eligible-target list for both the actual send and its UI count.
   // The repeating Sender follows the same connected-terminal contract.
   const allTargetIds = senderTargetIds(tabs, activeId, "all");
 
-  const targets = (): string[] => senderTargetIds(tabs, activeId, target);
+  const reviewFixed = async (repeating: boolean): Promise<FixedRecipient[] | null> => {
+    if (review.current) return null;
+    const request = Symbol();
+    review.current = request;
+    try {
+      const recipients = captureSenderRecipients(tabs);
+      if (!recipients.length) {
+        setStatus(t("sender.noConnectedTerminals"));
+        return null;
+      }
+      const confirmed = await ask(
+        t(repeating ? "sender.fixedReviewRepeat" : "sender.fixedReview", {
+          count: recipients.length,
+          list: recipients.map(({ label }) => label).join("\n"),
+        }),
+        { kind: "warning", title: t("sender.fixedTitle"), cancelLabel: t("common.cancel") },
+      );
+      return confirmed && review.current === request ? recipients : null;
+    } catch (error) {
+      setStatus(t("sender.error", { error: errorText(error) }));
+      return null;
+    } finally {
+      if (review.current === request) review.current = null;
+    }
+  };
 
   /**
    * Sends `commandText`. `commandId` names the saved command it came from, so
@@ -79,14 +119,14 @@ export function useSenderSend({ tabs, activeId, setStatus, t, activeTab }: Optio
     commandEnding: LineEnding,
     commandId?: string,
   ) => {
-    if (running) return;
-    const targetIds = targets();
+    if (running || review.current) return;
+    const targetIds = target === "fixed" ? allTargetIds : senderTargetIds(tabs, activeId, target);
     if (targetIds.length === 0) {
       // The reader has a session selected; it is simply not one a command can
       // be written to. Saying "no session selected" leaves them looking for a
       // selection they already made.
       const tab = tabs.find((item) => item.info.id === activeId);
-      if (target === "all") setStatus(t("sender.noConnectedTerminals"));
+      if (target !== "current") setStatus(t("sender.noConnectedTerminals"));
       else if (!tab) setStatus(t("sender.noSession"));
       else if (isFileSession(tab.info.kind)) setStatus(t("snippets.needsShell"));
       else setStatus(t("sender.noConnectedTerminals"));
@@ -103,16 +143,22 @@ export function useSenderSend({ tabs, activeId, setStatus, t, activeTab }: Optio
     setSentLines(0);
     setTotalLines(units.length);
     try {
-      const { sent, skipped } = await sendUnits(
-        targetIds,
-        units,
-        commandEnding,
-        stop,
-        (done, total) => {
-          setSentLines(done);
-          setTotalLines(total);
-        },
-      );
+      const progress = (done: number, total: number) => {
+        setSentLines(done);
+        setTotalLines(total);
+      };
+      if (target === "fixed") {
+        const recipients = await reviewFixed(false);
+        if (!recipients || stop.stopped) return;
+        await sendFixedUnits(recipients, units, commandEnding, stop, progress);
+        setStatus(
+          stop.stopped
+            ? t("sender.fixedStopped")
+            : t("sender.fixedQueued", { count: recipients.length }),
+        );
+        return;
+      }
+      const { sent, skipped } = await sendUnits(targetIds, units, commandEnding, stop, progress);
       if (sent.length === 0) {
         setStatus(t("sender.blocked"));
       } else if (stop.stopped) {
@@ -145,7 +191,10 @@ export function useSenderSend({ tabs, activeId, setStatus, t, activeTab }: Optio
   const stopSending = () => stopRef.current?.stop();
 
   /** Starts repeating a command with the strip's interval and count. */
-  const beginRepeat = (commandText: string, commandEnding: LineEnding) => {
+  const beginRepeat = async (commandText: string, commandEnding: LineEnding) => {
+    if (review.current) return;
+    const recipients = target === "fixed" ? await reviewFixed(true) : undefined;
+    if (recipients === null) return;
     const settings = clampRepeat(repeat);
     setRepeat(settings);
     storeRepeatSettings(settings);
@@ -157,6 +206,7 @@ export function useSenderSend({ tabs, activeId, setStatus, t, activeTab }: Optio
       text: commandText,
       ending: commandEnding,
       target,
+      recipients,
       sessionId,
       every: settings.every,
       times: settings.times,

@@ -1,4 +1,5 @@
 import { isFileSession } from "../types";
+import { recipientLabel } from "../sessionPresentation";
 import { broadcastTargets } from "../broadcast";
 import { groupPath } from "../sessionGroups";
 import { tabTitle, useStore } from "../store";
@@ -14,12 +15,38 @@ import { Icon } from "./icons";
 export function BroadcastTargets({ onClose }: { onClose: () => void }) {
   const t = useT();
   const tabs = useStore((s) => s.tabs);
+  const fixed = useStore((s) => s.fixedBroadcast);
   const sourceId = useStore((s) => s.activeId);
   const excluded = useStore((s) => s.broadcastExcluded);
   const excludedGroups = useStore((s) => s.broadcastExcludedGroups);
   const groups = useStore((s) => s.groups);
   const setPeer = useStore((s) => s.setBroadcastPeer);
   const setGroup = useStore((s) => s.setBroadcastGroup);
+  if (fixed) {
+    return (
+      <StatusPopover
+        className="broadcast-popover"
+        label={t("broadcast.targets")}
+        title={t("broadcast.fixed", { count: fixed.length - 1 })}
+        closeLabel={t("common.close")}
+        onClose={onClose}
+      >
+        <p className="broadcast-hint">{t("broadcast.fixedHint")}</p>
+        <ul className="broadcast-list">
+          {fixed.map(([id], index) => {
+            const tab = tabs.find((item) => item.info.id === id);
+            if (!tab) return null;
+            const label = recipientLabel(tab);
+            return (
+              <li className="broadcast-identity" key={id}>
+                {index === 0 ? t("broadcast.source", { label }) : label}
+              </li>
+            );
+          })}
+        </ul>
+      </StatusPopover>
+    );
+  }
   const targets = broadcastTargets(tabs, sourceId, excluded, excludedGroups);
   const peers = tabs.filter(
     (tab) => tab.info.id !== sourceId && tab.state === "connected" && !isFileSession(tab.info.kind),

@@ -25,6 +25,20 @@ export function sessionPath(tab: Tab) {
   );
 }
 
+/** Keep each reviewed recipient on one line, even with a remote-supplied path. */
+export function recipientLabel(tab: Tab): string {
+  const user = tab.profile.username;
+  const host = tab.info.address || tab.profile.host || "";
+  return [
+    `#${tab.number} ${tab.title || tab.info.name}`,
+    user && !host.includes("@") ? `${user}@${host}` : host,
+    sessionPath(tab),
+  ]
+    .filter(Boolean)
+    .join(" · ")
+    .replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, " ");
+}
+
 export function toolName(tool: string | null | undefined) {
   return tool === "opencode"
     ? "OpenCode"

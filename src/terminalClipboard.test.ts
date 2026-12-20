@@ -54,6 +54,14 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+it("discards a pending clipboard read after the broadcast recipients change", async () => {
+  const { controller, confirm, data, resolve } = fixture();
+  controller.invalidateDelayedInput();
+  await finishClipboard(resolve, "old group");
+  expect(data).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
+});
+
 it("does not raise a paste prompt after its terminal has been closed", async () => {
   const { controller, confirm, data, resolve } = fixture();
   controller.dispose();

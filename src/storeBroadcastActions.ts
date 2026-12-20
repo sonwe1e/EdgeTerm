@@ -19,6 +19,7 @@ export const createBroadcastActions: StateCreator<
   Pick<
     AppStore,
     | "broadcastInput"
+    | "fixedBroadcast"
     | "setBroadcastInput"
     | "broadcastExcluded"
     | "setBroadcastPeer"
@@ -27,13 +28,14 @@ export const createBroadcastActions: StateCreator<
   >
 > = (set, get) => ({
   broadcastInput: false,
+  fixedBroadcast: null,
   broadcastExcluded: [],
   broadcastExcludedGroups: [],
   setBroadcastInput(on) {
     const state = get();
     if (on === state.broadcastInput) return;
     if (!on) {
-      set({ broadcastInput: false, status: t("broadcast.off") });
+      set({ broadcastInput: false, fixedBroadcast: null, status: t("broadcast.off") });
       return;
     }
     const targets = broadcastTargets(
@@ -70,6 +72,7 @@ export const createBroadcastActions: StateCreator<
    */
   setBroadcastPeer(id, included) {
     const state = get();
+    if (state.fixedBroadcast) return;
     const excluded = state.broadcastExcluded.filter((peer) => peer !== id);
     if (!included) excluded.push(id);
     const targets = broadcastTargets(
@@ -94,6 +97,7 @@ export const createBroadcastActions: StateCreator<
    */
   setBroadcastGroup(groupId, included) {
     const state = get();
+    if (state.fixedBroadcast) return;
     const groups = state.broadcastExcludedGroups.filter((id) => id !== groupId);
     if (!included) groups.push(groupId);
     const targets = broadcastTargets(state.tabs, state.activeId, state.broadcastExcluded, groups);

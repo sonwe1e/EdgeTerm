@@ -3,6 +3,9 @@ import { createFilerBookmarkActions } from "./filerBookmarks";
 import { loadWorkspaceSnapshot } from "./workspaceSnapshot";
 import { ROOT_PANE_ID } from "./storeLayout";
 import { createBroadcastActions } from "./storeBroadcastActions";
+import { fixedRecipientsAvailable } from "./fixedBroadcast";
+import { onTransferStart } from "./terminalOwnership";
+import { getController } from "./terminalRegistry";
 import { createPreferenceActions } from "./storePreferenceActions";
 import {
   BUFFER_FONT_FAMILY_KEY,
@@ -140,3 +143,32 @@ export const useStore = create<AppStore>((set, get, store) => ({
 
 export const useActiveTab = (): Tab | undefined =>
   useStore((s) => s.tabs.find((tab) => tab.info.id === s.activeId));
+
+// Synchronous invalidation catches even a switch away and back before React paints.
+useStore.subscribe((state, previous) => {
+  const targets = state.fixedBroadcast;
+  if (targets !== previous.fixedBroadcast) {
+    const priorSource = previous.fixedBroadcast?.[0][0];
+    const source = targets?.[0][0];
+    if (priorSource) getController(priorSource)?.invalidateDelayedInput();
+    if (source && source !== priorSource) getController(source)?.invalidateDelayedInput();
+  }
+  if (!targets || (previous.activeId === state.activeId && previous.tabs === state.tabs)) return;
+  if (!fixedRecipientsAvailable(state, targets)) {
+    useStore.setState({
+      broadcastInput: false,
+      fixedBroadcast: null,
+      status: t("broadcast.changed"),
+    });
+  }
+});
+
+onTransferStart((id) => {
+  if (useStore.getState().fixedBroadcast?.some(([target]) => id === target)) {
+    useStore.setState({
+      broadcastInput: false,
+      fixedBroadcast: null,
+      status: t("broadcast.changed"),
+    });
+  }
+});

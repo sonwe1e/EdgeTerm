@@ -45,6 +45,7 @@ function Fixture() {
       onSnippets: noop,
       broadcast: false,
       onBroadcast: noop,
+      onReviewBroadcast: noop,
       onFontSettings: noop,
       onSettings: noop,
       onKeyboardShortcuts: noop,
