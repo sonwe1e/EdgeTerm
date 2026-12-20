@@ -25,9 +25,13 @@ For a portable upgrade, keep the `data` directory beside `EdgeTerm.exe`. It hold
 1. Choose **Session → New Session…** (`Alt+N` on Windows). Select **Local Shell** for a terminal on this computer. For SSH, enter the host, user and authentication method. Choose **Connect** or **Save & connect** to open it, or **Save** to connect later from the Session panel.
 2. Right-click a tab to split the workspace or choose **Move to Pane**. You can also drag tabs between panes. **View → Keyboard Shortcuts…** lists the current bindings.
 3. Open **View → Filer Panel** (`Ctrl+Alt+→` on Windows) to browse the active session’s files. On Windows, `Ctrl+Shift+J` reveals the shell’s working directory when available. In a remote file view, drop local files to upload them. Use **Compare** in the dual-pane view to compare a local and a remote file.
-4. Open **View → Sender Panel** (`Ctrl+Alt+↓` on Windows) for reusable commands and multiline scripts. Check the selected targets before sending to multiple sessions. For live keystrokes, enable **Session → Broadcast Input** and turn it off when finished.
+4. Open **View → Sender Panel** (`Ctrl+Alt+↓` on Windows) for reusable commands and multiline scripts. Choose **Fixed** to review the connected terminals before sending or repeating. **All Sessions** includes new connections on later repeats. A fixed repeat continues with the panel hidden. Use **Stop repeat** in the status bar to end it.
+
+For synchronized typing, choose **Session → Broadcast to Fixed Recipients…** and check each destination. A new tab cannot join midway. Switching source tabs, losing a recipient or starting a ZMODEM transfer on a selected terminal stops the broadcast. **Session → Broadcast Input** keeps the live behavior and includes newly connected shells. Click the broadcast indicator to stop. Already queued input may still arrive. Check each prompt before resuming, especially after a partial send.
 
 ## Working with several terminals
+
+The status bar's millisecond reading is the recent median time from input to the next output. Background activity can arrive before the echo. The reading excludes screen drawing.
 
 - Press `Ctrl+Shift+E` to search open sessions across panes. Enter a host and directory together to distinguish tabs on the same machine, or search for a detected tool such as Pi or OpenCode. Press Enter with an empty search to return to the previous session. **Needs review** filters for background completions, bells and connection errors.
 - Press `Ctrl+Shift+U` to hide the side and bottom panels temporarily. Press it again to restore them. `Ctrl+Shift+Z` zooms the active pane or returns to the split layout. Use Command instead of Ctrl for these three shortcuts on macOS.
