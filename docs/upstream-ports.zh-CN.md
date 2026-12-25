@@ -1,6 +1,6 @@
 # 上游移植记录
 
-共同基线是上游 `v1.0.0`（`3e6e35738439a078de11abfd315c7160ca6b8ad4`）。截至 2026-11-24 的核对覆盖 `v1.0.0..v1.0.8` 共 26 个提交。下表列出 18 项功能和修复，另列 8 个版本提交。表中的源码和测试可在相应本地提交中查阅。
+共同基线是上游 `v1.0.0`（`3e6e35738439a078de11abfd315c7160ca6b8ad4`）。2026-11-24 的首次核对覆盖 `v1.0.0..v1.0.8` 共 26 个提交。首次核对包括 18 项功能和修复、8 个版本提交。2026-12-25 继续核对到上游 1.1.2（`c672763`）。表中的源码和测试可在相应本地提交中查阅。
 
 ## 1.0.1–1.0.4
 
@@ -36,15 +36,38 @@
 
 **版本提交**。1.0.1 至 1.0.8 依次为 `7568e4e`、`28efdda`、`ece336b`、`051f94e`、`ced1b63`、`83fd059`、`694d26c`、`0015880`。均仅标记来源范围，本分支独立定版。
 
+## 1.0.9–1.1.2
+
+2026-12-25 对照 [0015880 到 c672763](https://github.com/miskin-lee/EdgeTerm/compare/0015880...c672763) 共 16 个提交。以下记录适配情况，已发布的本地 v1.9.9 保持原样。
+
+| 上游提交 | 本分支处置与证据 |
+| --- | --- |
+| [020a298](https://github.com/miskin-lee/EdgeTerm/commit/020a298) · 窗口与面板大小 | 沿用 `window_state.rs` 和 `panelSizing.ts`，包含工作区边界和缩小窗口后的尺寸限制。 |
+| [dc0b228](https://github.com/miskin-lee/EdgeTerm/commit/dc0b228) · 共用组件与传输重构 | 本地已有独立的对话框、传输和连接状态管理，未整批替换。 |
+| [7583cdf](https://github.com/miskin-lee/EdgeTerm/commit/7583cdf) · Windows 便携目录、PTY 尺寸和清屏 | 将便携数据目录限定到主窗口，尊重外部配置。面板宽高任一为零时跳过测量和延时缩放。局部滚动区内的 ED 2 就地清除整个视口，保留历史和行号。见 `tests.rs`、`terminalResize.test.ts`、`terminalClear.test.ts`。行号栏切换的列数由 `terminalFit.browser.test.ts` 覆盖。保留本地连接时输入排队及连接后尺寸同步，未移植三种协议的初始尺寸和线程注册改造。 |
+| [748dac6](https://github.com/miskin-lee/EdgeTerm/commit/748dac6) · 多文件上传 | 继续使用本地统一传输队列与逐项进度，保留目录和批处理功能。 |
+| [cb8323e](https://github.com/miskin-lee/EdgeTerm/commit/cb8323e) · 登录后焦点 | 已有 `Workspace` 在焦点落回正文时交还键盘，`ModalDialog` 负责恢复打开者。新增 `WorkspaceTabFocus.test.ts` 覆盖登录后恢复和输入框保留焦点。 |
+| [606f541](https://github.com/miskin-lee/EdgeTerm/commit/606f541) · 清空端口 | 已有 `SessionDialog.tsx` 独立维护 `portText`。 |
+| [1f63a39](https://github.com/miskin-lee/EdgeTerm/commit/1f63a39)、[518dc94](https://github.com/miskin-lee/EdgeTerm/commit/518dc94)、[ca57b37](https://github.com/miskin-lee/EdgeTerm/commit/ca57b37) | 文件属性与权限、登录时询问账号、同主机多密钥均已有独立实现，见下文第一、二批。 |
+| [26ab269](https://github.com/miskin-lee/EdgeTerm/commit/26ab269) · Windows 后台节流 | 未全局关闭渲染器后台调度和计时器节流。须先对照后台输出、恢复延迟和空闲 CPU，避免常驻开销增加。 |
+| `fd2a099`、`fbc8af7` 及 4 个版本提交 | macOS 构建调整已被上游撤销。`b5c230a`、`7395f0d`、`ceb89d4`、`c672763` 为上游版本号，未采用。 |
+
+### 2026-12-25 复核范围
+
+- 已发布的 [v1.9.9](https://github.com/sonwe1e/EdgeTerm/releases/tag/v1.9.9) 指向 `339f1d0`。重新下载后，四个文件均与[发布记录](release-1.9.9.zh-CN.md)和本地归档一致。解包核对安装包与便携程序的差异仅为 Tauri 包类型标记。实际运行的是便携包，在 Windows x64、WebView2 159 上验证了双 ConPTY、会话切换、设置搜索、深目录导航、广播开关、Sender 和文件读写。未在用户系统安装或覆盖升级。
+- 将回归用例跑在修复前的本分支代码上。xterm 局部滚动区清屏后出现 `ready9`，期望为 `ready`。模拟面板高度为零时产生了 105 列 1 行的错误尺寸。两处逻辑从 v1.9.9 到 `cab09f9` 未变化。修复后这两项通过。焦点恢复用例使用模拟的控制器，行号栏切换在 Chromium 中测量实际列数。
+- `cab09f9` 加本地改动的独立标识 Windows 构建通过了上述便携流程、用户指定 WebView2 目录、子进程环境及固定广播检查。8 个真实本地终端和合成输出切换 3 轮共 24 次，末行标记可搜索，三次隐藏 DOM 变化计数均为 0。自动拖动侧栏 6 轮通过。另在本机 WSL 临时 OpenSSH 上通过同 ID 重连隔离检查。未覆盖公网服务器、真机 macOS 或 Linux 桌面。
+- `./dev.ps1 verify` 通过 2,276 项单元测试与 391 项 Chromium 测试。Rust 默认 610 项通过、39 项跳过，另从跳过项中运行三路 ConPTY、SSH 重连、输出积压恢复，3 项通过。开发依赖更新后 `npm audit` 和 `npm audit --omit=dev` 均为零告警。以上候选结果不适用于旧附件。
+
 ## SSH 配置导入与后续同步
 
 上游 PR #2 的 SSH 配置解析、批量选择和跳过重复项在本分支已有实现。多跳 ProxyJump 于 `dcefe9f` 在本地实现，每个会话按顺序保存 `jumpProfileIds`，旧单值字段在保存时迁移。导入与会话编辑分别见 `src-tauri/src/ssh_config.rs` 和 `src/test/sessionSetup.browser.test.ts`。本分支独立实现了 HostKeyAlias 的导入、编辑、查找与记录，未合入整个 PR。[上游 PR #2](https://github.com/miskin-lee/EdgeTerm/pull/2)
 
-下次从 `0015880` 核对新增提交的语义和依赖，逐项登记处置及本地证据。直接移植用 `cherry-pick -x`，适配提交写明 `Upstream: <URL / 完整 SHA>`。单独评估上游删除的功能、签名密钥和下载入口。
+下次从 `c672763` 核对新增提交的语义和依赖，逐项登记处置及本地证据。直接移植用 `cherry-pick -x`，适配提交写明 `Upstream: <URL / 完整 SHA>`。单独评估上游删除的功能、签名密钥和下载入口。
 
 ## 第一、二批本地适配
 
-以下功能按上游问题和提案在本地实现。上游同步起点仍为 `0015880`。
+以下功能按上游问题和提案在本地实现。当时的同步起点为 `0015880`。
 
 | 批次 | 来源 | 本地行为 |
 | --- | --- | --- |
