@@ -183,6 +183,27 @@ describe("clearing the screen in the normal buffer", () => {
     expect(lineMetadata(controller)).toEqual({ first: 1, count: rows });
   });
 
+  it("erases outside scroll margins without trimming history, then resumes full-screen scrolling", async () => {
+    const controller = createController(5);
+    const { rows, buffer } = controller.term;
+    await write(controller, Array.from({ length: rows + 8 }, (_, i) => `line ${i}\r\n`).join(""));
+    const base = buffer.active.baseY;
+    const history = row(controller, base - 1);
+    const { first } = lineMetadata(controller);
+    expect(base).toBe(5);
+
+    await write(controller, `\x1b[${rows};1Hfooter\x1b[2;${rows - 1}r\x1b[2J\x1b[Hready`);
+    expect(row(controller, base)).toBe("ready");
+    for (let i = 1; i < rows; i += 1) expect(row(controller, base + i)).toBe("");
+    expect(buffer.active.baseY).toBe(base);
+    expect(row(controller, base - 1)).toBe(history);
+    expect(lineMetadata(controller).first).toBe(first);
+
+    await write(controller, "\x1b[r\x1b[2J");
+    expect(row(controller, base - 1)).toBe("ready");
+    expect(lineMetadata(controller).first).toBe(first + 1);
+  });
+
   it("leaves the alternate screen alone", async () => {
     const controller = createController();
     await write(controller, "alice@server:~$ vim\r\n");

@@ -363,6 +363,7 @@ describe("TerminalController fit in a real container", () => {
 
     const gutter = pane.querySelector<HTMLElement>(".term-gutter")!;
     const host = pane.querySelector<HTMLElement>(".term-host")!;
+    const gutterOnCols = controller.term.cols;
     const gutterOnWidth = gutter.getBoundingClientRect().width;
     const hostOnWidth = host.getBoundingClientRect().width;
     expect(gutterOnWidth).toBeGreaterThan(50);
@@ -372,11 +373,13 @@ describe("TerminalController fit in a real container", () => {
     expect(getComputedStyle(gutter).display).toBe("none");
     expect(gutter.getBoundingClientRect().width).toBe(0);
     expect(host.getBoundingClientRect().width).toBeGreaterThan(hostOnWidth + 5);
+    expect(controller.term.cols).toBeGreaterThan(gutterOnCols);
 
     controller.setGutterMode("both");
     await wait(250);
     expect(gutter.getBoundingClientRect().width).toBeCloseTo(gutterOnWidth, 1);
     expect(host.getBoundingClientRect().width).toBeCloseTo(hostOnWidth, 1);
+    expect(controller.term.cols).toBe(gutterOnCols);
   });
 
   it("buffers under 200 lines resize both axes immediately", async () => {

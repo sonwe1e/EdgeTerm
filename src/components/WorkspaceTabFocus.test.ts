@@ -145,6 +145,26 @@ describe("workspace tab focus", () => {
     react.IS_REACT_ACT_ENVIRONMENT = false;
   });
 
+  it("restores orphaned focus after login without taking it from another control", async () => {
+    act(() => useStore.getState().applyState(ids[0], "connecting"));
+    await mount();
+    const prompt = document.createElement("input");
+    host.append(prompt);
+    prompt.focus();
+    prompt.remove();
+    expect(document.activeElement).toBe(document.body);
+    act(() => useStore.getState().applyState(ids[0], "connected"));
+    await nextFrame();
+    expect(document.activeElement).toBe(terminals[0].input);
+
+    act(() => useStore.getState().applyState(ids[0], "connecting"));
+    host.append(prompt);
+    prompt.focus();
+    act(() => useStore.getState().applyState(ids[0], "connected"));
+    await nextFrame();
+    expect(document.activeElement).toBe(prompt);
+  });
+
   it("hands the keyboard back to the terminal when a background tab closes", async () => {
     await mount();
     // The tab's close control had focus; closing removes it, so focus falls to

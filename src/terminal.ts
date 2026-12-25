@@ -947,8 +947,7 @@ export class TerminalController {
     // full-screen program painting in the normal buffer (Linux top, anything
     // under a TERM without smcup), and wiping the buffer for it threw away
     // the session's history the moment top started (issue #43). Those erases
-    // push the screen into the scrollback instead, as PuTTY does, so nothing
-    // that was on screen is ever lost.
+    // normally push the screen into the scrollback, as PuTTY does.
     //
     // Both run right here, while the sequence is being parsed and before
     // xterm's own erase: top clears the screen and draws its frame in the
@@ -959,10 +958,18 @@ export class TerminalController {
       const normal = this.term.buffer.active.type === "normal";
       const mode = params[0];
       if (mode === 2) {
-        // The alternate screen has no scrollback to push to, and a program
-        // erasing inside a scroll region there expects the plain erase.
-        this.term.options.scrollOnEraseInDisplay = normal && !this.shellClearing;
-        if (normal) this.screenCleared();
+        // With DECSTBM margins, xterm scrolls only the region, leaving stale
+        // text above/below it on ConPTY cls (#134). ED 2 covers the whole
+        // viewport. The public API lacks margins, so tolerate missing internals.
+        const { _buffer } = this.term.buffer.active as {
+          _buffer?: { scrollTop?: number; scrollBottom?: number };
+        };
+        const fullScreen =
+          (_buffer?.scrollTop ?? 0) === 0 &&
+          (_buffer?.scrollBottom ?? this.term.rows - 1) === this.term.rows - 1;
+        const pushHistory = normal && fullScreen && !this.shellClearing;
+        this.term.options.scrollOnEraseInDisplay = pushHistory;
+        if (normal) this.screenCleared(pushHistory);
       } else if (mode === 3 && normal) {
         this.shellClearing = true;
         this.scrollbackErased();
@@ -1449,12 +1456,8 @@ export class TerminalController {
     this.clearBufferAndMetadata();
   }
 
-  /**
-   * ED 2 in the normal buffer: the screen is about to be erased. `clear`'s own
-   * erase drops the buffer; every other one keeps it, because xterm is about
-   * to push the screen into the scrollback rather than wipe it.
-   */
-  private screenCleared() {
+  /** ED 2 in the normal buffer. Only a scroll into history can trim old rows. */
+  private screenCleared(pushHistory: boolean) {
     if (this.commands.commandRunning) this.commands.commandOutputAdvanced = true;
     if (this.shellClearing) {
       this.clearBufferAndMetadata();
@@ -1462,7 +1465,7 @@ export class TerminalController {
     }
     // The typed input is about to leave the screen with everything else.
     this.commands.dropAnchor();
-    this.followScrollTrim();
+    if (pushHistory) this.followScrollTrim();
   }
 
   /**

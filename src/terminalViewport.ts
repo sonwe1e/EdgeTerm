@@ -85,14 +85,15 @@ export class TerminalViewport {
     this.displayFrame = null;
   }
 
+  private canFit(): boolean {
+    const { disposed, visible, host } = this.context;
+    // A collapsing pane may still have width. Fitting then would send a
+    // spurious one-row resize, including from a delayed reflow or retry.
+    return !disposed && visible && !!host && host.clientWidth > 0 && host.clientHeight > 0;
+  }
+
   fit(immediate = false): { cols: number; rows: number } | null {
-    if (
-      this.context.disposed ||
-      !this.context.visible ||
-      !this.context.host ||
-      this.context.host.clientWidth === 0
-    )
-      return null;
+    if (!this.canFit()) return null;
     const proposal = this.tryPropose();
     if (!proposal) {
       // A pane mounted while hidden opened xterm before any pixel existed,
@@ -163,13 +164,7 @@ export class TerminalViewport {
       const retry = this.pendingProposeRetry;
       this.pendingProposeRetry = null;
       if (!retry) return;
-      if (
-        this.context.disposed ||
-        !this.context.visible ||
-        !this.context.host ||
-        this.context.host.clientWidth === 0
-      )
-        return;
+      if (!this.canFit()) return;
       const proposal = this.tryPropose();
       if (proposal) this.applyProposal(proposal, retry.immediate);
     });
@@ -219,13 +214,7 @@ export class TerminalViewport {
   }
 
   private applyFit(): { cols: number; rows: number } | null {
-    if (
-      this.context.disposed ||
-      !this.context.visible ||
-      !this.context.host ||
-      this.context.host.clientWidth === 0
-    )
-      return null;
+    if (!this.canFit()) return null;
     try {
       this.context.fitAddon.fit();
     } catch {

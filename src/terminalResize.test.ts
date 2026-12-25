@@ -29,6 +29,8 @@ async function fixture(lines = 0) {
   };
   state.host = document.createElement("div");
   Object.defineProperty(state.host, "clientWidth", { value: 800 });
+  let height = 500;
+  Object.defineProperty(state.host, "clientHeight", { get: () => height });
   state.visible = true;
   let dimensions: { cols: number; rows: number } | undefined = {
     cols: controller.term.cols,
@@ -44,6 +46,9 @@ async function fixture(lines = 0) {
   return {
     controller,
     onResize,
+    setHeight: (value: number) => {
+      height = value;
+    },
     unmeasure: () => {
       dimensions = undefined;
     },
@@ -59,6 +64,21 @@ afterEach(() => {
 });
 
 describe("resize policy at the terminal boundary", () => {
+  it("does not shrink the PTY to one row when a pane temporarily loses height", async () => {
+    const { controller, propose, setHeight, onResize } = await fixture(250);
+    propose(105, controller.term.rows);
+    controller.scheduleFit();
+    setHeight(0);
+    propose(105, 1);
+    vi.advanceTimersByTime(200);
+    expect(controller.fit(true)).toBeNull();
+    expect(onResize).not.toHaveBeenCalled();
+    setHeight(500);
+    propose(105, 23);
+    controller.fit(true);
+    expect(onResize).toHaveBeenCalledWith(105, 23);
+  });
+
   it("applies successive width changes immediately below 200 normal-buffer lines", async () => {
     const { controller: c, propose, onResize } = await fixture();
     propose(90, 20);
