@@ -45,10 +45,11 @@ export type PaintRecord = {
  * selection drag crawls (issue #14). A hidden tab has no use for the fast
  * renderer and every context pins a window-sized GPU surface, so the least
  * recently shown terminals give theirs up and load it again when shown.
- * Six covers the tabs someone actually cycles through, keeps GPU memory to
- * a few hundred megabytes and stays well clear of the limit.
+ * Prefer visible splits. Hidden tabs retain a surface only during a short
+ * switch-back window, even when the pool has spare slots.
  */
 export const WEBGL_MAX_TERMINALS = 6;
+export const WEBGL_HIDDEN_TIMEOUT_MS = 5000;
 
 /** Let rapid visits to an evicted tab use its DOM renderer before reclaiming a GPU slot. */
 export const WEBGL_REACTIVATION_DELAY_MS = 250;

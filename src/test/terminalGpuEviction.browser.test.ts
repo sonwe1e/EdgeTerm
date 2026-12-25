@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TerminalController } from "../terminal";
 import { isWebglEnabled, setWebglEnabled } from "../terminalRegistry";
 import "../styles.css";
@@ -19,37 +19,67 @@ afterEach(() => {
   setWebglEnabled(previousWebgl);
 });
 
-it("does not paint an evicted terminal while hidden and preserves it on return", async () => {
+beforeEach(() => {
   previousWebgl = isWebglEnabled();
   setWebglEnabled(true);
-  const make = () => {
-    const slot = document.createElement("div");
-    slot.className = "pane-slot";
-    slot.style.cssText = "position:absolute;left:0;top:0;width:900px;height:480px";
-    const host = document.createElement("div");
-    host.className = "term-pane";
-    slot.append(host);
-    document.body.append(slot);
-    const controller = new TerminalController(
-      `gpu-eviction-${live.length}`,
-      {
-        onData() {},
-        onResize() {},
-        onStatus() {},
-        onCommand() {},
-        onCommandState() {},
-        suggest: () => [],
-        forgetSuggestion() {},
-      },
-      14,
-      10000,
-    );
-    live.push({ controller, slot });
-    controller.attach(host);
-    controller.setVisible(true);
-    controller.fit(true);
-    return { controller, slot };
-  };
+});
+
+function make() {
+  const slot = document.createElement("div");
+  slot.className = "pane-slot";
+  slot.style.cssText = "position:absolute;left:0;top:0;width:900px;height:480px";
+  const host = document.createElement("div");
+  host.className = "term-pane";
+  slot.append(host);
+  document.body.append(slot);
+  const controller = new TerminalController(
+    `gpu-eviction-${live.length}`,
+    {
+      onData() {},
+      onResize() {},
+      onStatus() {},
+      onCommand() {},
+      onCommandState() {},
+      suggest: () => [],
+      forgetSuggestion() {},
+    },
+    14,
+    10000,
+  );
+  live.push({ controller, slot });
+  controller.attach(host);
+  controller.setVisible(true);
+  controller.fit(true);
+  return { controller, slot };
+}
+
+it("restores GPU rendering and hidden output after the idle timeout", async () => {
+  const { controller, slot } = make();
+  const canvas = () => slot.querySelector(".xterm-screen > canvas");
+  await twoFrames();
+  expect(canvas()).not.toBeNull();
+  slot.classList.add("is-hidden");
+  controller.setVisible(false);
+  await expect.poll(canvas, { timeout: 8000 }).toBeNull();
+  await new Promise<void>((parsed) =>
+    controller.write(new TextEncoder().encode("while-hidden 你好"), parsed),
+  );
+  await twoFrames();
+  expect(slot.querySelector(".xterm-rows")!.textContent).toBe("");
+  expect(controller.term.buffer.active.getLine(0)?.translateToString(true)).toContain(
+    "while-hidden 你好",
+  );
+  slot.classList.remove("is-hidden");
+  controller.setVisible(true);
+  controller.fit(true);
+  await twoFrames();
+  expect(canvas()).not.toBeNull();
+  expect(controller.term.buffer.active.getLine(0)?.translateToString(true)).toContain(
+    "while-hidden 你好",
+  );
+}, 12000);
+
+it("does not paint an evicted terminal while hidden and preserves it on return", async () => {
   const first = make();
   await new Promise<void>((resolve) =>
     first.controller.term.write(

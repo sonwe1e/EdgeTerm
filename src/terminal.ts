@@ -1195,9 +1195,8 @@ export class TerminalController {
 
   /**
    * Tells the terminal whether its pane is on screen. WebGL is loaded on
-   * showing and kept while hidden, so switching back to a recent tab costs
-   * nothing; the least recently shown terminals lose theirs past
-   * WEBGL_MAX_TERMINALS. An evicted tab first shows its DOM fallback when
+   * showing and kept briefly while hidden. Pool pressure can evict a hidden
+   * renderer sooner. An evicted tab first shows its DOM fallback when
    * the pool is full, then reacquires a GPU slot if the visit lasts.
    */
   setVisible(visible: boolean) {

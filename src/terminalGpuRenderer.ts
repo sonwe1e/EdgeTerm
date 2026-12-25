@@ -3,6 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import { paintVisibleDomRenderer } from "./terminalDomRenderer";
 import { isWebglEnabled } from "./terminalRegistry";
 import {
+  WEBGL_HIDDEN_TIMEOUT_MS,
   WEBGL_MAX_TERMINALS,
   WEBGL_REACTIVATION_DELAY_MS,
   WEBGL_RECOVERY_DELAY_MS,
@@ -34,6 +35,7 @@ export class TerminalGpuRenderer {
   private webglTimer: number | null = null;
 
   private reactivationTimer: number | null = null;
+  private hiddenTimer: number | null = null;
 
   /** A pool eviction is different from an explicit preference change or a loss. */
   private evicted = false;
@@ -49,6 +51,7 @@ export class TerminalGpuRenderer {
   loadWebgl() {
     if (!isWebglEnabled() || this.context.disposed || !this.context.visible || !this.context.host)
       return;
+    this.cancelHiddenRelease();
     if (this.webgl) {
       this.promoteWebgl();
       return;
@@ -116,6 +119,7 @@ export class TerminalGpuRenderer {
   }
 
   unloadWebgl() {
+    this.cancelHiddenRelease();
     const webgl = this.webgl;
     if (!webgl) return;
     // The addon only detaches its canvas; the GPU context behind it (and
@@ -135,9 +139,21 @@ export class TerminalGpuRenderer {
     } else if (this.context.visible) this.loadWebgl();
   }
 
-  /** A brief visit should not evict another tab after it is hidden again. */
+  /** Keep quick switches warm, but never keep an idle GPU surface indefinitely. */
   suspend() {
     this.cancelReactivation();
+    if (this.webglTimer !== null) window.clearTimeout(this.webglTimer);
+    this.webglTimer = null;
+    if (!this.webgl || this.hiddenTimer !== null) return;
+    this.hiddenTimer = window.setTimeout(() => {
+      this.hiddenTimer = null;
+      if (!this.context.visible) this.unloadWebgl();
+    }, WEBGL_HIDDEN_TIMEOUT_MS);
+  }
+
+  private cancelHiddenRelease() {
+    if (this.hiddenTimer !== null) window.clearTimeout(this.hiddenTimer);
+    this.hiddenTimer = null;
   }
 
   paintFallback() {
@@ -180,6 +196,7 @@ export class TerminalGpuRenderer {
     // The addon reports the loss 3 s after the event; it may have been
     // unloaded in between.
     if (this.webgl !== webgl) return;
+    this.cancelHiddenRelease();
     webgl.dispose();
     this.setWebgl(null);
     console.warn(`terminal ${this.context.sessionId}: WebGL context lost`);
@@ -226,11 +243,12 @@ export class TerminalGpuRenderer {
     if (index >= 0) webglTerminals.splice(index, 1);
     webglTerminals.unshift(this);
     while (webglTerminals.length > WEBGL_MAX_TERMINALS) {
-      const victim = webglTerminals.pop();
-      if (victim) {
-        victim.evicted = true;
-        victim.unloadWebgl();
+      let victim = webglTerminals[webglTerminals.length - 1];
+      for (const holder of webglTerminals) {
+        if (!holder.context.visible) victim = holder;
       }
+      victim.evicted = true;
+      victim.unloadWebgl();
     }
   }
   constructor(private readonly context: Context) {}

@@ -56,6 +56,54 @@ it("keeps six GPU holders and evicts the least recently promoted renderer", () =
   expect(holders[0].loadAddon).toHaveBeenCalledOnce();
 });
 
+it("keeps a fast return warm but releases a long-hidden renderer until it is shown", () => {
+  vi.useFakeTimers();
+  const { gpu, context, loadAddon } = renderer();
+  context.visible = false;
+  gpu.suspend();
+  vi.advanceTimersByTime(4900);
+  context.visible = true;
+  gpu.loadWebgl();
+  vi.advanceTimersByTime(5000);
+  expect(fixtures.addons[0].dispose).not.toHaveBeenCalled();
+  context.visible = false;
+  gpu.suspend();
+  vi.advanceTimersByTime(5000);
+  expect(fixtures.addons[0].dispose).toHaveBeenCalledOnce();
+  fixtures.addons[0].lose();
+  expect(vi.getTimerCount()).toBe(0);
+  context.visible = true;
+  gpu.loadWebgl();
+  expect(loadAddon).toHaveBeenCalledTimes(2);
+});
+
+it("evicts a hidden renderer before a visible split and cancels its timer", () => {
+  vi.useFakeTimers();
+  const holders = Array.from({ length: 6 }, renderer);
+  holders[4].context.visible = false;
+  holders[4].gpu.suspend();
+  renderer();
+  expect(fixtures.addons[4].dispose).toHaveBeenCalledOnce();
+  expect(fixtures.addons[0].dispose).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("cancels hidden timers on dispose, loss or disabling the renderer", () => {
+  vi.useFakeTimers();
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const holders = Array.from({ length: 3 }, renderer);
+  for (const { gpu, context } of holders) {
+    context.visible = false;
+    gpu.suspend();
+  }
+  expect(vi.getTimerCount()).toBe(3);
+  holders[0].gpu.dispose();
+  fixtures.addons[1].lose();
+  fixtures.enabled = false;
+  holders[2].gpu.refreshWebgl();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("defers reclaiming a GPU renderer when an evicted tab is briefly revisited", () => {
   vi.useFakeTimers();
   const holders = Array.from({ length: 6 }, renderer);
