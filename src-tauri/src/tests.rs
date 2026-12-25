@@ -3680,3 +3680,15 @@ Host lab
     assert_eq!(lab.forwards.len(), 1, "the removed DynamicForward is gone");
     assert_eq!(lab.forwards[0].listen_port, 8888);
 }
+
+#[test]
+fn webview_profile_only_defaults_to_portable_data_without_an_override() {
+    use super::portable_webview_dir;
+    let data = PathBuf::from("portable data");
+    assert_eq!(portable_webview_dir(None, false), None);
+    assert_eq!(portable_webview_dir(Some(data.clone()), true), None);
+    assert_eq!(
+        portable_webview_dir(Some(data.clone()), false),
+        Some(data.join("webview"))
+    );
+}

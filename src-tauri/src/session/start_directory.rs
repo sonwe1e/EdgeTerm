@@ -119,16 +119,12 @@ mod tests {
         let mut command = CommandBuilder::new(&argv[0]);
         command.args(&argv[1..]);
         command.cwd(&root);
-        // Gate the directory change below on what the real child receives.
-        // Only the app's injection (cmd) is stripped. A user value (PS) stays.
-        command.env(
-            "WEBVIEW2_USER_DATA_FOLDER",
-            if powershell { "external" } else { "portable" },
-        );
-        super::super::local::isolate_webview_profile(
-            &mut command,
-            Some(std::path::Path::new("portable")),
-        );
+        // Cover both an explicit external profile and an unset environment.
+        if powershell {
+            command.env("WEBVIEW2_USER_DATA_FOLDER", "external");
+        } else {
+            command.env_remove("WEBVIEW2_USER_DATA_FOLDER");
+        }
         if let Some(prompt) = prompt {
             command.env("PROMPT", prompt);
         }

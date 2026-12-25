@@ -28,9 +28,6 @@ mod preview;
 mod project;
 mod remote_edit;
 mod resource_monitor;
-#[cfg(windows)]
-static PORTABLE_WEBVIEW_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-
 mod session;
 mod ssh_config;
 mod ssh_keys;
@@ -118,6 +115,16 @@ fn reveal_main_window(window: &tauri::WebviewWindow) {
     let _ = window.set_focus();
 }
 
+#[cfg(any(windows, test))]
+fn portable_webview_dir(
+    portable: Option<std::path::PathBuf>,
+    external_profile: bool,
+) -> Option<std::path::PathBuf> {
+    portable
+        .filter(|_| !external_profile)
+        .map(|dir| dir.join("webview"))
+}
+
 /// Build the main window from `tauri.conf.json` (`create: false` there keeps
 /// Tauri from creating it first), at the size it had when it last changed
 /// (`store::startup_window`, maximized again if it was) rather than the
@@ -187,6 +194,15 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         builder = builder.decorations(false);
+    }
+    // Keep the portable profile scoped to this window. Changing the process
+    // environment also redirects unrelated WebView2 apps started by children.
+    #[cfg(windows)]
+    if let Some(dir) = portable_webview_dir(
+        store::portable_data_dir(),
+        std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_some(),
+    ) {
+        builder = builder.data_directory(dir);
     }
     let window = builder.visible(false).build()?;
     #[cfg(target_os = "windows")]
@@ -335,18 +351,6 @@ pub fn run() {
     // First, so every later failure has somewhere to land. Logging is
     // best-effort: a directory that cannot be created only disables it.
     diagnostics::init();
-    // In portable mode the WebView2 profile must travel with the data
-    // directory as well — localStorage holds the frontend preferences.  The
-    // WebView2 loader reads this variable and it takes precedence over the
-    // user data folder wry passes, so it must be set before the webview is
-    // created; an already-set variable is the user's and is left alone.
-    #[cfg(target_os = "windows")]
-    if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
-        if let Some(dir) = store::portable_data_dir() {
-            let _ = PORTABLE_WEBVIEW_DIR.set(dir.join("webview"));
-            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir.join("webview"));
-        }
-    }
     // Linux + NVIDIA Wayland startup crash: same spirit as the GPU sandbox
     // fallback in `gpu_fallback` — detect the crashing combination before
     // GTK/WebKit are initialised and inject the escape variable ourselves.
