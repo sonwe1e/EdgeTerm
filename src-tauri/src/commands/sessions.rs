@@ -179,7 +179,11 @@ async fn open_session_inner(
     // Reconnects reuse the tab id, but must retire the old generation even
     // when it ended naturally with some final ACKs still in flight.
     state.outputs.close_session(&id);
-    let on_output = state.outputs.open(&id, output_token.clone(), on_output)?;
+    let on_output = state
+        .outputs
+        .open(&id, output_token.clone(), move |bytes| {
+            on_output.send(InvokeResponseBody::Raw(bytes)).is_ok()
+        })?;
     let mut info = session::make_info(&id, &profile);
     // The recording a terminal profile asked for. Opened right before the
     // session starts producing output — after an SSH handshake, so a

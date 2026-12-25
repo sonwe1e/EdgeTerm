@@ -5,7 +5,7 @@ use super::*;
 #[tauri::command]
 #[cfg_attr(feature = "bindings", specta::specta)]
 pub fn write_session(state: State<'_, AppState>, id: String, data: String) -> Result<()> {
-    state.sessions.write_text(&id, &data)
+    state.sessions.write_text(&id, data)
 }
 
 #[tauri::command]
@@ -38,24 +38,24 @@ pub(super) fn binary_metadata<T: serde::de::DeserializeOwned>(encoded: &str) -> 
 /// decoding can be tested without building a full `InvokeRequest`.
 /// `feature_ipc_tests` drives the real dispatch through `binary_request`, so
 /// this split exists for small decode cases, not as a substitute for that.
-pub(super) fn binary_request_parts<T: serde::de::DeserializeOwned>(
+pub(super) fn binary_request_parts<'a, T: serde::de::DeserializeOwned>(
     metadata: Option<&tauri::http::HeaderValue>,
-    body: &tauri::ipc::InvokeBody,
-) -> Result<(T, Vec<u8>)> {
+    body: &'a tauri::ipc::InvokeBody,
+) -> Result<(T, &'a [u8])> {
     let encoded = metadata
         .ok_or_else(|| AppError::new("missing binary metadata"))?
         .to_str()
         .map_err(err)?;
     let target = binary_metadata(encoded)?;
     match body {
-        tauri::ipc::InvokeBody::Raw(bytes) => Ok((target, bytes.clone())),
+        tauri::ipc::InvokeBody::Raw(bytes) => Ok((target, bytes)),
         _ => Err(AppError::new("expected a raw binary body")),
     }
 }
 
-pub(super) fn binary_request<T: serde::de::DeserializeOwned>(
-    request: &tauri::ipc::Request<'_>,
-) -> Result<(T, Vec<u8>)> {
+pub(super) fn binary_request<'a, T: serde::de::DeserializeOwned>(
+    request: &'a tauri::ipc::Request<'_>,
+) -> Result<(T, &'a [u8])> {
     binary_request_parts(request.headers().get("x-edgeterm-metadata"), request.body())
 }
 
@@ -66,7 +66,11 @@ pub async fn write_session_bytes(
     request: tauri::ipc::Request<'_>,
 ) -> Result<()> {
     let (target, bytes) = binary_request::<BinarySessionTarget>(&request)?;
-    state.sessions.write_confirmed(&target.id, bytes).await
+    // Only the session queue outlives the borrowed IPC request.
+    state
+        .sessions
+        .write_confirmed(&target.id, bytes.to_vec())
+        .await
 }
 
 #[tauri::command]
@@ -148,7 +152,7 @@ pub async fn zmodem_create_file(path: String) -> Result<()> {
 #[tauri::command]
 pub async fn zmodem_write_bytes(request: tauri::ipc::Request<'_>) -> Result<()> {
     let (target, bytes) = binary_request::<BinaryFileTarget>(&request)?;
-    write_transfer_bytes(target.path, target.offset, &bytes).await
+    write_transfer_bytes(target.path, target.offset, bytes).await
 }
 
 pub(super) async fn write_transfer_bytes(path: String, offset: u64, bytes: &[u8]) -> Result<()> {
@@ -235,6 +239,10 @@ mod binary_transfer_tests {
         assert_eq!(target.path, "C:\\测试\\é #%.bin");
         assert_eq!(target.offset, 1048576);
         assert_eq!(bytes, vec![0, 128, 255, 0, 159]);
+        let tauri::ipc::InvokeBody::Raw(original) = &body else {
+            unreachable!()
+        };
+        assert_eq!(bytes.as_ptr(), original.as_ptr());
     }
 
     #[test]

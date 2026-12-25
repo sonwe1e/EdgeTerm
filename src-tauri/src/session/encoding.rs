@@ -6,6 +6,8 @@
 //! seen the raw bytes), and the keyboard input going back is encoded here,
 //! through `SessionManager::write_text`. Binary writes are never converted.
 
+use std::borrow::Cow;
+
 use encoding_rs::{EncoderResult, Encoding, UTF_16BE, UTF_16LE, UTF_8};
 
 use crate::model::SessionProfile;
@@ -29,13 +31,14 @@ pub fn resolve(label: &str) -> &'static Encoding {
 /// Encodes keyboard or paste text for the session. A character the encoding
 /// has no code for becomes `?`; the WHATWG default of an HTML numeric
 /// reference (`&#128512;`) would reach the shell as those literal characters.
-pub fn encode_input(encoding: &'static Encoding, text: &str) -> Vec<u8> {
+pub fn encode_input<'a>(encoding: &'static Encoding, text: impl Into<Cow<'a, str>>) -> Vec<u8> {
+    let text = text.into();
     if encoding == UTF_8 {
-        return text.as_bytes().to_vec();
+        return text.into_owned().into_bytes();
     }
     let mut encoder = encoding.new_encoder();
     let mut out = Vec::with_capacity(text.len() + 16);
-    let mut rest = text;
+    let mut rest = text.as_ref();
     loop {
         let room = encoder
             .max_buffer_length_from_utf8_without_replacement(rest.len())
@@ -98,6 +101,10 @@ mod tests {
     #[test]
     fn utf8_input_passes_through_unchanged() {
         assert_eq!(encode_input(UTF_8, "ls 你好\r"), "ls 你好\r".as_bytes());
+        let paste = "终端 paste".repeat(4096);
+        let storage = paste.as_ptr();
+        let bytes = encode_input(UTF_8, paste);
+        assert_eq!(bytes.as_ptr(), storage);
     }
 
     #[test]

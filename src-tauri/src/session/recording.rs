@@ -296,6 +296,36 @@ mod tests {
     }
 
     #[test]
+    fn recording_preserves_both_moved_and_copied_pty_reads() {
+        use crate::session::{output::OutputStreams, OutputPump};
+
+        let dir = scratch_dir();
+        let mut profile = crate::tests::profile(SessionKind::Local);
+        profile.record = true;
+        profile.record_dir = Some(dir.display().to_string());
+        let recorder =
+            Recorder::start("test", &profile, Box::new(|_, error| panic!("{error}"))).unwrap();
+        let path = recorder.path().to_owned();
+        let output = OutputStreams::default()
+            .open("test", "test".into(), |_| true)
+            .unwrap();
+        let mut pump = OutputPump::new(output, Some(recorder));
+        let mut buf = vec![b'x'; 32 * 1024];
+        pump.flush_pty_read(&mut buf, 24576);
+        buf[..4].copy_from_slice(b"last");
+        pump.flush_pty_read(&mut buf, 4);
+        drop(pump);
+
+        let text = String::from_utf8(wait_for_trailer(&path)).unwrap();
+        let (_, body) = text.split_once("====\r\n").unwrap();
+        assert_eq!(
+            body.split_once("\r\n==== recording ended ").unwrap().0,
+            "x".repeat(24576) + "last"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn records_the_raw_output_between_header_and_trailer() {
         let dir = scratch_dir();
         let mut profile = crate::tests::profile(SessionKind::Local);

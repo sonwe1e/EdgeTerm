@@ -4,7 +4,6 @@ use crate::model::{SessionInfo, SessionKind, SessionProfile};
 use crate::session::ssh::{spawn, test_transport, SharedTransport};
 use crate::session::{output::OutputStreams, SessionCommand, SessionHandle, SessionManager};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
-use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::sync::mpsc;
 
 struct Shell {
@@ -26,16 +25,9 @@ impl Shell {
         let generation = uuid::Uuid::new_v4().to_string();
         let (sent, output) = mpsc::unbounded_channel();
         let stream = OutputStreams::default()
-            .open(
-                id,
-                generation.clone(),
-                Channel::new(move |body| {
-                    if let InvokeResponseBody::Raw(bytes) = body {
-                        let _ = sent.send(bytes);
-                    }
-                    Ok(())
-                }),
-            )
+            .open(id, generation.clone(), move |bytes| {
+                sent.send(bytes).is_ok()
+            })
             .unwrap();
         let (tx, rx) = mpsc::unbounded_channel();
         spawn(app.clone(), id.into(), conn, rx, None, stream);

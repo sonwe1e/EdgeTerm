@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use parking_lot::{Condvar, Mutex};
-use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::sync::Notify;
 
 pub const OUTPUT_CHUNK: usize = 64 * 1024;
@@ -48,11 +47,13 @@ impl Shared {
 pub struct OutputStreams(Arc<Shared>);
 
 impl OutputStreams {
+    /// The sink owns each granted chunk. Returning false permanently closes
+    /// the stream and releases all its outstanding credits.
     pub fn open(
         &self,
         session: &str,
         token: String,
-        channel: Channel<InvokeResponseBody>,
+        deliver: impl Fn(Vec<u8>) -> bool + Send + Sync + 'static,
     ) -> crate::error::Result<OutputChannel> {
         let mut ledger = self.0.ledger.lock();
         if token.is_empty() || ledger.streams.contains_key(&token) {
@@ -70,7 +71,7 @@ impl OutputStreams {
         Ok(OutputChannel {
             streams: self.clone(),
             token,
-            channel,
+            deliver: Box::new(deliver),
         })
     }
 
@@ -116,7 +117,7 @@ impl OutputStreams {
 pub struct OutputChannel {
     streams: OutputStreams,
     token: String,
-    channel: Channel<InvokeResponseBody>,
+    deliver: Box<dyn Fn(Vec<u8>) -> bool + Send + Sync>,
 }
 
 impl OutputChannel {
@@ -158,7 +159,7 @@ impl OutputChannel {
             let tail = bytes.split_off(count);
             std::mem::replace(bytes, tail)
         };
-        if self.channel.send(InvokeResponseBody::Raw(payload)).is_err() {
+        if !(self.deliver)(payload) {
             self.cancel();
             return 0;
         }
@@ -223,12 +224,10 @@ mod tests {
     fn stream(streams: &OutputStreams, id: &str) -> (OutputChannel, Arc<AtomicUsize>) {
         let received = Arc::new(AtomicUsize::new(0));
         let count = received.clone();
-        let channel = Channel::new(move |body| {
-            if let InvokeResponseBody::Raw(bytes) = body {
-                count.fetch_add(bytes.len(), Ordering::SeqCst);
-            }
-            Ok(())
-        });
+        let channel = move |bytes: Vec<u8>| {
+            count.fetch_add(bytes.len(), Ordering::SeqCst);
+            true
+        };
         (streams.open(id, id.to_owned(), channel).unwrap(), received)
     }
 
@@ -295,15 +294,24 @@ mod tests {
         assert_eq!(streams.0.ledger.lock().outstanding, 3);
         streams.acknowledge("tab", 3);
         assert!(streams.0.ledger.lock().streams.is_empty());
-        let next = streams
-            .open("tab", "next".into(), Channel::new(|_| Ok(())))
-            .unwrap();
+        let next = streams.open("tab", "next".into(), |_| true).unwrap();
         next.send(&mut vec![4, 5]);
         streams.acknowledge("tab", 100);
         assert_eq!(streams.0.ledger.lock().outstanding, 2);
         streams.close_session("tab");
         assert!(next.is_closed());
         assert_eq!(streams.0.ledger.lock().outstanding, 0);
+    }
+
+    #[test]
+    fn sink_failure_reclaims_credit_and_allows_a_new_stream() {
+        let streams = OutputStreams::default();
+        let rejected = streams.open("test", "original".into(), |_| false).unwrap();
+        assert_eq!(rejected.send(&mut vec![1; OUTPUT_CHUNK]), 0);
+        assert!(rejected.is_closed());
+        assert_eq!(streams.0.ledger.lock().outstanding, 0);
+        let replacement = streams.open("test", "next".into(), |_| true).unwrap();
+        assert_eq!(replacement.send(&mut vec![42]), 1);
     }
 
     #[test]

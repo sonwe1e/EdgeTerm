@@ -24,8 +24,6 @@ use std::sync::Arc;
 use encoding_rs::Encoding;
 use parking_lot::Mutex;
 use serde::Serialize;
-#[cfg(test)]
-use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -215,7 +213,11 @@ impl SessionManager {
     }
 
     /// Keyboard and paste text, encoded the way the session expects it.
-    pub fn write_text(&self, id: &str, text: &str) -> Result<()> {
+    pub fn write_text<'a>(
+        &self,
+        id: &str,
+        text: impl Into<std::borrow::Cow<'a, str>>,
+    ) -> Result<()> {
         let guard = self.sessions.lock();
         let handle = Self::handle(&guard, id)?;
         let bytes = encoding::encode_input(handle.encoding, text);
@@ -400,7 +402,7 @@ impl OutputPump {
     pub fn new(output: OutputChannel, recorder: Option<Recorder>) -> Self {
         Self {
             output,
-            buf: Vec::with_capacity(8192),
+            buf: Vec::new(),
             recorder,
             deadline: None,
         }
@@ -422,6 +424,23 @@ impl OutputPump {
         if self.buf.len() >= Self::MAX {
             self.flush();
         }
+    }
+
+    /// A blocking PTY read must flush before the next read. Move full or
+    /// mostly full buffers straight to the output sink. For small replies
+    /// reuse the scratch space rather than pinning 32 KiB per key in IPC.
+    fn flush_pty_read(&mut self, scratch: &mut Vec<u8>, read: usize) {
+        if self.buf.is_empty() && read >= scratch.len() / 2 && !self.is_closed() {
+            if let Some(recorder) = &self.recorder {
+                recorder.write(&scratch[..read]);
+            }
+            let next = vec![0; scratch.len()];
+            self.buf = std::mem::replace(scratch, next);
+            self.buf.truncate(read);
+        } else {
+            self.push(&scratch[..read]);
+        }
+        self.flush();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -663,7 +682,6 @@ mod tests {
         use portable_pty::{native_pty_system, CommandBuilder, PtySize};
         use std::io::{Read, Write};
         use std::time::Duration;
-        use tauri::ipc::InvokeResponseBody;
 
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -696,16 +714,7 @@ mod tests {
         let streams = OutputStreams::default();
         let (sent, received) = std::sync::mpsc::channel();
         let output = streams
-            .open(
-                "pty",
-                "pty".into(),
-                Channel::new(move |body| {
-                    if let InvokeResponseBody::Raw(bytes) = body {
-                        let _ = sent.send(bytes);
-                    }
-                    Ok(())
-                }),
-            )
+            .open("pty", "pty".into(), move |bytes| sent.send(bytes).is_ok())
             .unwrap();
         let worker = std::thread::spawn(move || {
             let mut pump = OutputPump::new(output, None);
@@ -713,10 +722,7 @@ mod tests {
             while pump.wait_readable() {
                 match reader.read(&mut bytes) {
                     Ok(0) => break,
-                    Ok(n) => {
-                        pump.push(&bytes[..n]);
-                        pump.flush();
-                    }
+                    Ok(n) => pump.flush_pty_read(&mut bytes, n),
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(_) => break,
                 }
@@ -782,20 +788,37 @@ mod tests {
         assert!(text.contains("native-flow-marker-30000"));
     }
 
+    #[test]
+    fn large_pty_reads_move_storage_and_small_reads_reuse_scratch() {
+        let streams = output::OutputStreams::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let output = streams
+            .open("pty", "one".into(), move |bytes| tx.send(bytes).is_ok())
+            .unwrap();
+        let mut pump = OutputPump::new(output, None);
+        let mut buf = vec![42; 32 * 1024];
+        let original = buf.as_ptr();
+        pump.flush_pty_read(&mut buf, 1);
+        assert_eq!(rx.recv().unwrap(), [42]);
+        assert_eq!(buf.as_ptr(), original);
+        pump.flush_pty_read(&mut buf, 24 * 1024);
+        let sent = rx.recv().unwrap();
+        assert_eq!(sent.as_ptr(), original);
+        assert_eq!(sent, vec![42; 24 * 1024]);
+        assert_eq!(buf.len(), 32 * 1024);
+    }
+
     #[tokio::test]
     async fn output_pump_preserves_order_across_slow_consumption_and_final_partial_batch() {
         use super::output::OutputStreams;
-        use tauri::ipc::InvokeResponseBody;
         let streams = OutputStreams::default();
         let delivered = Arc::new(Mutex::new(Vec::new()));
         let capture = delivered.clone();
-        let channel = Channel::new(move |body| {
-            if let InvokeResponseBody::Raw(bytes) = body {
-                assert!(bytes.len() <= OUTPUT_CHUNK);
-                capture.lock().extend(bytes);
-            }
-            Ok(())
-        });
+        let channel = move |bytes: Vec<u8>| {
+            assert!(bytes.len() <= OUTPUT_CHUNK);
+            capture.lock().extend(bytes);
+            true
+        };
         let mut pump =
             OutputPump::new(streams.open("test", "token".into(), channel).unwrap(), None);
         let input: Vec<u8> = (0..2 * 1024 * 1024 + 17).map(|i| (i % 251) as u8).collect();
@@ -816,19 +839,46 @@ mod tests {
         assert_eq!(*delivered.lock(), input);
     }
 
+    #[test]
+    fn a_partial_pty_credit_keeps_the_suffix_ahead_of_the_next_read() {
+        let streams = output::OutputStreams::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let channel = streams
+            .open("tab", "pty".into(), move |bytes| tx.send(bytes).is_ok())
+            .unwrap();
+        let mut pump = OutputPump::new(channel, None);
+        let size = 32 * 1024;
+        let mut scratch = vec![1; size];
+        for _ in 0..16 {
+            pump.flush_pty_read(&mut scratch, size);
+            assert_eq!(rx.try_recv().unwrap().len(), size);
+        }
+        streams.acknowledge("pty", 11);
+        scratch.fill(2);
+        pump.flush_pty_read(&mut scratch, size);
+        assert_eq!(rx.try_recv().unwrap(), vec![2; 11]);
+        scratch.fill(3);
+        pump.flush_pty_read(&mut scratch, size);
+        assert!(rx.try_recv().is_err());
+        streams.acknowledge("pty", 512 * 1024 + 11);
+        pump.flush();
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            [vec![2; size - 11], vec![3; size]].concat()
+        );
+        assert!(pump.is_empty());
+    }
+
     #[tokio::test]
     async fn one_byte_fragments_are_batched_and_eof_preserves_every_byte() {
         use super::output::OutputStreams;
-        use tauri::ipc::InvokeResponseBody;
         let streams = OutputStreams::default();
         let delivered = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
         let capture = delivered.clone();
-        let channel = Channel::new(move |body| {
-            if let InvokeResponseBody::Raw(bytes) = body {
-                capture.lock().push(bytes);
-            }
-            Ok(())
-        });
+        let channel = move |bytes: Vec<u8>| {
+            capture.lock().push(bytes);
+            true
+        };
         let mut pump = OutputPump::new(
             streams
                 .open("fragments", "fragments".into(), channel)
@@ -853,9 +903,7 @@ mod tests {
     async fn small_packets_keep_the_first_flush_deadline() {
         use super::output::OutputStreams;
         let streams = OutputStreams::default();
-        let output = streams
-            .open("small", "small".into(), Channel::new(|_| Ok(())))
-            .unwrap();
+        let output = streams.open("small", "small".into(), |_| true).unwrap();
         let mut pump = OutputPump::new(output, None);
         pump.push(b"one");
         let deadline = pump.deadline;
@@ -881,9 +929,7 @@ mod tests {
     async fn cancellation_releases_an_eof_waiting_for_credits() {
         use super::output::OutputStreams;
         let streams = OutputStreams::default();
-        let output = streams
-            .open("eof", "eof".into(), Channel::new(|_| Ok(())))
-            .unwrap();
+        let output = streams.open("eof", "eof".into(), |_| true).unwrap();
         let mut pump = OutputPump::new(output, None);
         while pump.can_read() {
             pump.push(&vec![0; OUTPUT_CHUNK]);

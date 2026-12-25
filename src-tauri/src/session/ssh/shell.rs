@@ -482,8 +482,6 @@ async fn shell_input_marks_the_window_before_the_writer_can_block() {
 /// stalled-write cases build on.
 #[tokio::test]
 async fn scripted_output_reaches_the_terminal_and_close_ends_the_session() {
-    use tauri::ipc::InvokeResponseBody;
-
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let (reader_tx, reader_rx) = tokio::sync::mpsc::unbounded_channel();
     let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -496,12 +494,10 @@ async fn scripted_output_reaches_the_terminal_and_close_ends_the_session() {
         let seen = seen.clone();
         tokio::spawn(async move {
             let streams = crate::session::output::OutputStreams::default();
-            let channel = tauri::ipc::Channel::new(move |body| {
-                if let InvokeResponseBody::Raw(bytes) = body {
-                    seen.lock().expect("captured").extend(bytes);
-                }
-                Ok(())
-            });
+            let channel = move |bytes: Vec<u8>| {
+                seen.lock().expect("captured").extend(bytes);
+                true
+            };
             let mut pump = crate::session::OutputPump::new(
                 streams.open("t", "tok".into(), channel).expect("opened"),
                 None,
@@ -564,7 +560,6 @@ async fn settle(ready: impl Fn() -> bool) {
 #[tokio::test]
 async fn a_stalled_write_does_not_freeze_the_output_or_the_close() {
     use std::sync::Arc;
-    use tauri::ipc::InvokeResponseBody;
 
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (reader_tx, reader_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -581,12 +576,10 @@ async fn a_stalled_write_does_not_freeze_the_output_or_the_close() {
         let seen = seen.clone();
         tokio::spawn(async move {
             let streams = crate::session::output::OutputStreams::default();
-            let channel = tauri::ipc::Channel::new(move |body| {
-                if let InvokeResponseBody::Raw(bytes) = body {
-                    seen.lock().expect("captured").extend(bytes);
-                }
-                Ok(())
-            });
+            let channel = move |bytes: Vec<u8>| {
+                seen.lock().expect("captured").extend(bytes);
+                true
+            };
             let mut pump = crate::session::OutputPump::new(
                 streams.open("t", "tok".into(), channel).expect("opened"),
                 None,
@@ -672,7 +665,7 @@ async fn input_arriving_behind_a_stalled_write_is_sent_in_order() {
 
     let running = tokio::spawn(async move {
         let streams = crate::session::output::OutputStreams::default();
-        let channel = tauri::ipc::Channel::new(|_| Ok(()));
+        let channel = |_| true;
         let mut pump = crate::session::OutputPump::new(
             streams.open("t", "tok".into(), channel).expect("opened"),
             None,

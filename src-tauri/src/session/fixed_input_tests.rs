@@ -3,7 +3,6 @@
 use super::*;
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
-use tauri::ipc::InvokeResponseBody;
 
 struct Shell<'a> {
     manager: &'a SessionManager,
@@ -25,16 +24,7 @@ impl<'a> Shell<'a> {
         let token = uuid::Uuid::new_v4().to_string();
         let (sent, received) = channel();
         let output = output::OutputStreams::default()
-            .open(
-                id,
-                token.clone(),
-                Channel::new(move |body| {
-                    if let InvokeResponseBody::Raw(bytes) = body {
-                        let _ = sent.send(bytes);
-                    }
-                    Ok(())
-                }),
-            )
+            .open(id, token.clone(), move |bytes| sent.send(bytes).is_ok())
             .unwrap();
         let mut profile = crate::tests::profile(SessionKind::Local);
         profile.shell = Some("cmd.exe /D /Q".into());

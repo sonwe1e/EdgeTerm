@@ -155,12 +155,7 @@ pub fn spawn(
                 }
                 match reader.read(&mut buf) {
                     Ok(0) => break,
-                    Ok(n) => {
-                        pump.push(&buf[..n]);
-                        // The next read blocks until more output arrives, so
-                        // anything still buffered has to go out now.
-                        pump.flush();
-                    }
+                    Ok(n) => pump.flush_pty_read(&mut buf, n),
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(_) => break,
                 }
