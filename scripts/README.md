@@ -63,6 +63,21 @@ The 2026-11-07 Edge 157 snapshot measured 240.34 MB of external arrays at 100k Ã
 
 ## Windows WebView2 diagnostics
 
+### Native resource and echo measurements
+
+On an interactive Windows desktop, use a trusted release build with its own app identifier. The harness uses the default local cmd.exe shell, project Playwright and Python with psutil. It creates three independent portable copies on separate, non-interactive Win32 desktops and opens up to 30 local shells on the last launch. The loopback WebView2 debugger is enabled only for the test copies. Run one benchmark at a time on an otherwise quiet machine.
+
+```powershell
+New-Item -ItemType Directory -Force .tmp/resource-lab | Out-Null
+Set-Content .tmp/resource-lab/config.json '{"identifier":"com.edgeterm.resourcebench"}' -Encoding utf8NoBOM
+./dev.ps1 tauri:build --no-bundle --config (Resolve-Path .tmp/resource-lab/config.json).Path
+./dev.ps1 script scripts/measure-native-resources.mjs src-tauri/target/release/edgeterm.exe trial-01 (Get-Command python.exe).Source
+```
+
+Select the Python executable with psutil installed and use a new trial name on each run. Keep `.tmp/records/native-resources/<trial>/results.json` to compare builds. It includes the executable digest, fresh-profile startup, individual process samples, CPU churn counts and echo timings. The trial directory also contains the disposable binaries and profiles. See [measurement method and limitations](../docs/native-resources.zh-CN.md).
+
+### Freeze and session diagnostics
+
 **Collecting a current freeze.** Run `pwsh -File scripts/diagnose-hang.ps1` while the app is stuck, or use `diagnose-hang.cmd`. Add `-ProcessId <PID>` when multiple instances exist. The collector samples the process and window externally, captures version, DPI and GPU information, and issues a bounded native-message probe. JSON stays in `Desktop/EdgeTerm-diagnostics` unless `-OutputDirectory` is set. A responsive native window can still have a stalled renderer. [Freeze diagnosis](../docs/sidebar-freeze-diagnostics.zh-CN.md)
 
 **Driving a test instance.** For the `check-native-*.mjs` harnesses, use a disposable portable app with its own data and no saved profiles or sessions at initial setup. Pass a fresh output path under `.tmp/` and let the harness create the directory. When another EdgeTerm is running, the test build needs a distinct Tauri identifier and a separate `WEBVIEW2_USER_DATA_FOLDER`. Enable WebView2 remote debugging on loopback and select the actual test page. The following example selects a test instance listening on port 9241.

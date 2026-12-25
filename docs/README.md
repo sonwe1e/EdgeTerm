@@ -16,6 +16,7 @@
 | 遇到的问题 | 相关文档 |
 | --- | --- |
 | Windows 窗口卡住、拖动侧栏无响应 | [现场采集与复现](sidebar-freeze-diagnostics.zh-CN.md) |
+| Windows 内存、CPU、启动与回显 | [原生多终端资源基准](native-resources.zh-CN.md) |
 | 多标签终端输出或滚动变慢 | [终端性能](terminal-performance.zh-CN.md) · [长历史和批量传输的测量与后续工作](roadmap-scrollback-and-bulk-transfer.zh-CN.md) |
 | 比较文件传输速度和共享连接的响应时间 | [SFTP 与 rclone 对照记录](sftp-performance.zh-CN.md) |
 | 复现并发覆盖和中断恢复 | [文件发布与中断恢复实验](transfer-publication.zh-CN.md) |
